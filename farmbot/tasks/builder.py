@@ -762,19 +762,30 @@ def _went_out(game: Game, slot: Slot, count: int, cfg: BuilderConfig) -> Callabl
     return placed
 
 
-def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[float, list[Slot]]:
+def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
+                 *, drop: tuple[tuple[int, int], tuple[int, int]] | None = None,
+                 observe: Callable[[Game], None] | None = None) -> tuple[float, list[Slot]]:
     """Hero at the far corner, then (``troop_delay`` s later) every ready
     troop there too. Returns when the hero landed and the troops sent.
     On the ``first`` base, the hero is set to ``cfg.first_hero`` first."""
+    def observed(screen: np.ndarray) -> np.ndarray:
+        if observe is not None:
+            observe(game)
+        return screen
+
     if first:
         game.look_around()  # "Look around before deploying"
     game.zoom_out(quick=True)  # each stage opens at the game's default zoom
     if first and cfg.use_hero and cfg.first_hero in HEROES:
         choose_hero(game, cfg, cfg.first_hero)
-    screen = game.refresh()
-    side, point = pick_corner(screen, cfg)
+    screen = observed(game.refresh())
+    if drop is None:
+        side, point = pick_corner(screen, cfg)
+        centre = base_centre(screen)
+    else:
+        side = "phone's left edge"
+        point, centre = drop
     corner = point
-    centre = base_centre(screen)
     troops = ready_troops(screen, cfg)
     log.info("Stage: hero and %d troop card(s) from the %s corner", len(troops), side)
     hero = Slot(0, cfg.hero_x)
@@ -783,11 +794,11 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
         if health is not None and health < cfg.switch_below:
             log.info("Hero health %d%%, below %d%%: switching hero", health * 100, cfg.switch_below * 100)
             if switch_hero(game, cfg):
-                screen = game.refresh()
+                screen = observed(game.refresh())
     landed = game.clock()
     sent: list[Slot] = []
     if cfg.use_hero and not hero_out(screen, cfg):
-        found = place_first(game, hero, point, centre, lambda s: hero_out(s, cfg), cfg)
+        found = place_first(game, hero, point, centre, lambda s: hero_out(observed(s), cfg), cfg)
         if found is None:
             log.warning("The hero couldn't be placed")
         else:
@@ -800,11 +811,18 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
         count = troop_count(screen, first, cfg, game.vision)
         if count is None:
             raise DeploymentCountError("Builder troop count unreadable before first deployment; deployments stopped")
-        found = place_first(game, first, point, centre, _went_out(game, first, count, cfg), cfg)
+        def placed(s):
+            if card_state(observed(s), first.x, cfg) != "ready":
+                return True
+            left = troop_count(s, first, cfg, game.vision)
+            if left is None:
+                raise DeploymentCountError("Builder troop count unreadable after first deployment; effect uncertain")
+            return left < count
+        found = place_first(game, first, point, centre, placed, cfg)
         if found is not None:
             point = found
             sent.append(first)
-        troops = ready_troops(game.refresh(), cfg)
+        troops = ready_troops(observed(game.refresh()), cfg)
     refused = 0  # passes in a row that sent nothing
     for tried in range(1, DEPLOY_PASSES + 1):  # further passes for cards whose tap was dropped
         if not troops:
@@ -821,7 +839,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
                 break
             point = found
             sent.append(troops[0])
-            troops = ready_troops(game.refresh(), cfg)
+            troops = ready_troops(observed(game.refresh()), cfg)
             refused = 0
             continue
         _tap_card(game, troops[0], cfg)
@@ -833,7 +851,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
         sent += troops
         game.wait(STAGE_POLL)
         before = len(troops)
-        troops = ready_troops(game.refresh(), cfg)
+        troops = ready_troops(observed(game.refresh()), cfg)
         if not troops:
             break
         refused = refused + 1 if len(troops) == before else 0
@@ -876,13 +894,16 @@ def _cut_off(game: Game) -> bool:
     return False
 
 
-def _finish(game: Game, stages: int) -> BattleResult:
+def _finish(game: Game, stages: int, button: Match | None = None) -> BattleResult:
     """Keep the result screen, then Return Home."""
     from farmbot.tasks.attack import look_at_result
 
     result = BattleResult(stages, None if game.screen is None else game.screen.copy())
     look_at_result(game)
-    game.click(T.BB_RETURN_HOME)
+    if button is None:
+        game.click(T.BB_RETURN_HOME)
+    else:
+        game.tap_match(button)
     if game.wait_for(T.BB_BATTLE, timeout=RESULT_TIMEOUT):
         if getattr(game, "note_wanted", False):  # a Clan Games challenge's note (it shows a few seconds)
             from farmbot.tasks import clan_games
@@ -909,6 +930,31 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
     """One builder battle, every stage, back to the builder base.
     ``on_stage`` hears each base as it begins (1, 2)."""
     start_battle(game)
+    return fight(game, cfg, on_stage, on_deployment_error)
+
+
+def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None = None,
+          on_deployment_error: Callable[[], None] | None = None, *,
+          deploy: Callable[..., tuple[float, list[Slot]]] | None = None,
+          stage_started: Callable[[Game], bool] | None = None,
+          return_button: Callable[[Game], Match | None] | None = None) -> BattleResult:
+    """Play a matched Builder Battle through to the result and tap Return Home."""
+    def result_button() -> Match | None:
+        return game.find(T.BB_RETURN_HOME) if return_button is None else return_button(game)
+
+    def await_result(timeout: float, stages: int) -> BattleResult | None:
+        if return_button is None:
+            button = game.wait_for(T.BB_RETURN_HOME, timeout=timeout, interval=RESULT_POLL)
+            return finish(button, stages) if button else None
+        deadline = game.clock() + timeout
+        while True:
+            game.refresh()
+            if button := result_button():
+                return finish(button, stages)
+            if game.clock() >= deadline:
+                return None
+            game.wait(RESULT_POLL, exact=True)
+
     stages = 0
     started = game.clock()
     from farmbot.tasks.attack import DAMAGE_FONT, damage_font
@@ -919,9 +965,10 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                     extra=diag.links(("End at this damage", "builder.end_at_damage")))
     stars = damage = None  # as last seen
 
-    def finish() -> BattleResult:
+    def finish(button: Match | None = None, count: int | None = None) -> BattleResult:
         """Home from the result, with what the battle came to (nothing else says which way of attacking wins more)."""
-        done = _finish(game, stages)
+        count = stages if count is None else count
+        done = _finish(game, count) if return_button is None else _finish(game, count, button)
         done.stars, done.damage = stars, damage
         log.info("Builder battle: %s star(s), %s%% damage, %d s", "?" if stars is None else stars,
                  "?" if damage is None else damage, game.clock() - started)
@@ -932,15 +979,14 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
         if on_stage:
             on_stage(stages + 1)
         try:
-            landed, troops = deploy_stage(game, cfg, first=stages == 0)
+            landed, troops = (deploy or deploy_stage)(game, cfg, first=stages == 0)
         except DeploymentCountError:
             # Preserve this phase before waiting changes the screen. No further
             # deployments or abilities after an uncertain input effect.
             log.exception("Builder deployment stopped; waiting for the natural battle result")
             if on_deployment_error:
                 on_deployment_error()
-            if game.wait_for(T.BB_RETURN_HOME, timeout=cfg.battle_timeout + RESULT_GRACE, interval=RESULT_POLL):
-                _finish(game, stages + 1)
+            await_result(cfg.battle_timeout + RESULT_GRACE, stages + 1)
             raise
         stages += 1
         batches = [troops[i:i + cfg.ability_batch] for i in range(0, len(troops), max(cfg.ability_batch, 1))]
@@ -990,10 +1036,10 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                              extra=diag.links(("Hero ability", "builder.hero_ability")))
             if cfg.speed_up and game.has(T.BB_SPEED) and game.click(T.BB_SPEED):
                 log.info("Battle speed: 4x")
-            if game.find(T.BB_RETURN_HOME):
+            if button := result_button():
                 log.info("Builder battle over after %d stage(s)", stages)
                 _hero_told(ability, hero_uses, most_charges)
-                return finish()
+                return finish(button)
             if now >= next_look:
                 next_look = now + CUT_OFF_LOOK
                 if _cut_off(game):
@@ -1005,7 +1051,11 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                     log.info("Ending the builder battle: %s", why, extra=diag.links(
                         ("End at this damage", "builder.end_at_damage"), ("End at this many stars", "builder.end_at_stars")))
                     return finish()
-            if now - landed > 5 and stage_reset(game):
+            # The desktop matcher needs a time gate. A custom phase tracker
+            # must see every poll, including combat immediately after landing.
+            next_stage = (stage_started(game) if stage_started is not None
+                          else now - landed > 5 and stage_reset(game))
+            if next_stage:
                 if not cfg.second_base and end_battle(game):
                     log.info("First base down: ending the battle there (Builder base → Attacking → Attack the "
                              "second base too is off)",
@@ -1020,8 +1070,8 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
         if not new_stage:
             break
     # Time's up (or something unexpected): wait for the result, then go home.
-    if game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_GRACE, interval=RESULT_POLL):
-        return finish()
+    if outcome := await_result(RESULT_GRACE, stages):
+        return outcome
     # Something covers it, or the battle hangs: a window closed, then the battle ended by hand.
     from farmbot.tasks.village import clear_popups
 

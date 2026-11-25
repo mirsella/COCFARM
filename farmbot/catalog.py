@@ -280,6 +280,9 @@ PICTURES: list[Picture] = [
             "Builder base"),
     Picture(T.BB_CART_BUBBLE, "Elixir Cart bubble", "Builder base: the pale frame of the bubble over the elixir "
             "cart, with the icon in it cut out (see-through).", "Builder base"),
+    Picture(T.BB_CART_WORLD, "Elixir Cart", "Builder base on a phone: the Elixir Cart by the dock.", "Builder base",
+            folder=True),
+    Picture(T.BB_CART_TITLE, "Elixir Cart window", "Elixir Cart window: its title, \"Elixir Cart\".", "Builder base"),
     Picture(T.BB_CART_COLLECT, "Elixir Cart Collect", "Elixir Cart window: the word \"Collect\".", "Builder base"),
     Picture(T.BB_CLOCK_READY, "Clock Tower ready", "Builder base: the clock bubble over the Clock Tower.",
             "Builder base"),
