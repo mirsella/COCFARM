@@ -43,11 +43,13 @@ Builder Battles and Elixir Cart takes effect on the next **Start**.
   Stage 2 is optional and only occurs if offered by the game. If the attack
   menu shows a cooldown, the app waits for **Find Now!** for up to two
   minutes without tapping the timer. Once deployment is done, it taps the
-  game's green **1×** button to enable **4×** when the game offers it.
+  game's green **1×** button to enable **4×** when the game offers it. It
+  acknowledges the Builder Star Bonus with **Okay** and waits for the
+  result or Builder Base before continuing.
 - **Hero**: deploys behind the first troop at the same entry point, or alone
   if no other troop is available. If the hero card is missed during deployment,
-  the app can still try it during combat. It taps the ability when all three
-  charge bars are visibly full, then waits for a new charge cycle.
+  the app can still try it during combat. It activates either hero's ability
+  when all three charge bars are visibly full, then waits for a recharge.
 - **Auto cart**: check the cart every 1, 3, 5 or 10 completed battles. The app
   collects available defense elixir, closes the cart even if it was empty, and
   confirms Builder Base before starting the next battle.

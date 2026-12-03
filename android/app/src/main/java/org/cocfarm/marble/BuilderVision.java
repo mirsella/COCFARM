@@ -26,6 +26,7 @@ import org.cocfarm.marble.BuilderRun.Point;
 final class BuilderVision implements AutoCloseable {
     private static final int HEIGHT = 920;
     private static final int WIDTH = 1177;
+    private static final int RAISED_HERO_TOP = -38;
     private static final int HEALTH_BAR_WIDTH = 84;
     private static final int HEALTH_BAR_HEIGHT = 8;
     private final EnumMap<Mark, Mat> templates = new EnumMap<>(Mark.class);
@@ -34,7 +35,9 @@ final class BuilderVision implements AutoCloseable {
     private Mat storageHud;
     private Mat machine;
     private Mat copter;
+    private Mat copterDeployed;
     private Mat pekka;
+    private Mat starBonusMedal;
     private int rawWidth;
     private int rawHeight;
     private double scale;
@@ -75,6 +78,9 @@ final class BuilderVision implements AutoCloseable {
             templates.put(Mark.DEFENDER, assets.load("marble_defender"));
             templates.put(Mark.SPEED_1X, assets.load("speed_1x"));
             templates.put(Mark.RETURN, assets.load("return_home"));
+            templates.put(Mark.STAR_BONUS_TITLE, assets.load("marble_star_bonus"));
+            templates.put(Mark.STAR_BONUS_OKAY, assets.load("okay"));
+            starBonusMedal = assets.load("marble_star_bonus_medal");
             for (String name : List.of("cart_world", "cart_world/empty", "cart_world/ready",
                     "cart_world/marked", "cart_world/filled_alternate")) {
                 cartBodies.add(assets.load(name));
@@ -85,6 +91,7 @@ final class BuilderVision implements AutoCloseable {
             storageHud = assets.load("storage_hud");
             machine = assets.load("hero_machine");
             copter = assets.load("hero_copter");
+            copterDeployed = assets.load("hero_copter_deployed");
             pekka = assets.load("power_pekka");
         } catch (IOException | RuntimeException e) {
             close();
@@ -108,51 +115,38 @@ final class BuilderVision implements AutoCloseable {
             if (pixels.put(0, 0, capture, offset, count) != count) {
                 throw new IOException("Couldn't copy the full screen capture.");
             }
-            if (scale == 0) {
-                double toReference = HEIGHT / (double) h;
-                Mat normalized = new Mat();
-                try {
-                    resize(pixels, normalized, toReference);
-                    Imgproc.cvtColor(normalized, normalized, Imgproc.COLOR_RGBA2RGB);
-                    double anchor = options.mode() == Mode.CART ? calibrate(normalized, Mark.CART_TITLE) : 0;
-                    if (anchor == 0) anchor = calibrate(normalized, Mark.BASE);
-                    if (anchor == 0 && options.mode() == Mode.BATTLES) {
-                        anchor = calibrate(normalized, Mark.ATTACKER);
-                        if (anchor == 0) anchor = calibrate(normalized, Mark.DEFENDER);
-                    }
-                    if (anchor == 0) {
-                        throw new BuilderRun.ScreenUnavailable(options.mode() == Mode.CART
-                                ? "Open Builder Base or its Elixir Cart in English."
-                                : "Open Builder Base or an active Builder Battle in English.");
-                    }
-                    double candidate = toReference / anchor;
-                    Mat check = new Mat();
-                    try {
-                        resize(pixels, check, candidate);
-                        Imgproc.cvtColor(check, check, Imgproc.COLOR_RGBA2RGB);
-                        // Verify the anchor before retaining this scale for future frames.
-                        Frame board = new Frame(check, options, input);
-                        if (board.find(Mark.BASE) == null && (options.mode() == Mode.CART
-                                ? board.find(Mark.CART_TITLE) == null
-                                : BuilderRun.liveBanner(board) == null)) {
-                            throw new BuilderRun.ScreenUnavailable(options.mode() == Mode.CART
-                                    ? "Open Builder Base or its Elixir Cart in English."
-                                    : "Open Builder Base or an active Builder Battle in English.");
-                        }
-                        scale = candidate;
-                    } finally {
-                        check.release();
-                    }
-                } finally {
-                    normalized.release();
-                }
-            }
             Mat normalized = new Mat();
             try {
-                resize(pixels, normalized, scale);
-                Imgproc.cvtColor(normalized, normalized, Imgproc.COLOR_RGBA2RGB);
-                return new Frame(normalized, options, input);
-            } catch (RuntimeException e) {
+                if (scale != 0) {
+                    normalize(pixels, normalized, scale);
+                    return new Frame(normalized, options, input, scale, true);
+                }
+
+                double reference = HEIGHT / (double) h;
+                normalize(pixels, normalized, reference);
+                boolean cart = options.mode() == Mode.CART;
+                double anchor = cart ? calibrate(normalized, Mark.CART_TITLE) : 0;
+                if (anchor == 0) anchor = calibrate(normalized, Mark.BASE);
+                if (anchor == 0 && !cart) {
+                    anchor = calibrate(normalized, Mark.ATTACKER);
+                    if (anchor == 0) anchor = calibrate(normalized, Mark.DEFENDER);
+                }
+                if (anchor != 0) {
+                    double candidate = reference / anchor;
+                    normalize(pixels, normalized, candidate);
+                    Frame board = new Frame(normalized, options, input, candidate, true);
+                    if (board.find(Mark.BASE) != null || (cart
+                            ? board.find(Mark.CART_TITLE) != null : BuilderRun.liveBanner(board) != null)) {
+                        scale = candidate;
+                        return board;
+                    }
+                    if (!cart) normalize(pixels, normalized, reference);
+                }
+                if (cart) throw new BuilderRun.ScreenUnavailable("Open Builder Base or its Elixir Cart in English.");
+                // Only the reward dialog can be read without gameplay calibration. The controller
+                // can also wait through a blank transition while this dialog closes.
+                return new Frame(normalized, options, input, reference, false);
+            } catch (IOException | RuntimeException e) {
                 normalized.release();
                 throw e;
             }
@@ -200,6 +194,11 @@ final class BuilderVision implements AutoCloseable {
     private static void resize(Mat input, Mat output, double factor) {
         Imgproc.resize(input, output, new Size(), factor, factor,
                 factor < 1 ? Imgproc.INTER_AREA : Imgproc.INTER_LINEAR);
+    }
+
+    private static void normalize(Mat rgba, Mat rgb, double factor) {
+        resize(rgba, rgb, factor);
+        Imgproc.cvtColor(rgb, rgb, Imgproc.COLOR_RGBA2RGB);
     }
 
     private static Hit match(Mat screen, Mat template, Rect area, double threshold) {
@@ -261,6 +260,8 @@ final class BuilderVision implements AutoCloseable {
             case CART_CLOSE -> new Rect(w * 69 / 100, h * 4 / 100, w * 14 / 100, h * 15 / 100);
             case FIND -> new Rect(w / 5, h / 3, w - 2 * (w / 5), h - h / 3);
             case ATTACK_COOLDOWN -> new Rect(w * 60 / 100, h * 56 / 100, w * 18 / 100, h * 15 / 100);
+            case STAR_BONUS_TITLE -> new Rect(w * 3 / 10, h / 20, w * 4 / 10, h / 4);
+            case STAR_BONUS_OKAY -> throw new IllegalArgumentException("The Okay region needs the Star Bonus heading.");
         };
     }
 
@@ -269,14 +270,19 @@ final class BuilderVision implements AutoCloseable {
         private final Options options;
         private final Input input;
         private final int cardY;
+        private final double frameScale;
+        private final boolean calibrated;
         private final EnumMap<Mark, Match> marks = new EnumMap<>(Mark.class);
+        private Hit starBonusTitle;
         private HeroReading heroReading;
         private Hit heroPortrait;
 
-        Frame(Mat screen, Options options, Input input) {
+        Frame(Mat screen, Options options, Input input, double frameScale, boolean calibrated) {
             this.screen = screen;
             this.options = options;
             this.input = input;
+            this.frameScale = frameScale;
+            this.calibrated = calibrated;
             cardY = screen.rows() - 90;
         }
 
@@ -287,6 +293,12 @@ final class BuilderVision implements AutoCloseable {
         }
 
         private Match detect(Mark mark) {
+            if (mark == Mark.STAR_BONUS_TITLE) {
+                starBonusTitle = findStarBonusTitle();
+                return starBonusTitle == null ? null : starBonusTitle.match();
+            }
+            if (mark == Mark.STAR_BONUS_OKAY) return findStarBonusOkay();
+            if (!calibrated) return null;
             if (mark == Mark.STARTS || mark == Mark.ENDS) return findBanner(mark);
             Rect area = area(screen, mark);
             if ((mark == Mark.COLLECT || mark == Mark.CART_CLOSE) && find(Mark.CART_TITLE) == null) return null;
@@ -327,6 +339,48 @@ final class BuilderVision implements AutoCloseable {
                     && !hasColor(hit.bounds, new Scalar(168, 125, 145), new Scalar(179, 255, 255), .15)
                     && !hasColor(hit.bounds, new Scalar(0, 125, 145), new Scalar(12, 255, 255), .15)) return null;
             return hit.match();
+        }
+
+        private Hit findStarBonusTitle() {
+            Rect region = area(screen, Mark.STAR_BONUS_TITLE);
+            // The reference title is from a 726 px-high image, reduced to 82% for the template.
+            double expected = screen.rows() / (726 * .82);
+            double[] sizes = new double[19];
+            for (int i = 0; i < sizes.length; i++) sizes[i] = expected * (.64 + .04 * i);
+            Hit hit = matchScales(screen, templates.get(Mark.STAR_BONUS_TITLE), region, .84, null, sizes);
+            if (hit == null || !hasColor(hit.bounds, new Scalar(99, 85, 100),
+                    new Scalar(135, 255, 255), .20)) return null;
+
+            // The silver Builder star identifies the panel; the title alone is not village-specific.
+            Point center = hit.match().point();
+            int width = hit.bounds.width;
+            Rect medal = clipped(center.x() - width * .38, center.y() + width * .06,
+                    center.x() + width * .38, center.y() + width * .79);
+            double size = (double) width / templates.get(Mark.STAR_BONUS_TITLE).cols();
+            return matchScales(screen, starBonusMedal, medal, .83, null, size * .96, size,
+                    size * 1.04) != null ? hit : null;
+        }
+
+        private Match findStarBonusOkay() {
+            Match title = find(Mark.STAR_BONUS_TITLE);
+            if (title == null) return null;
+            int width = starBonusTitle.bounds.width;
+            int x = title.point().x();
+            int y = title.point().y();
+            // Search below the heading, centered on the same reward panel.
+            Rect region = clipped(x - width * .38, y + width * .85, x + width * .38, y + width * 1.94);
+            Mat okay = templates.get(Mark.STAR_BONUS_OKAY);
+            double size = width * .28 / okay.cols();
+            Hit hit = matchScales(screen, okay, region, .84, null,
+                    size * .88, size * .94, size, size * 1.06, size * 1.12);
+            return hit != null && hasColor(hit.bounds, new Scalar(30, 65, 125),
+                    new Scalar(75, 255, 255), .20) ? hit.match() : null;
+        }
+
+        private Rect clipped(double left, double top, double right, double bottom) {
+            int x = Math.max(0, Math.min(screen.cols(), (int) left));
+            int y = Math.max(0, Math.min(screen.rows(), (int) top));
+            return new Rect(x, y, Math.min(screen.cols(), (int) right) - x, Math.min(screen.rows(), (int) bottom) - y);
         }
 
         @Override public StorageMeter.Levels storage() throws IOException {
@@ -451,6 +505,13 @@ final class BuilderVision implements AutoCloseable {
             Rect search = new Rect(left, cardY - 56, right - left, 102);
             Hit machineHit = match(screen, machine, search, 0);
             Hit copterHit = match(screen, copter, search, 0);
+            // The Copter changes its card art when it raises for combat. Match that art only
+            // at the raised position so the portrait anchors the meter above the live card.
+            Rect raised = new Rect(left, search.y, search.width, copterDeployed.rows() + cardY + RAISED_HERO_TOP - search.y);
+            Hit raisedCopter = match(screen, copterDeployed, raised, .84);
+            if (raisedCopter != null && (copterHit == null || raisedCopter.score > copterHit.score)) {
+                copterHit = raisedCopter;
+            }
             Hit hero = machineHit == null || (copterHit != null && copterHit.score > machineHit.score)
                     ? copterHit : machineHit;
             HeroCard state = HeroCard.UNKNOWN;
@@ -461,7 +522,8 @@ final class BuilderVision implements AutoCloseable {
             if (saturation != null && saturation >= 50) {
                 if (top >= -34 && top <= -18 && hero.score >= .74) {
                     state = HeroCard.READY;
-                } else if (top <= -38 && hero.bounds.y >= 25 && center.x() >= 38 && center.x() + 40 <= screen.cols()) {
+                } else if (top <= RAISED_HERO_TOP && hero.bounds.y >= 25
+                        && center.x() >= 38 && center.x() + 40 <= screen.cols()) {
                     health = heroHasHealthBar(hero);
                     if (hero.score >= .74 || health) {
                         state = HeroCard.DEPLOYED;
@@ -673,8 +735,8 @@ final class BuilderVision implements AutoCloseable {
         }
 
         private Point physical(Point point) throws IOException {
-            int x = (int) Math.round(point.x() / scale);
-            int y = (int) Math.round(point.y() / scale);
+            int x = (int) Math.round(point.x() / frameScale);
+            int y = (int) Math.round(point.y() / frameScale);
             if (x < 0 || y < 0 || x >= rawWidth || y >= rawHeight) {
                 throw new IOException("Refusing input outside the landscape screenshot.");
             }
@@ -698,6 +760,8 @@ final class BuilderVision implements AutoCloseable {
         if (storageHud != null) storageHud.release();
         if (machine != null) machine.release();
         if (copter != null) copter.release();
+        if (copterDeployed != null) copterDeployed.release();
         if (pekka != null) pekka.release();
+        if (starBonusMedal != null) starBonusMedal.release();
     }
 }
