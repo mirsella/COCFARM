@@ -164,6 +164,88 @@ public class BuilderRunTest {
         }
     }
 
+    @Test public void acknowledgesStarBonusAfterReturnOnceAndThenConfirmsBase() throws IOException {
+        Game game = new Game();
+        Journal journal = new Journal();
+        BuilderRun run = new BuilderRun(new Options(Mode.BATTLES, 1, true, true, 0, false), journal);
+        matchBattle(run, game, 0);
+        long returned = returnFromResult(run, game, 8);
+        game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY);
+        assertTrue(run.step(game, returned).text().contains("Acknowledging"));
+        run.resume();
+        assertFalse(run.step(game, returned + 700).finished());
+        assertFalse(run.step(game.show(), returned + 1_000).finished());
+        assertFalse(run.step(game.show(Mark.RETURN), returned + 1_200).finished());
+        assertFalse(run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY),
+                returned + 1_500).finished());
+        assertTrue(run.step(game.show(Mark.BASE), returned + 2_000).finished());
+        assertEquals(1, journal.entries.size());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), at(Mark.RETURN), at(Mark.STAR_BONUS_OKAY)),
+                game.taps);
+    }
+
+    @Test public void handlesStarBonusOverTheResultBeforeReadingTheScore() throws IOException {
+        Game game = new Game();
+        Journal journal = new Journal();
+        BuilderRun run = new BuilderRun(new Options(Mode.BATTLES, 1, true, true, 0, false), journal);
+        matchBattle(run, game, 0);
+        run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.RETURN), 100);
+        assertFalse(run.step(game.show(), 400).finished());
+        run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY, Mark.RETURN), 600);
+        assertTrue(journal.entries.isEmpty());
+        long reading = 3_400;
+        long settle = run.step(game.show(Mark.RETURN), reading).delayMs();
+        assertTrue(journal.entries.isEmpty());
+        run.step(game, reading + settle);
+        run.step(game, reading + settle + 1);
+        long returned = reading + settle + 2;
+        assertTrue(run.step(game.show(Mark.BASE), returned).finished());
+        assertEquals(1, journal.entries.size());
+        assertEquals(98, journal.entries.get(0).durationMs());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), at(Mark.STAR_BONUS_OKAY), at(Mark.RETURN)),
+                game.taps);
+    }
+
+    @Test public void resumesFromSearchWhenStarBonusCoversAnUnobservedResult() throws IOException {
+        Game game = new Game();
+        Journal journal = new Journal();
+        BuilderRun run = new BuilderRun(new Options(Mode.BATTLES, 1, true, true, 0, false), journal);
+        run.step(game.show(Mark.BASE), 0);
+        run.step(game.show(Mark.FIND), 1);
+        run.resume();
+        run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY, Mark.RETURN), 90_000);
+        long returned = returnFromResult(run, game, 91_000);
+        assertTrue(run.step(game.show(Mark.BASE), returned).finished());
+        assertEquals(1, journal.entries.size());
+        assertTrue(journal.entries.get(0).partial());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), at(Mark.STAR_BONUS_OKAY), at(Mark.RETURN)),
+                game.taps);
+    }
+
+    @Test public void startCanAcknowledgeARecognizedBonusButCheckAndUnaffiliatedOkayNeverTap() throws IOException {
+        Game game = new Game().show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY);
+        BuilderRun check = runner(new Options(Mode.BATTLES, 1, true, true, 0, true));
+        assertTrue(check.step(game, 0).finished());
+        BuilderRun run = battles(1, true);
+        assertThrows(BuilderRun.ScreenUnavailable.class, () -> run.step(game.show(Mark.STAR_BONUS_OKAY), 1));
+        assertTrue(game.taps.isEmpty());
+        run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), 2);
+        assertThrows(BuilderRun.ScreenUnavailable.class, () -> run.step(game, 5_002));
+        assertEquals(List.of(at(Mark.STAR_BONUS_OKAY)), game.taps);
+    }
+
+    @Test public void aBlockedBattleMenuTapDoesNotRearmThePreviousBonus() throws IOException {
+        Game game = new Game();
+        BuilderRun run = battles(1, true);
+        run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), 0);
+        game.failure = new BuilderRun.ScreenUnavailable("Field controls cover a target.");
+        assertThrows(BuilderRun.ScreenUnavailable.class, () -> run.step(game.show(Mark.BASE), 1_000));
+        game.failure = null;
+        run.resume();
+        run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), 1_500);
+        assertEquals(List.of(at(Mark.STAR_BONUS_OKAY)), game.taps);
+    }
+
     @Test public void neverCollectsWithoutRecognizedCartTitle() {
         Game game = new Game().show(Mark.COLLECT);
         BuilderRun run = runner(new Options(Mode.CART, 1, true, true, 0, false));

@@ -41,7 +41,7 @@ final class BuilderRun {
         Strategy(String label) { this.label = label; }
     }
     enum Mark { BASE, FIND, ATTACK_COOLDOWN, STARTS, ENDS, ATTACKER, DEFENDER, SPEED_1X, RETURN,
-        CART_WORLD, CART_TITLE, COLLECT, CART_CLOSE }
+        CART_WORLD, CART_TITLE, COLLECT, CART_CLOSE, STAR_BONUS_TITLE, STAR_BONUS_OKAY }
     private enum Phase { READY, MENU, SEARCH, DEPLOY, WATCH, RESULT_PENDING, RESULT, RETURNING, CART_FIND,
         CART_OPEN, CART_VERIFY, CART_CLOSE, CART_RETURN }
 
@@ -49,6 +49,7 @@ final class BuilderRun {
     private static final long MENU_WAIT = 8_000;
     private static final long MAX_ATTACK_COOLDOWN = 120_000;
     private static final long RESULT_SETTLE = 2_500;
+    private static final long STAR_BONUS_WAIT = 5_000;
     private static final int HERO_DROPS = 6;
     static final int STORAGE_BATTLE_CAP = 100;
 
@@ -133,6 +134,9 @@ final class BuilderRun {
     private Plan plan;
     private long battleStarted;
     private long resultSeen;
+    private long resultReadAfter;
+    private long starBonusDeadline;
+    private boolean starBonusTapped;
     private int healthTriggered;
     private int heroPowers;
     private int splitFallbacks;
@@ -175,6 +179,8 @@ final class BuilderRun {
     }
 
     Status step(Board board, long now) throws IOException {
+        Status bonus = handleStarBonus(board, now);
+        if (bonus != null) return bonus;
         if (recheck) {
             Status status = recheckScreen(board, now);
             recheck = false;
@@ -196,14 +202,61 @@ final class BuilderRun {
         };
     }
 
+    private Status handleStarBonus(Board board, long now) throws IOException {
+        if (options.mode != Mode.BATTLES) return null;
+        if (starBonusDeadline == 0) {
+            boolean possible = switch (phase) {
+                case READY, RETURNING -> board.find(Mark.BASE) == null;
+                case SEARCH -> recheck;
+                case RESULT_PENDING, RESULT -> true;
+                case DEPLOY, WATCH -> banner(board) == null;
+                default -> false;
+            };
+            if (!possible) return null;
+        }
+        boolean visible = board.find(Mark.STAR_BONUS_TITLE) != null;
+        if (!visible) {
+            if (starBonusDeadline == 0) return null;
+            // A blank transition frame isn't evidence that the game is ready for another action.
+            boolean resultVisible = board.find(Mark.RETURN) != null;
+            if (resultVisible || board.find(Mark.BASE) != null) {
+                if (phase == Phase.RESULT_PENDING && resultVisible) resultReadAfter = now + RESULT_SETTLE;
+                if (phase == Phase.RETURNING || phase == Phase.RESULT || phase == Phase.RESULT_PENDING) {
+                    deadline = Math.max(deadline, now + STAR_BONUS_WAIT);
+                }
+                starBonusDeadline = 0;
+                return null;
+            }
+        }
+        if (options.verify) return done("Builder Star Bonus recognized. No game input sent.");
+        if (visible && (phase == Phase.SEARCH || phase == Phase.DEPLOY || phase == Phase.WATCH)
+                && board.find(Mark.RETURN) != null) {
+            observeResult(now);
+        }
+        if (starBonusDeadline == 0) starBonusDeadline = now + STAR_BONUS_WAIT;
+        Match okay = visible && !starBonusTapped ? board.find(Mark.STAR_BONUS_OKAY) : null;
+        if (okay != null) {
+            board.tap(okay.point);
+            starBonusTapped = true;
+            starBonusDeadline = now + STAR_BONUS_WAIT;
+            return new Status("Acknowledging Builder Star Bonus", false, 700);
+        }
+        if (now >= starBonusDeadline) {
+            throw new ScreenUnavailable("Close the Builder Star Bonus, then Resume.");
+        }
+        return new Status(starBonusTapped || !visible ? "Waiting for Builder Star Bonus to close"
+                : "Looking for the Builder Star Bonus Okay button", false, 450);
+    }
+
     private Status begin(Board board, long now) throws IOException {
         if (options.mode == Mode.CART) return findCart(board, now);
         Match base = board.find(Mark.BASE);
         if (base == null) {
             Mark live = liveBanner(board);
-            if (live == null) throw new ScreenUnavailable("Open Builder Base or an active Builder Battle.");
+            if (live == null) throw new ScreenUnavailable("Open Builder Base or an active Builder Battle in English.");
             if (options.verify) return done("Live Builder Battle recognized. No game input sent.");
             startPlan();
+            starBonusTapped = false;
             partial = true;
             battleStarted = now;
             enterStage(0, live, now);
@@ -295,15 +348,13 @@ final class BuilderRun {
             }
             Mark live = liveBanner(board);
             if (live != null) {
+                starBonusTapped = false;
                 partial = true;
                 battleStarted = now;
                 enterStage(0, live, now);
                 return running("Taking over the current Builder Battle");
             }
             if (phase == Phase.SEARCH && board.find(Mark.RETURN) != null) {
-                partial = true;
-                stage = 0;
-                battleStarted = now;
                 return waitForResult(now);
             }
             if (board.find(Mark.FIND) != null || board.find(Mark.ATTACK_COOLDOWN) != null) {
@@ -325,7 +376,9 @@ final class BuilderRun {
         }
         if (phase == Phase.RESULT || phase == Phase.RETURNING) {
             if (board.find(Mark.BASE) != null) return returnToBase(board, now);
-            if (phase == Phase.RESULT && board.find(Mark.RETURN) != null) return null;
+            if (board.find(Mark.RETURN) != null) {
+                return phase == Phase.RETURNING ? returnToBase(board, now) : null;
+            }
             throw new ScreenUnavailable("Return to Builder Base or finish leaving the result screen.");
         }
         if (board.find(Mark.CART_TITLE) != null) {
@@ -438,6 +491,7 @@ final class BuilderRun {
         Match match = board.find(Mark.FIND);
         if (match != null) {
             board.tap(match.point);
+            starBonusTapped = false;
             phase = Phase.SEARCH;
             deadline = now + 60_000;
             return running("Finding opponent");
@@ -606,15 +660,25 @@ final class BuilderRun {
     }
 
     private Status waitForResult(long now) {
-        // Return Home is visible before the damage percentage finishes counting up.
-        resultSeen = now;
-        phase = Phase.RESULT_PENDING;
-        deadline = now + 18_000;
+        observeResult(now);
         return progress("Waiting for the score to settle", RESULT_SETTLE);
     }
 
+    private void observeResult(long now) {
+        if (phase == Phase.SEARCH) {
+            stage = 0;
+            battleStarted = now;
+        }
+        partial |= recheck || phase == Phase.SEARCH;
+        // Return Home is visible before the damage percentage finishes counting up.
+        resultSeen = now;
+        resultReadAfter = now + RESULT_SETTLE;
+        phase = Phase.RESULT_PENDING;
+        deadline = now + 18_000;
+    }
+
     private Status readResult(Board board, long now) throws IOException {
-        long remaining = resultSeen + RESULT_SETTLE - now;
+        long remaining = resultReadAfter - now;
         if (remaining > 0) return progress("Waiting for the score to settle", remaining);
         if (board.find(Mark.RETURN) == null) {
             before(now, "Builder Battle result disappeared before it could be saved.");
