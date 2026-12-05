@@ -30,7 +30,8 @@ tasks.register('stageRunnerAssets', Sync) {
                 'return_home.png', 'cart_world.png', 'cart_world/*.png', 'cart_title.png', 'cart_collect.png',
                 'cart_close.png', 'storage_hud.png', 'hero_machine.png', 'hero_copter.png', 'power_pekka.png',
                 'marble_attacker.png', 'marble_defender.png', 'speed_1x.png',
-                'marble_star_bonus.png', 'marble_star_bonus_medal.png', 'okay.png', 'hero_copter_deployed.png'
+                'marble_star_bonus.png', 'marble_star_bonus_medal.png', 'marble_star_bonus_gold.png',
+                'okay.png', 'hero_copter_deployed.png'
         into 'builder'
     }
     from('../..') {

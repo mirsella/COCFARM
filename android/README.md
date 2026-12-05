@@ -44,8 +44,9 @@ Builder Battles and Elixir Cart takes effect on the next **Start**.
   menu shows a cooldown, the app waits for **Find Now!** for up to two
   minutes without tapping the timer. Once deployment is done, it taps the
   game's green **1×** button to enable **4×** when the game offers it. It
-  acknowledges the Builder Star Bonus with **Okay** and waits for the
-  result or Builder Base before continuing.
+  acknowledges the Builder Star Bonus with **Okay**. It waits for the reward
+  to settle and checks the updated storage bars before looking for another
+  battle. If the reward meets the selected storage goal, the run ends there.
 - **Hero**: deploys behind the first troop at the same entry point, or alone
   if no other troop is available. If the hero card is missed during deployment,
   the app can still try it during combat. It activates either hero's ability
