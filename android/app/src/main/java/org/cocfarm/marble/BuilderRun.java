@@ -41,7 +41,7 @@ final class BuilderRun {
         Strategy(String label) { this.label = label; }
     }
     enum Mark { BASE, FIND, ATTACK_COOLDOWN, STARTS, ENDS, ATTACKER, DEFENDER, SPEED_1X, RETURN,
-        CART_WORLD, CART_TITLE, COLLECT, CART_CLOSE, STAR_BONUS_TITLE, STAR_BONUS_OKAY }
+        ATTACK_CLOSE, CART_WORLD, CART_TITLE, COLLECT, CART_CLOSE, STAR_BONUS_TITLE, STAR_BONUS_OKAY }
     private enum Phase { READY, MENU, SEARCH, DEPLOY, WATCH, RESULT_PENDING, RESULT, RETURNING, CART_FIND,
         CART_OPEN, CART_VERIFY, CART_CLOSE, CART_RETURN }
 
@@ -50,6 +50,7 @@ final class BuilderRun {
     private static final long MAX_ATTACK_COOLDOWN = 120_000;
     private static final long RESULT_SETTLE = 2_500;
     private static final long STAR_BONUS_WAIT = 5_000;
+    private static final long RESOURCE_SETTLE = 900;
     private static final int HERO_DROPS = 6;
     static final int STORAGE_BATTLE_CAP = 100;
 
@@ -123,6 +124,7 @@ final class BuilderRun {
     private int cartPans;
     private int lastCartBattle;
     private long storageDeadline;
+    private long storageReadAfter;
     private long cooldownLimit;
     private boolean sawEnds;
     private boolean recheck;
@@ -206,10 +208,8 @@ final class BuilderRun {
         if (options.mode != Mode.BATTLES) return null;
         if (starBonusDeadline == 0) {
             boolean possible = switch (phase) {
-                case READY, RETURNING -> board.find(Mark.BASE) == null;
-                case SEARCH -> recheck;
-                case RESULT_PENDING, RESULT -> true;
-                case DEPLOY, WATCH -> banner(board) == null;
+                case READY, MENU, RESULT_PENDING, RESULT, RETURNING, CART_FIND, CART_OPEN -> true;
+                case SEARCH, DEPLOY, WATCH -> board.find(Mark.RETURN) != null || banner(board) == null;
                 default -> false;
             };
             if (!possible) return null;
@@ -219,12 +219,36 @@ final class BuilderRun {
             if (starBonusDeadline == 0) return null;
             // A blank transition frame isn't evidence that the game is ready for another action.
             boolean resultVisible = board.find(Mark.RETURN) != null;
-            if (resultVisible || board.find(Mark.BASE) != null) {
+            boolean baseVisible = board.find(Mark.BASE) != null;
+            boolean openingCart = phase == Phase.CART_FIND || phase == Phase.CART_OPEN;
+            boolean cartVisible = openingCart && board.find(Mark.CART_TITLE) != null;
+            boolean menuVisible = (phase == Phase.MENU || phase == Phase.SEARCH)
+                    && (board.find(Mark.FIND) != null || board.find(Mark.ATTACK_COOLDOWN) != null);
+            if (options.hasStorageGoal() && !baseVisible && !resultVisible && (menuVisible || cartVisible)) {
+                Match close = board.find(menuVisible ? Mark.ATTACK_CLOSE : Mark.CART_CLOSE);
+                if (close != null) {
+                    board.tap(close.point);
+                    // Return to the HUD without committing to matchmaking or collecting the cart.
+                    phase = Phase.READY;
+                    starBonusDeadline = now + STAR_BONUS_WAIT;
+                    return running("Returning to Builder Base to check storage");
+                }
+            } else if (resultVisible || baseVisible || menuVisible || cartVisible) {
+                starBonusDeadline = 0;
                 if (phase == Phase.RESULT_PENDING && resultVisible) resultReadAfter = now + RESULT_SETTLE;
                 if (phase == Phase.RETURNING || phase == Phase.RESULT || phase == Phase.RESULT_PENDING) {
                     deadline = Math.max(deadline, now + STAR_BONUS_WAIT);
                 }
-                starBonusDeadline = 0;
+                if (options.hasStorageGoal()) {
+                    storageReadAfter = now + RESOURCE_SETTLE;
+                    storageDeadline = 0;
+                    if (baseVisible && openingCart) phase = Phase.READY;
+                }
+                if (phase == Phase.SEARCH || phase == Phase.MENU || phase == Phase.CART_OPEN
+                        || (baseVisible && !resultVisible
+                            && (phase == Phase.DEPLOY || phase == Phase.WATCH || phase == Phase.RESULT_PENDING))) {
+                    recheck = true;
+                }
                 return null;
             }
         }
@@ -242,7 +266,8 @@ final class BuilderRun {
             return new Status("Acknowledging Builder Star Bonus", false, 700);
         }
         if (now >= starBonusDeadline) {
-            throw new ScreenUnavailable("Close the Builder Star Bonus, then Resume.");
+            throw new ScreenUnavailable(visible ? "Close the Builder Star Bonus, then Resume."
+                    : "Return to Builder Base after the Builder Star Bonus, then Resume.");
         }
         return new Status(starBonusTapped || !visible ? "Waiting for Builder Star Bonus to close"
                 : "Looking for the Builder Star Bonus Okay button", false, 450);
@@ -263,13 +288,10 @@ final class BuilderRun {
             return running("Taking over the current Builder Battle");
         }
         if (options.verify && !options.hasStorageGoal()) return done("Builder Base recognized. No taps sent.");
-        if (!options.verify && cartDue()) {
-            cartPans = 0;
-            phase = Phase.CART_FIND;
-            return findCart(board, now);
-        }
-        if (completed >= options.cap()) return finishBattles(options.hasStorageGoal() ? "Safety cap reached." : "");
         if (options.hasStorageGoal()) {
+            if (now < storageReadAfter) {
+                return progress("Waiting for Builder Star Bonus resources to settle", storageReadAfter - now);
+            }
             StorageMeter.Levels storage = board.storage();
             if (storage == null) {
                 if (storageDeadline == 0) storageDeadline = now + 2_500;
@@ -284,6 +306,12 @@ final class BuilderRun {
                 return finishBattles("Goal reached: " + storage.summary(options.storageGoal.percent), true);
             }
         }
+        if (cartDue()) {
+            cartPans = 0;
+            phase = Phase.CART_FIND;
+            return findCart(board, now);
+        }
+        if (completed >= options.cap()) return finishBattles(options.hasStorageGoal() ? "Safety cap reached." : "");
         startPlan();
         board.tap(base.point);
         phase = Phase.MENU;
@@ -707,12 +735,12 @@ final class BuilderRun {
         if (board.find(Mark.BASE) != null) {
             completed++;
             useRequestedSettings();
-            if (completed >= options.cap() && !cartDue()) {
-                return finishBattles(options.hasStorageGoal() ? "Safety cap reached." : "");
+            if (!options.hasStorageGoal() && completed >= options.cap() && !cartDue()) {
+                return finishBattles("");
             }
             phase = Phase.READY; // Verify the village again before another tap.
             if (options.hasStorageGoal() || cartDue()) {
-                return new Status("Battle " + completed + " complete", false, 900);
+                return new Status("Battle " + completed + " complete", false, RESOURCE_SETTLE);
             }
             return running("Battle " + completed + " complete");
         }

@@ -38,6 +38,7 @@ final class BuilderVision implements AutoCloseable {
     private Mat copterDeployed;
     private Mat pekka;
     private Mat starBonusMedal;
+    private Mat starBonusGold;
     private int rawWidth;
     private int rawHeight;
     private double scale;
@@ -81,6 +82,7 @@ final class BuilderVision implements AutoCloseable {
             templates.put(Mark.STAR_BONUS_TITLE, assets.load("marble_star_bonus"));
             templates.put(Mark.STAR_BONUS_OKAY, assets.load("okay"));
             starBonusMedal = assets.load("marble_star_bonus_medal");
+            starBonusGold = assets.load("marble_star_bonus_gold");
             for (String name : List.of("cart_world", "cart_world/empty", "cart_world/ready",
                     "cart_world/marked", "cart_world/filled_alternate")) {
                 cartBodies.add(assets.load(name));
@@ -258,9 +260,10 @@ final class BuilderVision implements AutoCloseable {
             case RETURN -> new Rect(w / 3, h * 2 / 3, w - 2 * (w / 3), h - h * 2 / 3);
             case COLLECT -> new Rect(w / 2, h * 3 / 4, w * 3 / 10, h - h * 3 / 4);
             case CART_CLOSE -> new Rect(w * 69 / 100, h * 4 / 100, w * 14 / 100, h * 15 / 100);
+            case ATTACK_CLOSE -> new Rect(w * 72 / 100, h / 10, w * 12 / 100, h * 15 / 100);
             case FIND -> new Rect(w / 5, h / 3, w - 2 * (w / 5), h - h / 3);
             case ATTACK_COOLDOWN -> new Rect(w * 60 / 100, h * 56 / 100, w * 18 / 100, h * 15 / 100);
-            case STAR_BONUS_TITLE -> new Rect(w * 3 / 10, h / 20, w * 4 / 10, h / 4);
+            case STAR_BONUS_TITLE -> new Rect(w / 4, h / 30, w / 2, h / 3);
             case STAR_BONUS_OKAY -> throw new IllegalArgumentException("The Okay region needs the Star Bonus heading.");
         };
     }
@@ -302,6 +305,12 @@ final class BuilderVision implements AutoCloseable {
             if (mark == Mark.STARTS || mark == Mark.ENDS) return findBanner(mark);
             Rect area = area(screen, mark);
             if ((mark == Mark.COLLECT || mark == Mark.CART_CLOSE) && find(Mark.CART_TITLE) == null) return null;
+            if (mark == Mark.ATTACK_CLOSE) {
+                if (find(Mark.FIND) == null && find(Mark.ATTACK_COOLDOWN) == null) return null;
+                Hit close = matchScales(screen, templates.get(Mark.CART_CLOSE), area, .86,
+                        null, 1.07, 1.10, 1.13, 1.16);
+                return close != null && isRedClose(close.bounds) ? close.match() : null;
+            }
             if (mark == Mark.CART_WORLD) {
                 Hit hit = null;
                 for (Mat body : cartBodies) {
@@ -335,30 +344,53 @@ final class BuilderVision implements AutoCloseable {
                 int[] hsv = medianHsv(hit.bounds);
                 if (hsv[0] < 30 || hsv[0] > 70 || hsv[1] <= 60) return null;
             }
-            if (mark == Mark.CART_CLOSE
-                    && !hasColor(hit.bounds, new Scalar(168, 125, 145), new Scalar(179, 255, 255), .15)
-                    && !hasColor(hit.bounds, new Scalar(0, 125, 145), new Scalar(12, 255, 255), .15)) return null;
+            if (mark == Mark.CART_CLOSE && !isRedClose(hit.bounds)) return null;
             return hit.match();
+        }
+
+        private boolean isRedClose(Rect bounds) {
+            return hasColor(bounds, new Scalar(168, 125, 145), new Scalar(179, 255, 255), .15)
+                    || hasColor(bounds, new Scalar(0, 125, 145), new Scalar(12, 255, 255), .15);
         }
 
         private Hit findStarBonusTitle() {
             Rect region = area(screen, Mark.STAR_BONUS_TITLE);
             // The reference title is from a 726 px-high image, reduced to 82% for the template.
             double expected = screen.rows() / (726 * .82);
-            double[] sizes = new double[19];
-            for (int i = 0; i < sizes.length; i++) sizes[i] = expected * (.64 + .04 * i);
-            Hit hit = matchScales(screen, templates.get(Mark.STAR_BONUS_TITLE), region, .84, null, sizes);
-            if (hit == null || !hasColor(hit.bounds, new Scalar(99, 85, 100),
+            double[] sizes = new double[23];
+            for (int i = 0; i < sizes.length; i++) sizes[i] = expected * (.52 + .04 * i);
+            Mat title = templates.get(Mark.STAR_BONUS_TITLE);
+            Hit hit = matchScales(screen, title, region, .72, null, sizes);
+            if (hit == null) return null;
+            if (hit.score < .90) {
+                // The outlined lettering loses correlation between coarse resize steps.
+                Rect bounds = hit.bounds;
+                double size = (double) bounds.width / title.cols();
+                double halfStep = expected * .02;
+                int margin = Math.max(8, bounds.width / 20);
+                Rect nearby = clipped(bounds.x - margin, bounds.y - margin,
+                        bounds.x + bounds.width + margin, bounds.y + bounds.height + margin);
+                hit = matchScales(screen, title, nearby, .72, hit, size - halfStep, size + halfStep);
+            }
+            if (hit.score < .84 || !hasColor(hit.bounds, new Scalar(99, 85, 100),
                     new Scalar(135, 255, 255), .20)) return null;
 
-            // The silver Builder star identifies the panel; the title alone is not village-specific.
+            // The medal can be obscured by the reward animation. The square Builder Gold
+            // icon in the left reward row also distinguishes this from the Home Village bonus.
             Point center = hit.match().point();
             int width = hit.bounds.width;
             Rect medal = clipped(center.x() - width * .38, center.y() + width * .06,
                     center.x() + width * .38, center.y() + width * .79);
-            double size = (double) width / templates.get(Mark.STAR_BONUS_TITLE).cols();
-            return matchScales(screen, starBonusMedal, medal, .83, null, size * .96, size,
-                    size * 1.04) != null ? hit : null;
+            double size = (double) width / title.cols();
+            if (matchScales(screen, starBonusMedal, medal, .83, null, size * .96, size, size * 1.04) != null) {
+                return hit;
+            }
+            Rect reward = clipped(center.x() - width * .50, center.y() + width * .92,
+                    center.x() + width * .05, center.y() + width * 1.47);
+            Hit gold = matchScales(screen, starBonusGold, reward, .85, null,
+                    size * .90, size * .95, size, size * 1.05, size * 1.10);
+            return gold != null && hasColor(gold.bounds, new Scalar(18, 110, 150),
+                    new Scalar(40, 255, 255), .30) ? hit : null;
         }
 
         private Match findStarBonusOkay() {
@@ -368,11 +400,11 @@ final class BuilderVision implements AutoCloseable {
             int x = title.point().x();
             int y = title.point().y();
             // Search below the heading, centered on the same reward panel.
-            Rect region = clipped(x - width * .38, y + width * .85, x + width * .38, y + width * 1.94);
+            Rect region = clipped(x - width * .45, y + width * .85, x + width * .45, y + width * 2.15);
             Mat okay = templates.get(Mark.STAR_BONUS_OKAY);
             double size = width * .28 / okay.cols();
             Hit hit = matchScales(screen, okay, region, .84, null,
-                    size * .88, size * .94, size, size * 1.06, size * 1.12);
+                    size * .82, size * .88, size * .94, size, size * 1.06, size * 1.12, size * 1.18);
             return hit != null && hasColor(hit.bounds, new Scalar(30, 65, 125),
                     new Scalar(75, 255, 255), .20) ? hit.match() : null;
         }
@@ -763,5 +795,6 @@ final class BuilderVision implements AutoCloseable {
         if (copterDeployed != null) copterDeployed.release();
         if (pekka != null) pekka.release();
         if (starBonusMedal != null) starBonusMedal.release();
+        if (starBonusGold != null) starBonusGold.release();
     }
 }

@@ -246,6 +246,92 @@ public class BuilderRunTest {
         assertEquals(List.of(at(Mark.STAR_BONUS_OKAY)), game.taps);
     }
 
+    @Test public void checksUpdatedStorageAfterBonusBeforeOpeningTheCartOrMatching() throws IOException {
+        for (boolean reached : new boolean[]{true, false}) {
+            Game game = new Game();
+            BuilderRun run = farm(1, reached ? 1 : 3, StorageMeter.Goal.DEFAULT, false);
+            game.storage = new StorageMeter.Levels(false, false);
+            matchBattle(run, game, 0);
+            long returned = returnFromResult(run, game, 3);
+
+            run.step(game.show(Mark.BASE, Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), returned);
+            var wait = run.step(game.show(Mark.BASE, Mark.CART_WORLD), returned + 700);
+            assertFalse(wait.finished());
+            assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), at(Mark.RETURN), at(Mark.STAR_BONUS_OKAY)),
+                    game.taps);
+
+            game.storage = new StorageMeter.Levels(false, reached);
+            var next = run.step(game, returned + 700 + wait.delayMs());
+            assertEquals(reached, next.goalReached());
+            assertEquals(reached, next.finished());
+            assertEquals(reached ? 4 : 5, game.taps.size());
+            if (!reached) assertEquals(at(Mark.BASE), game.taps.get(4));
+            assertTrue(game.pans.isEmpty());
+        }
+    }
+
+    @Test public void waitsForPostBonusStorageEvenIfResumedBeforeTheRewardSettles() throws IOException {
+        Game game = new Game();
+        BuilderRun run = farm(1, 3, StorageMeter.Goal.DEFAULT, false);
+        run.step(game.show(Mark.BASE, Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), 0);
+        game.storage = new StorageMeter.Levels(false, false);
+        var wait = run.step(game.show(Mark.BASE), 700);
+        assertEquals(List.of(at(Mark.STAR_BONUS_OKAY)), game.taps);
+        assertTrue(wait.delayMs() > 0);
+        run.resume();
+        assertFalse(run.step(game, 950).finished());
+        assertEquals(List.of(at(Mark.STAR_BONUS_OKAY)), game.taps);
+        game.storage = new StorageMeter.Levels(true, false);
+        assertTrue(run.step(game, 700 + wait.delayMs()).goalReached());
+        assertEquals(List.of(at(Mark.STAR_BONUS_OKAY)), game.taps);
+    }
+
+    @Test public void checksStorageAgainIfTheBonusInterruptsACartSearch() throws IOException {
+        Game game = new Game();
+        BuilderRun run = farm(1, 1, StorageMeter.Goal.DEFAULT, false);
+        game.storage = new StorageMeter.Levels(false, false);
+        assertFalse(playToBase(run, game, 0).finished());
+        run.step(game.show(Mark.BASE), 4_000); // The scheduled cart is off-screen.
+        run.step(game.show(Mark.BASE, Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), 4_500);
+        var wait = run.step(game.show(Mark.BASE, Mark.CART_WORLD), 5_200);
+        game.storage = new StorageMeter.Levels(true, false);
+        assertTrue(run.step(game, 5_200 + wait.delayMs()).goalReached());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), at(Mark.RETURN), at(Mark.STAR_BONUS_OKAY)),
+                game.taps);
+        assertEquals(List.of(true), game.pans);
+    }
+
+    @Test public void closesTheRevealedAttackMenuBeforeCheckingPostBonusStorage() throws IOException {
+        Game game = new Game();
+        BuilderRun run = farm(1, 3, StorageMeter.Goal.DEFAULT, false);
+        game.storage = new StorageMeter.Levels(false, false);
+        run.step(game.show(Mark.BASE), 0);
+        run.step(game.show(Mark.FIND, Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), 500);
+        run.step(game.show(Mark.FIND), 1_200); // The menu is visible, but its close button isn't.
+        assertEquals(List.of(at(Mark.BASE), at(Mark.STAR_BONUS_OKAY)), game.taps);
+        run.step(game.show(Mark.FIND, Mark.ATTACK_CLOSE), 1_650);
+        run.step(game, 2_000); // A frame of the closing menu cannot trigger another tap.
+        var wait = run.step(game.show(Mark.BASE), 2_400);
+        game.storage = new StorageMeter.Levels(true, false);
+        assertTrue(run.step(game, 2_400 + wait.delayMs()).goalReached());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.STAR_BONUS_OKAY), at(Mark.ATTACK_CLOSE)), game.taps);
+    }
+
+    @Test public void closesAnAlreadyOpenedCartWithoutCollectingBeforeCheckingTheGoal() throws IOException {
+        Game game = new Game();
+        BuilderRun run = farm(1, 1, StorageMeter.Goal.DEFAULT, false);
+        game.storage = new StorageMeter.Levels(false, false);
+        assertFalse(playToBase(run, game, 0).finished());
+        run.step(game.show(Mark.BASE, Mark.CART_WORLD), 4_000);
+        run.step(game.show(Mark.STAR_BONUS_TITLE, Mark.STAR_BONUS_OKAY), 4_500);
+        run.step(game.show(Mark.CART_TITLE, Mark.CART_CLOSE, Mark.COLLECT), 5_200);
+        var wait = run.step(game.show(Mark.BASE), 5_800);
+        game.storage = new StorageMeter.Levels(false, true);
+        assertTrue(run.step(game, 5_800 + wait.delayMs()).goalReached());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), at(Mark.RETURN), at(Mark.CART_WORLD),
+                at(Mark.STAR_BONUS_OKAY), at(Mark.CART_CLOSE)), game.taps);
+    }
+
     @Test public void neverCollectsWithoutRecognizedCartTitle() {
         Game game = new Game().show(Mark.COLLECT);
         BuilderRun run = runner(new Options(Mode.CART, 1, true, true, 0, false));
