@@ -1,9 +1,12 @@
 package org.cocfarm.marble;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -32,6 +35,15 @@ final class BuilderRun {
         }
     }
     enum HeroCard { UNKNOWN, READY, DEPLOYED }
+    /** What happened to the hero in one stage where the runner could deploy it, from worst to best. */
+    enum HeroResult {
+        NOT_RECOGNIZED("card not recognized"), NOT_PLACED("card seen, drop not confirmed"), DEPLOYED("deployed");
+
+        final String label;
+        HeroResult(String label) { this.label = label; }
+    }
+    /** Stage 0 is a battle taken over at an unknown stage. */
+    record HeroStage(int stage, HeroResult result) {}
     enum HeroPower { UNKNOWN, CHARGING, READY }
     enum Strategy {
         FOCUS("Focus"), SPLIT("Split"), COMPARE("Compare");
@@ -97,7 +109,8 @@ final class BuilderRun {
         ScreenUnavailable(String message) { super(message); }
     }
     record Diagnostic(String phase, int battle, int stage, Plan plan, Point selected, Point attempted,
-                      Point drop, List<Point> deployed, int heroMisses, boolean heroRecovery, int lane) {}
+                      Point drop, List<Point> deployed, int heroMisses, boolean heroRecovery, int lane,
+                      List<HeroStage> heroStages) {}
 
     interface Board {
         Match find(Mark mark);
@@ -149,6 +162,9 @@ final class BuilderRun {
     private long heroSettleUntil;
     private boolean lateHero;
     private boolean heroPowerSpent;
+    // Per battle, indexed by stage; null where the hero could not deploy.
+    private final HeroResult[] heroResults = new HeroResult[3];
+    private String snapshot;
     private boolean primaryOnly;
     private int lane;
     private int misses;
@@ -177,7 +193,31 @@ final class BuilderRun {
 
     Diagnostic diagnostic() {
         return new Diagnostic(phase.name(), completed + 1, stage, plan, selected, attempted, place,
-                List.copyOf(deployed.keySet()), heroMisses, lateHero, lane);
+                List.copyOf(deployed.keySet()), heroMisses, lateHero, lane, heroStages());
+    }
+
+    /** A reason to keep the current frame for diagnosis, returned once. */
+    String takeSnapshot() {
+        String reason = snapshot;
+        snapshot = null;
+        return reason;
+    }
+
+    List<HeroStage> heroStages() {
+        List<HeroStage> stages = new ArrayList<>();
+        for (int i = 0; i < heroResults.length; i++) {
+            if (heroResults[i] != null) stages.add(new HeroStage(i, heroResults[i]));
+        }
+        return stages;
+    }
+
+    private void noteHero(HeroResult result) {
+        if (heroResults[stage] == null || heroResults[stage].compareTo(result) < 0) heroResults[stage] = result;
+    }
+
+    private HeroResult heroMissed() {
+        HeroResult result = heroResults[stage];
+        return result == null || result == HeroResult.DEPLOYED ? null : result;
     }
 
     Status step(Board board, long now) throws IOException {
@@ -325,6 +365,7 @@ final class BuilderRun {
                 : new Plan(options.strategy, options.overcharge);
         healthTriggered = heroPowers = splitFallbacks = 0;
         partial = false;
+        Arrays.fill(heroResults, null);
     }
 
     private Status recheckScreen(Board board, long now) throws IOException {
@@ -354,6 +395,11 @@ final class BuilderRun {
                 for (Point card : deployed.keySet()) {
                     if (board.pekkaHealth(card) != PekkaHealth.UNKNOWN) confirmed.put(card, now);
                 }
+            }
+            // An unknown stage that is still stage one keeps that stage's hero outcome.
+            if (number == 0 && stage == 1) {
+                heroResults[0] = heroResults[1];
+                heroResults[1] = null;
             }
             enterStage(number, live, now);
             if (!nextStage) {
@@ -554,8 +600,13 @@ final class BuilderRun {
         before(now, "No Builder Battle result appeared. Take over in the game.");
         boolean deployAllowed = stage == 1 || options.secondStage;
         Point hero = options.hero && deployAllowed ? board.heroSlot() : null;
-        if (partial && banner != null && hero != null && !hero.equals(attempted)
+        // Adopt a hero already on the field after a takeover, or one whose drop landed after its confirmation window.
+        if ((partial || heroMisses > 0) && banner != null && hero != null && !hero.equals(attempted)
                 && board.heroCard() == HeroCard.DEPLOYED) deployed.putIfAbsent(hero, now);
+        if (hero != null && banner != null) {
+            noteHero(deployed.containsKey(hero) ? HeroResult.DEPLOYED
+                    : board.heroCard() == HeroCard.READY ? HeroResult.NOT_PLACED : HeroResult.NOT_RECOGNIZED);
+        }
         if (phase == Phase.WATCH) {
             Status ability = deployAllowed && banner == Mark.ENDS ? combatAbility(board, hero, now) : null;
             if (ability != null) return ability;
@@ -570,7 +621,7 @@ final class BuilderRun {
                         return running("Battle speed: tapped 1× for 4×");
                     }
                 }
-                return running("Watching " + stageLabel());
+                return watching();
             }
             // If selection or deployment hid the hero's card earlier, give only that card a recovery window.
             lateHero = true;
@@ -589,10 +640,14 @@ final class BuilderRun {
             if (confirmed) {
                 if (!heroDrop || workingPlaces[lane] == null) workingPlaces[lane] = place;
                 deployed.put(attempted, now);
+                if (heroDrop) noteHero(HeroResult.DEPLOYED);
                 misses = 0;
             } else if (heroDrop) {
                 if (now < heroSettleUntil) return progress("Confirming hero deployment", 180);
                 heroMisses++;
+                // A blocked drop leaves the card selected, and its border can hide READY. Retry the drop
+                // instead of switching to a troop; a card that still reads READY is tapped again below.
+                if (heroMisses < HERO_DROPS && !ready.contains(hero)) selected = hero;
             } else {
                 workingPlaces[lane] = null;
                 if (++misses >= (lane == 1 ? 3 : 6)) {
@@ -609,10 +664,12 @@ final class BuilderRun {
             Status ability = combatAbility(board, hero, now);
             if (ability != null) return ability;
         }
-        if (hero != null && hero.equals(selected) && !ready.contains(hero) && now < heroSettleUntil) {
-            return progress("Reading selected hero", 180);
-        }
-        Point next = nextCard(ready, hero);
+        // The selection border lowers the hero card's match score, sometimes below READY.
+        // Once tapped, keep the hero selected and drop it instead of switching to a troop.
+        boolean heroHeld = hero != null && hero.equals(selected) && !deployed.containsKey(hero)
+                && board.heroCard() != HeroCard.DEPLOYED;
+        if (heroHeld && !ready.contains(hero)) snapshot = "hero-selected-unrecognized";
+        Point next = heroHeld ? hero : nextCard(ready, hero);
         if (next == null) {
             selected = null;
             if (!deployed.isEmpty() || now > readyUntil) {
@@ -622,11 +679,11 @@ final class BuilderRun {
         }
         if (now > readyUntil) return stopDeploying("Deployment timed out. Take over in the game.");
         boolean heroAction;
-        if (selected == null || !ready.contains(selected)) {
+        if (selected == null || (!heroHeld && !ready.contains(selected))) {
+            if (hero != null && deployed.isEmpty() && !ready.contains(hero)) snapshot = "hero-missing-at-first-card";
             board.tap(next);
             selected = next;
             heroAction = selected.equals(hero);
-            if (heroAction) heroSettleUntil = now + 1_500;
         } else {
             heroAction = selected.equals(hero);
             // Keep the hero behind the opening troop, without advancing the Split rotation.
@@ -684,7 +741,14 @@ final class BuilderRun {
     private Status stopDeploying(String failure) throws IOException {
         if (deployed.isEmpty() && !partial) throw new IOException(failure);
         phase = Phase.WATCH;
-        return running("Watching " + stageLabel());
+        HeroResult missed = heroMissed();
+        if (missed != null) snapshot = "hero-" + missed.name().toLowerCase(Locale.ROOT).replace('_', '-');
+        return watching();
+    }
+
+    private Status watching() {
+        HeroResult missed = heroMissed();
+        return running("Watching " + stageLabel() + (missed == null ? "" : " · hero " + missed.label));
     }
 
     private Status waitForResult(long now) {
@@ -714,7 +778,7 @@ final class BuilderRun {
         }
         journal.record(new Entry(plan, options.strategy == Strategy.COMPARE && !partial,
                 options.profile(), stage, resultSeen - battleStarted, healthTriggered, 0, heroPowers, splitFallbacks,
-                board.result(), partial));
+                board.result(), partial, heroStages()));
         phase = Phase.RESULT;
         deadline = now + 18_000;
         return running("Battle result saved");

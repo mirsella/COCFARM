@@ -7,6 +7,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -101,6 +102,7 @@ final class HistoryView extends LinearLayout {
                 case GAME -> "";
             };
             detail(item, "Ability taps: " + pekka + battle.heroPowers() + " hero · Split fallbacks: " + battle.splitFallbacks());
+            if (battle.heroStages() != null && !battle.heroStages().isEmpty()) detail(item, heroStages(battle.heroStages()));
         }
         more.setVisibility(rows.size() > PAGE_SIZE ? VISIBLE : GONE);
     }
@@ -131,6 +133,14 @@ final class HistoryView extends LinearLayout {
 
     private static String mean(Mean value, String format) {
         return value.reads() == 0 ? "—" : String.format(Locale.US, format, value.value()) + " (n=" + value.reads() + ")";
+    }
+
+    private static String heroStages(List<BuilderRun.HeroStage> stages) {
+        List<String> parts = new ArrayList<>();
+        for (var stage : stages) {
+            parts.add((stage.stage() == 0 ? "current stage" : "stage " + stage.stage()) + " " + stage.result().label);
+        }
+        return "Hero: " + String.join(" · ", parts);
     }
 
     private static String setup(Profile profile) {

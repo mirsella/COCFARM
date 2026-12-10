@@ -34,7 +34,7 @@ final class BattleHistory extends SQLiteOpenHelper implements BattleScore.Journa
             """ + COMPARISON_PROFILE + " GROUP BY deployment, overcharge";
 
     BattleHistory(Context context) {
-        super(context.getApplicationContext(), "builder-battles.db", null, 3);
+        super(context.getApplicationContext(), "builder-battles.db", null, 4);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
@@ -47,18 +47,19 @@ final class BattleHistory extends SQLiteOpenHelper implements BattleScore.Journa
                     low_hp INTEGER NOT NULL, nearby INTEGER NOT NULL,
                     hero_powers INTEGER NOT NULL, split_fallbacks INTEGER NOT NULL,
                     gold INTEGER, damage INTEGER, trophies INTEGER, partial INTEGER NOT NULL DEFAULT 0,
-                    comparison_version INTEGER NOT NULL DEFAULT 1
+                    comparison_version INTEGER NOT NULL DEFAULT 1, hero_result TEXT
                 )
                 """);
         db.execSQL("CREATE INDEX battles_comparison ON battles(comparison, hero, stage_two, card_offset, deployment, overcharge)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int from, int to) {
-        if ((from != 1 && from != 2) || to != 3) {
+        if (from < 1 || from > 3 || to != 4) {
             throw new IllegalStateException("No battle history migration from " + from + " to " + to);
         }
         if (from == 1) db.execSQL("ALTER TABLE battles ADD COLUMN partial INTEGER NOT NULL DEFAULT 0");
-        db.execSQL("ALTER TABLE battles ADD COLUMN comparison_version INTEGER NOT NULL DEFAULT 1");
+        if (from <= 2) db.execSQL("ALTER TABLE battles ADD COLUMN comparison_version INTEGER NOT NULL DEFAULT 1");
+        db.execSQL("ALTER TABLE battles ADD COLUMN hero_result TEXT");
     }
 
     @Override public long comparisonCount(Profile profile) throws IOException {
@@ -89,6 +90,7 @@ final class BattleHistory extends SQLiteOpenHelper implements BattleScore.Journa
         fields.put("damage", entry.result().damage());
         fields.put("trophies", entry.result().trophies());
         fields.put("partial", entry.partial());
+        fields.put("hero_result", BattleScore.heroStages(entry.heroStages()));
         try {
             getWritableDatabase().insertOrThrow("battles", null, fields);
         } catch (SQLException e) {
@@ -100,7 +102,7 @@ final class BattleHistory extends SQLiteOpenHelper implements BattleScore.Journa
         try (Cursor rows = getReadableDatabase().rawQuery("""
                 SELECT id, played_at, deployment, overcharge, comparison, hero, stage_two, card_offset,
                        stages, duration_ms, low_hp, nearby, hero_powers, split_fallbacks, gold, damage, trophies, partial,
-                       comparison_version
+                       comparison_version, hero_result
                 FROM battles WHERE id < ? ORDER BY id DESC LIMIT ?
                 """, new String[]{Long.toString(before), Integer.toString(limit)})) {
             List<Row> result = new ArrayList<>();
@@ -108,7 +110,8 @@ final class BattleHistory extends SQLiteOpenHelper implements BattleScore.Journa
                 var profile = new Profile(rows.getInt(5) != 0, rows.getInt(6) != 0, rows.getInt(7));
                 Entry entry = new Entry(plan(rows, 2), rows.getInt(4) != 0, profile, rows.getInt(8), rows.getLong(9),
                         rows.getInt(10), rows.getInt(11), rows.getInt(12), rows.getInt(13),
-                        new Result(number(rows, 14), number(rows, 15), number(rows, 16)), rows.getInt(17) != 0);
+                        new Result(number(rows, 14), number(rows, 15), number(rows, 16)), rows.getInt(17) != 0,
+                        BattleScore.heroStages(rows.isNull(19) ? null : rows.getString(19)));
                 result.add(new Row(rows.getLong(0), rows.getLong(1), entry,
                         entry.comparison() && rows.getInt(18) != BattleScore.COMPARISON_VERSION));
             }

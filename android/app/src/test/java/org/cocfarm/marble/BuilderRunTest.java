@@ -12,6 +12,8 @@ import java.util.List;
 
 import org.cocfarm.marble.BuilderRun.HeroCard;
 import org.cocfarm.marble.BuilderRun.HeroPower;
+import org.cocfarm.marble.BuilderRun.HeroResult;
+import org.cocfarm.marble.BuilderRun.HeroStage;
 import org.cocfarm.marble.BuilderRun.Mark;
 import org.cocfarm.marble.BuilderRun.Match;
 import org.cocfarm.marble.BuilderRun.Mode;
@@ -530,6 +532,121 @@ public class BuilderRunTest {
         run.step(game, 10);
         assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), CARD, DROP, CARD, primary,
                 game.hero, primary, secondTroop, new Point(DROP.x(), DROP.y() + 100)), game.taps);
+    }
+
+    @Test public void recordsAndSnapshotsAHeroCardThatIsNeverRecognized() throws IOException {
+        Game game = new Game();
+        game.hero = new Point(68, 830);
+        Journal journal = new Journal();
+        BuilderRun run = new BuilderRun(new Options(Mode.BATTLES, 1, false, true, 0, false), journal);
+        matchBattle(run, game, 0);
+        game.cards = List.of(CARD); // the hero card reads UNKNOWN, so it is not among the ready cards
+        run.step(game.show(Mark.ENDS), 3);
+        assertEquals("hero-missing-at-first-card", run.takeSnapshot());
+        assertEquals(null, run.takeSnapshot());
+        run.step(game, 4);
+        game.cards = List.of();
+        assertTrue(run.step(game, 5).text().contains("hero card not recognized"));
+        assertEquals("hero-not-recognized", run.takeSnapshot());
+        long returned = returnFromResult(run, game, 6);
+        assertTrue(run.step(game.show(Mark.BASE), returned).finished());
+        assertEquals(List.of(new HeroStage(1, HeroResult.NOT_RECOGNIZED)), journal.entries.get(0).heroStages());
+    }
+
+    @Test public void recordsADeployedHeroWithoutASnapshot() throws IOException {
+        Game game = new Game();
+        game.hero = new Point(68, 830);
+        Journal journal = new Journal();
+        BuilderRun run = new BuilderRun(new Options(Mode.BATTLES, 1, false, true, 0, false), journal);
+        matchBattle(run, game, 0);
+        game.heroCard = HeroCard.READY;
+        game.cards = List.of(game.hero, CARD);
+        run.step(game.show(Mark.ENDS), 3);
+        run.step(game, 4);
+        game.cards = List.of(game.hero);
+        run.step(game, 5); // troop confirmed, hero selected
+        run.step(game, 6); // hero dropped
+        game.cards = List.of();
+        game.heroCard = HeroCard.DEPLOYED;
+        assertFalse(run.step(game, 7).text().contains("hero"));
+        run.step(game, 8);
+        assertEquals(null, run.takeSnapshot());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), CARD, DROP, game.hero, DROP), game.taps);
+        long returned = returnFromResult(run, game, 9);
+        assertTrue(run.step(game.show(Mark.BASE), returned).finished());
+        assertEquals(List.of(new HeroStage(1, HeroResult.DEPLOYED)), journal.entries.get(0).heroStages());
+    }
+
+    @Test public void dropsASelectedHeroWhoseHighlightedCardNoLongerReadsReady() throws IOException {
+        Game game = new Game();
+        game.hero = new Point(68, 830);
+        Point secondTroop = new Point(289, 830);
+        Journal journal = new Journal();
+        BuilderRun run = new BuilderRun(new Options(Mode.BATTLES, 1, false, true, 0, false), journal);
+        matchBattle(run, game, 0);
+        game.heroCard = HeroCard.READY;
+        game.cards = List.of(game.hero, CARD, secondTroop);
+        run.step(game.show(Mark.ENDS), 3);
+        run.step(game, 4);
+        game.cards = List.of(game.hero, secondTroop);
+        run.step(game, 5); // troop confirmed, hero selected
+        game.heroCard = HeroCard.UNKNOWN; // the selection border hides the ready card
+        game.cards = List.of(secondTroop);
+        assertTrue(run.step(game, 6).text().contains("Deploying hero")); // dropped without waiting
+        assertEquals("hero-selected-unrecognized", run.takeSnapshot());
+        game.heroCard = HeroCard.DEPLOYED;
+        run.step(game, 7); // hero confirmed, next troop selected
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), CARD, DROP, game.hero, DROP, secondTroop), game.taps);
+        assertEquals(List.of(new HeroStage(1, HeroResult.DEPLOYED)), run.heroStages());
+    }
+
+    @Test public void retriesABlockedHeroDropAndAdoptsAHeroThatLandsLate() throws IOException {
+        Game game = new Game();
+        game.hero = new Point(68, 830);
+        Point secondTroop = new Point(289, 830);
+        BuilderRun run = battles(1, true);
+        matchBattle(run, game, 0);
+        game.heroCard = HeroCard.READY;
+        game.cards = List.of(game.hero, CARD, secondTroop);
+        run.step(game.show(Mark.ENDS), 3);
+        run.step(game, 4);
+        game.cards = List.of(game.hero, secondTroop);
+        run.step(game, 5); // troop confirmed, hero selected
+        game.heroCard = HeroCard.UNKNOWN; // the card stays selected after each blocked drop
+        game.cards = List.of(secondTroop);
+        run.step(game, 6);
+        assertTrue(run.step(game, 1_600).text().contains("Deploying hero")); // retried, not a troop
+        Point retry = new Point(DROP.x() + 1, DROP.y());
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), CARD, DROP, game.hero, DROP, retry), game.taps);
+
+        game.heroCard = HeroCard.READY;
+        game.cards = List.of(game.hero, secondTroop);
+        run.step(game, 3_200); // still unconfirmed; a ready card is selected again
+        game.heroCard = HeroCard.DEPLOYED; // the earlier drop landed after its confirmation window
+        game.cards = List.of(secondTroop);
+        run.step(game, 3_300);
+        assertEquals(List.of(at(Mark.BASE), at(Mark.FIND), CARD, DROP, game.hero, DROP, retry,
+                game.hero, secondTroop), game.taps);
+        assertEquals(List.of(new HeroStage(1, HeroResult.DEPLOYED)), run.heroStages());
+    }
+
+    @Test public void resumingAnUnknownStageKeepsTheStageOneHeroOutcome() throws IOException {
+        Game game = new Game();
+        game.hero = new Point(68, 830);
+        BuilderRun run = battles(1, true);
+        matchBattle(run, game, 0);
+        game.heroCard = HeroCard.READY;
+        game.cards = List.of(game.hero);
+        run.step(game.show(Mark.ENDS), 3);
+        run.step(game, 4);
+        game.heroCard = HeroCard.DEPLOYED;
+        game.cards = List.of();
+        run.step(game, 5);
+        run.step(game.show(Mark.ENDS, Mark.ATTACKER), 6);
+        run.resume();
+        assertTrue(run.step(game, 7).text().contains("Resuming"));
+        run.step(game.show(Mark.ENDS), 8);
+        assertEquals(List.of(new HeroStage(0, HeroResult.DEPLOYED)), run.heroStages());
     }
 
     @Test public void heroPowerFiresOnlyAfterDeploymentAndOnceUntilTheMeterRecharges() throws IOException {
