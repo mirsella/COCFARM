@@ -1,9 +1,12 @@
 package org.cocfarm.marble;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import org.cocfarm.marble.BuilderRun.HeroResult;
+import org.cocfarm.marble.BuilderRun.HeroStage;
 import org.cocfarm.marble.BuilderRun.Overcharge;
 import org.cocfarm.marble.BuilderRun.Strategy;
 
@@ -39,9 +42,30 @@ final class BattleScore {
     record Profile(boolean hero, boolean stageTwo, int cardOffset) {}
 
     // Keep the legacy counter names in the trace format; Half HP rows use lowHp for health-triggered taps.
+    // heroStages is null for battles saved before it was recorded.
     record Entry(Plan plan, boolean comparison, Profile profile,
                   int stages, long durationMs, int lowHp, int nearby, int heroPowers, int splitFallbacks,
-                  Result result, boolean partial) {}
+                  Result result, boolean partial, List<HeroStage> heroStages) {}
+
+    static String heroStages(List<HeroStage> stages) {
+        StringBuilder text = new StringBuilder();
+        for (HeroStage stage : stages) {
+            if (text.length() > 0) text.append(',');
+            text.append(stage.stage()).append('=').append(stage.result().name());
+        }
+        return text.toString();
+    }
+
+    static List<HeroStage> heroStages(String text) {
+        if (text == null) return null;
+        List<HeroStage> stages = new ArrayList<>();
+        if (text.isEmpty()) return stages;
+        for (String item : text.split(",")) {
+            String[] parts = item.split("=", 2);
+            stages.add(new HeroStage(Integer.parseInt(parts[0]), HeroResult.valueOf(parts[1])));
+        }
+        return stages;
+    }
 
     interface Journal {
         long comparisonCount(Profile profile) throws IOException;

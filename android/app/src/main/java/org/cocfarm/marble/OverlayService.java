@@ -62,6 +62,7 @@ public final class OverlayService extends Service {
     private final Runnable tick = this::tick;
     private RootDevice device;
     private BattleHistory journal;
+    private RunLog runLog;
     private WindowManager windows;
     private NotificationManager notifications;
     private SharedPreferences prefs;
@@ -123,10 +124,19 @@ public final class OverlayService extends Service {
         final boolean verify;
         AndroidVision vision;
 
-        Session(Options options, BattleHistory journal) {
+        Session(Options options, BattleHistory history, RunLog log) {
             mode = options.mode();
             verify = options.verify();
-            run = new BuilderRun(options, journal);
+            run = new BuilderRun(options, new BattleScore.Journal() {
+                @Override public long comparisonCount(BattleScore.Profile profile) throws IOException {
+                    return history.comparisonCount(profile);
+                }
+
+                @Override public void record(BattleScore.Entry entry) throws IOException {
+                    log.battle(entry);
+                    history.record(entry);
+                }
+            });
         }
 
         @Override public void close() {
@@ -138,6 +148,7 @@ public final class OverlayService extends Service {
         super.onCreate();
         device = new RootDevice(this);
         journal = new BattleHistory(this);
+        runLog = new RunLog(this);
         windows = getSystemService(WindowManager.class);
         notifications = getSystemService(NotificationManager.class);
         prefs = getSharedPreferences("runner", MODE_PRIVATE);
@@ -578,13 +589,25 @@ public final class OverlayService extends Service {
         if (session != null) return;
         if (!verify) notifications.cancel(RUN_ALERT);
         control.invalidate();
-        session = new Session(settings(verify), journal);
+        Options options = settings(verify);
+        session = new Session(options, journal, runLog);
+        long installed = installedAt();
+        worker.execute(() -> runLog.start(options, installed));
         inFlight = paused = recheckScreen = warning = showHistory = dockAfterEdit = false;
         expanded = expandAfterTick = false;
         detail = "Checking the game screen…";
         render();
         if (mode == Mode.BATTLES && cartEvery > 0) dockUpperLeft();
         schedule(250);
+    }
+
+    private long installedAt() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            Log.w("MarbleRunner", "Couldn't read this app's install time for diagnostics", e);
+            return 0;
+        }
     }
 
     private Options settings(boolean verify) {
@@ -646,6 +669,7 @@ public final class OverlayService extends Service {
         worker.execute(() -> {
             Status status = null;
             Exception failure = null;
+            byte[] capture = null;
             try {
                 control.require(epoch);
                 if (current.vision == null) {
@@ -655,7 +679,10 @@ public final class OverlayService extends Service {
                 if (reset) current.run.resume();
                 control.require(epoch);
                 Options frameOptions = current.run.applySettings(edited);
-                try (BuilderVision.Frame board = current.vision.frame(device.capture(), frameOptions,
+                long captureStart = SystemClock.elapsedRealtime();
+                capture = device.capture();
+                long captureMs = SystemClock.elapsedRealtime() - captureStart;
+                try (BuilderVision.Frame board = current.vision.frame(capture, frameOptions,
                         new BuilderVision.Input() {
                             @Override public void tap(Point point) throws IOException {
                                 requireClearPath(point, point);
@@ -672,12 +699,26 @@ public final class OverlayService extends Service {
                             }
                         })) {
                     control.require(epoch);
-                    status = current.run.step(board, SystemClock.elapsedRealtime());
+                    BuilderRun.Diagnostic before = current.run.diagnostic();
+                    long stepStart = SystemClock.elapsedRealtime();
+                    try {
+                        status = current.run.step(board, stepStart);
+                    } finally {
+                        runLog.frame(before, current.run.diagnostic(), board, status,
+                                captureMs, SystemClock.elapsedRealtime() - stepStart);
+                        String reason = current.run.takeSnapshot();
+                        if (reason != null) runLog.snapshot(reason, capture);
+                    }
                 }
             } catch (IOException | RuntimeException e) {
                 failure = e;
             } catch (LinkageError e) {
                 failure = new IOException("Couldn't start the bundled vision library.", e);
+            }
+            if (failure != null && !(failure instanceof RunControl.Changed)) {
+                runLog.write("error", RunLog.fields("message", String.valueOf(failure.getMessage()),
+                        "kind", failure.getClass().getSimpleName()));
+                if (!(failure instanceof RootDevice.InterruptedScreen)) runLog.snapshot("error", capture);
             }
             Status result = status;
             Exception error = failure;
@@ -739,6 +780,7 @@ public final class OverlayService extends Service {
 
     private void suspend(String message) {
         Log.i("MarbleRunner", "Paused: " + message);
+        worker.execute(() -> runLog.write("pause", RunLog.fields("message", message)));
         boolean wasHeld = held();
         boolean alert = !paused && session != null && !session.verify;
         paused = true;
@@ -750,6 +792,9 @@ public final class OverlayService extends Service {
 
     private void endSession(String message, boolean failed) {
         if (session != null && !session.verify && failed) postRunAlert("Needs attention", message);
+        if (session != null) {
+            worker.execute(() -> runLog.write("end", RunLog.fields("message", message, "failed", failed)));
+        }
         clearSession();
         detail = message;
         warning = failed;
@@ -835,6 +880,7 @@ public final class OverlayService extends Service {
     @Override public void onDestroy() {
         clearSession();
         worker.execute(journal::close);
+        worker.execute(runLog::close);
         worker.shutdown();
         panelBounds = null;
         if (panel != null && panel.isAttachedToWindow()) windows.removeViewImmediate(panel);
