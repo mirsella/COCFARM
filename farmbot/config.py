@@ -690,7 +690,7 @@ class HumanConfig:
     enabled: bool = True
     tap_spread: bool = True  # taps land around their point, not on one pixel
     tap_hold: bool = True  # each tap held down its own short while
-    waits: bool = True  # waits after a tap run a touch longer; the rest between rounds varies
+    waits: bool = False  # waits after a tap run a touch longer; the rest between rounds varies
     swipes: bool = True  # swipes start a little off and vary in speed
     curved_swipes: bool = False  # ...along a slight curve, quick in the middle (written to the touchscreen)
     chore_order: bool = True  # the village's jobs in a different order each round
@@ -766,6 +766,26 @@ class NotifyConfig:
     on_upgrade_done: bool = True  # an upgrade the village data showed under way is done
     on_upgrade_started: bool = True  # the bot started an upgrade: what, and when it'll be done
     alert_cooldown_minutes: int = 30  # the same alert at most once in this long; repeats are counted in the next
+    phone: bool = True  # Android: also as the phone's own notifications (no webhook needed)
+
+
+@dataclass
+class BatteryConfig:
+    """Android: when the phone itself may farm (Windows ignores it). It pauses
+    at the next safe point, and carries on once it's all right again."""
+
+    only_while_charging: bool = False
+    pause_below: int = 1  # % battery: pause below it (resumes 5 points higher); 0: never
+    pause_above: int = 45  # °C, the battery's temperature: pause above it (resumes 5° lower); 0: never
+
+
+@dataclass
+class GoalConfig:
+    """Android: farm until this run has gained ``amount`` of ``resource``, then
+    stop (Windows ignores it). "off": no goal."""
+
+    resource: str = "off"  # "off", "gold", "elixir" or "dark"
+    amount: int = 0
 
 
 OTHER_DEVICE = ("reload", "wait", "pause")  # bot.other_device: what to do when you play elsewhere
@@ -869,6 +889,10 @@ class UpgradeConfig:
     start_gold: int = 0
     start_elixir: int = 0
     start_dark: int = 0
+    # Never spent below these amounts: upgrades get only what's above them (0: all of it).
+    reserve_gold: int = 0
+    reserve_elixir: int = 0
+    reserve_dark: int = 0
     # What gets upgraded, first to last: each takes what it can of the full
     # storages before the next. Pets: dark elixir; heroes and research: elixir
     # or dark elixir; buildings: gold, elixir or dark elixir; walls (when
@@ -939,6 +963,7 @@ BREAK_BY = ("attacks", "minutes")  # what schedule.breaks come after
 RANGES = ("schedule.break_every", "schedule.break_minutes", "schedule.break_play", "clan.donate_every",
           "bot.collect_minutes", "builder.cart_every")
 BUILDER_CORNERS = ("auto", "left", "top", "right")
+DROP_DISTANCES = ("close", "far")
 BUILDER_HEROES = ("any", "machine", "copter")
 SPELL_PLACEMENTS = ("together", "spread")
 TROOP_PLACEMENTS = ("spread", "loot", "layout")
@@ -967,6 +992,10 @@ class BuilderConfig:
     """Builder base battles (see ``farmbot/tasks/builder.py``)."""
 
     corner: str = "auto"  # where the army goes in: auto = farthest from the base
+    # How far out from the base the army lands on that side: "close" (just
+    # off its buildings) or "far" (out at the map's edge: the troops walk
+    # longer before the fight; witches summon more bats on the way).
+    drop_distance: str = "far"
     use_hero: bool = True
     # Swap to the other builder hero before a base when the current one's
     # health is below this share (it carries its damage into the second base).
@@ -1104,6 +1133,8 @@ class ProfilesConfig:
     # last on this farm's emulator: their villages' names, in its order. Two
     # or more: it can switch accounts when full (instances.switching()).
     switch_list: list[str] = field(default_factory=list)
+    # The phone app's switch (off unless turned on there); Windows always keeps a profile per account.
+    per_account: bool = False
 
 
 @dataclass
@@ -1125,6 +1156,8 @@ class Config:
     notify: NotifyConfig = field(default_factory=NotifyConfig)
     ai: AIConfig = field(default_factory=AIConfig)
     web: WebConfig = field(default_factory=WebConfig)
+    battery: BatteryConfig = field(default_factory=BatteryConfig)
+    goal: GoalConfig = field(default_factory=GoalConfig)
     bot: BotConfig = field(default_factory=BotConfig)
     walls: WallsConfig = field(default_factory=WallsConfig)
     upgrade: UpgradeConfig = field(default_factory=UpgradeConfig)
@@ -1224,6 +1257,8 @@ class Config:
             raise ValueError(f"builder.first_hero must be one of {BUILDER_HEROES}")
         if self.builder.corner not in BUILDER_CORNERS:
             raise ValueError(f"builder.corner must be one of {BUILDER_CORNERS}")
+        if self.builder.drop_distance not in DROP_DISTANCES:
+            raise ValueError(f"builder.drop_distance must be one of {DROP_DISTANCES}")
         if self.walls.use not in WALL_RESOURCES:
             raise ValueError(f"walls.use must be one of {WALL_RESOURCES}")
         if self.upgrade.first not in UPGRADE_FIRST:

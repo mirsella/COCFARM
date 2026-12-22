@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
-from farmbot import text
+from farmbot import screens as screens_module, text
 from farmbot.game import Game
 from farmbot.geometry import Rect
 from farmbot.vision import TemplateLibrary, Vision
@@ -367,7 +367,9 @@ class FakeClock:
 
 
 @pytest.fixture
-def make_game(vision: Vision):
+def make_game(vision: Vision, monkeypatch):
+    # They are drawn anywhere, too: not only where the real game shows them.
+    monkeypatch.setattr(screens_module, "BANDS", {})
     # Synthetic buttons are drawn at the pictures' own size: the UI scale is
     # known (1), not worked out again and again on screens without an anchor
     # (each try is ~28 full-screen matches). ui_scale=0 works it out as the bot does.

@@ -28,6 +28,28 @@ STARS = ((325, 140), (430, 64), (535, 140))
 STAR_HALF = 5
 EARNED, UNEARNED = 200, 120  # a star's brightness: earned above, not earned below; between: no stars shown
 DAMAGE = (390, 110, 475, 140)  # x0, y0, x1, y1 of the green "88%"
+# The result screen grows from the screen's middle by the smaller of the
+# width over 860 and the height over this: on a screen as narrow as the PC's
+# (860 x 672) its width sets the size; on a phone's wide one, its height.
+# Measured: the stars are 1.26x on a phone's 2340 x 1080 screen (1690 x 780 once
+# scaled to the pictures), as big as the width alone would make them at 860.
+LAYOUT_HEIGHT = 619
+# A clan war's result screen has its stars and damage this much lower ("New Best"
+# over them, the war's rewards either side): measured on the PC's and a phone's.
+WAR_DROP = 36
+STANDARD_HEIGHT = 672
+
+
+def _layout(screen: np.ndarray) -> tuple[float, float, float]:
+    """How the 860 x 672 result layout sits on ``screen``: its size and middle."""
+    height, width = screen.shape[:2]
+    return min(width / STANDARD_WIDTH, height / LAYOUT_HEIGHT), width / 2, height / 2
+
+
+def _at(screen: np.ndarray, x: float, y: float) -> tuple[int, int]:
+    """A point of the 860 x 672 result layout, on ``screen``."""
+    size, mid_x, mid_y = _layout(screen)
+    return round(mid_x + (x - STANDARD_WIDTH / 2) * size), round(mid_y + (y - STANDARD_HEIGHT / 2) * size)
 GREEN = ((35, 80, 120), (85, 255, 255))
 LABEL = (432, 104)  # the centre of "Total damage:" (over the percentage), where the spots above are
 LABEL_WORD = "damage"  # the word looked for: the OCR reads "Total" as "Toba'" or "Yoeal", "damage" as "danage"
@@ -44,11 +66,11 @@ class Result:
 
 def stars(screen: np.ndarray, shift: Shift = (0, 0)) -> int | None:
     """Stars earned, or None if the three stars aren't plainly there."""
-    s = screen.shape[1] / STANDARD_WIDTH
+    s = _layout(screen)[0]
     value = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)[..., 2]
     count = 0
     for x, y in STARS:
-        x, y, h = round((x + shift[0]) * s), round((y + shift[1]) * s), max(2, round(STAR_HALF * s))
+        (x, y), h = _at(screen, x + shift[0], y + shift[1]), max(2, round(STAR_HALF * s))
         if not (h <= x <= value.shape[1] - h and h <= y <= value.shape[0] - h):
             return None  # (moved off the screen)
         level = float(value[y - h:y + h, x - h:x + h].mean())
@@ -77,8 +99,7 @@ def split(mask: np.ndarray) -> list[np.ndarray]:
 
 def damage(screen: np.ndarray, font: text.Font, shift: Shift = (0, 0)) -> int | None:
     """The Total damage %, or None if it can't be read."""
-    s = screen.shape[1] / STANDARD_WIDTH
-    x0, y0, x1, y1 = (round((v + shift[i % 2]) * s) for i, v in enumerate(DAMAGE))
+    (x0, y0), (x1, y1) = (_at(screen, DAMAGE[i] + shift[0], DAMAGE[i + 1] + shift[1]) for i in (0, 2))
     if x0 < 0 or y0 < 0 or x1 > screen.shape[1] or y1 > screen.shape[0]:
         return None
     hsv = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
@@ -117,15 +138,16 @@ def anchor(screen: np.ndarray) -> Shift | None:
     if it doesn't find it (no OCR, or not a result screen). Its white letters
     sit on a silver or see-through star: read as dark on white first (best),
     then as they are, bigger."""
-    s = screen.shape[1] / STANDARD_WIDTH
+    size, mid_x, mid_y = _layout(screen)
     h, w = screen.shape[:2]
     left = w // 4
     top = screen[:h // 2, left:w - w // 4]
     for image, zoom in ((redact.light_text(top), 2), (top, 3)):
         for rect, line in redact.read_text(image, zoom) or []:
             if _is_label(line):
-                return (round((left + rect.x + rect.w / 2) / s) - LABEL[0],
-                        round((rect.y + rect.h / 2) / s) - LABEL[1])
+                x, y = left + rect.x + rect.w / 2, rect.y + rect.h / 2
+                return (round((x - mid_x) / size + STANDARD_WIDTH / 2) - LABEL[0],
+                        round((y - mid_y) / size + STANDARD_HEIGHT / 2) - LABEL[1])
     return None
 
 
@@ -149,16 +171,19 @@ OVERALL_LABEL = (110, 166, 108, 22)
 OVERALL_LETTERS = 7
 
 
-def overall_damage(screen: np.ndarray, font: text.Font, most: int = 100) -> int | None:
+def overall_damage(screen: np.ndarray, font: text.Font, ui_scale: float = 0.0, inset: int = 0,
+                   most: int = 100) -> int | None:
     """The Overall Damage % during a battle, or None if it can't be read
     (``most``: the highest it goes, 200 on the Builder Base: both bases).
     The number is the last run of digits left of the "%" sign, the right
-    end of the box."""
-    s = screen.shape[1] / STANDARD_WIDTH
-    h, w = screen.shape[:2]
+    end of the box. ``ui_scale``: the game's measured one (Game.ui_scale).
+    The game's buttons go with the screen's height times it, not with its
+    width: a wide phone's screen is far wider than a PC's for the same buttons.
+    ``inset``: a camera hole's HUD inset (see farmbot.hud), the box that much further left."""
+    s, w, h = _hud_corner(screen, ui_scale, inset)
     dx, dy, bw, bh = OVERALL_BOX
     region = Rect(w - round(dx * s), h - round(dy * s), round(bw * s), round(bh * s))
-    if not _overall_label(screen):
+    if not _overall_label(screen, ui_scale, inset):
         return None  # no "Overall Damage" over it: not a battle's damage
     low, high = OVERALL_HEIGHT[0] * s, OVERALL_HEIGHT[1] * s
     found = [(x, m) for x, m in text.pieces(screen, region) if low <= m.shape[0] <= high and m.shape[1] >= 3 * s]
@@ -176,10 +201,16 @@ def overall_damage(screen: np.ndarray, font: text.Font, most: int = 100) -> int 
     return value if value is not None and value <= most else None
 
 
-def _overall_label(screen: np.ndarray) -> bool:
-    """The words "Overall Damage" show bottom right: a battle is on."""
-    s = screen.shape[1] / STANDARD_WIDTH
+def _hud_corner(screen: np.ndarray, ui_scale: float, inset: int) -> tuple[float, int, int]:
+    """What's placed from the bottom right corner in a battle: its size, and
+    the corner's x (moved in by the HUD's ``inset``) and y."""
     h, w = screen.shape[:2]
+    return h * ui_scale / STANDARD_HEIGHT if ui_scale else w / STANDARD_WIDTH, w - inset, h
+
+
+def _overall_label(screen: np.ndarray, ui_scale: float = 0.0, inset: int = 0) -> bool:
+    """The words "Overall Damage" show bottom right: a battle is on."""
+    s, w, h = _hud_corner(screen, ui_scale, inset)
     lx, ly, lw, lh = OVERALL_LABEL
     label = Rect(w - round(lx * s), h - round(ly * s), round(lw * s), round(lh * s))
     return len(text.pieces(screen, label)) >= OVERALL_LETTERS
@@ -212,14 +243,14 @@ def _drawn_star(width: int, height: int) -> np.ndarray:
     return star
 
 
-def battle_stars(screen: np.ndarray) -> list[str] | None:
+def battle_stars(screen: np.ndarray, ui_scale: float = 0.0, inset: int = 0) -> list[str] | None:
     """The stars lit so far during a battle, left to right, each "bronze"
     or "silver" (Home's white ones are "silver"); None if no battle's
-    "Overall Damage" shows. See :func:`stars_earned`."""
-    if not _overall_label(screen):
+    "Overall Damage" shows. See :func:`stars_earned`; ``ui_scale`` and
+    ``inset`` as for :func:`overall_damage`."""
+    if not _overall_label(screen, ui_scale, inset):
         return None
-    s = screen.shape[1] / STANDARD_WIDTH
-    h, w = screen.shape[:2]
+    s, w, h = _hud_corner(screen, ui_scale, inset)
     dx, dy, bw, bh = BATTLE_STARS_BOX
     x0, y0 = max(w - round(dx * s), 0), max(h - round(dy * s), 0)
     hsv = cv2.cvtColor(screen[y0:y0 + round(bh * s), x0:x0 + round(bw * s)], cv2.COLOR_BGR2HSV)

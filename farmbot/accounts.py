@@ -48,6 +48,38 @@ DIFFERENT = 0.7  # less alike than this: another name (in between: not sure)
 LETTER_WIDTH = 0.4
 LETTERS_SAME = 0.72  # each window at least this alike: maybe the same name
 LETTERS_DIFFERENT = 0.62  # a window less alike than this: another name
+# The screen height the HUD is drawn for, when it isn't the screen's own: the phone sets
+# it (its screenshots are scaled by the measured UI scale, so the HUD shows at the
+# pictures' size, game.REFERENCE_HEIGHT, on a shorter screen). None: the screen's height.
+hud_height: int | None = None
+# The phone's: names are cut from the raw screenshot scaled by this fixed UI scale, not the
+# measured one. A measured scale 0.02 apart (another button, a recalibration) resampled the
+# name enough to read as "not sure" (0.85 to 0.79), and one phone must always give the same
+# picture of the same name. None (Windows): the bot's own screen, as before.
+name_ui_scale: float | None = None
+
+
+# A screen whose measured scale is further than this from name_ui_scale (a tablet's 0.98)
+# draws its HUD elsewhere at that scale: cut at the fixed one, the name lost a letter and
+# took in the clan tag. There, the first scale measured on that screen size is kept.
+NAME_SCALE_REACH = 0.12
+_size_scales: dict[tuple[int, int], float] = {}
+
+
+def name_screen(game) -> np.ndarray:
+    """The screen a player name is cut from (see ``name_ui_scale``)."""
+    raw = getattr(game, "raw", None)
+    if name_ui_scale and raw is not None:
+        from farmbot.game import normalize
+
+        scale = name_ui_scale
+        measured = getattr(game, "ui_scale", 0.0) or 0.0
+        if measured and abs(measured - name_ui_scale) > NAME_SCALE_REACH:
+            scale = _size_scales.setdefault(raw.shape[:2], measured)
+            if abs(measured - scale) > NAME_SCALE_REACH:  # another screen at this size
+                scale = _size_scales[raw.shape[:2]] = measured
+        return normalize(raw, ui_scale=scale)
+    return game.screen
 
 OCR_SCRIPT = Path(__file__).parent / "ocr.ps1"
 OCR_ZOOM = 4  # the letters are about 12 px tall: Windows reads them better bigger
@@ -76,8 +108,12 @@ def name_picture(screen: np.ndarray) -> np.ndarray | None:
 
 
 def _name(screen: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-    scale = screen.shape[0] / BASE_HEIGHT
+    scale = (hud_height or screen.shape[0]) / BASE_HEIGHT
     x, y, w, h = (round(v * scale) for v in NAME_AREA)
+    if hud_height:  # a phone: a camera hole's HUD inset moves the name right
+        from farmbot import hud
+
+        x += hud.measure(screen) or 0
     area = screen[y:y + h, x:x + w]
     if area.size == 0:
         return None
@@ -181,8 +217,18 @@ def read_name(mask: np.ndarray) -> str:
 
 
 def _ocr(picture: np.ndarray, lines: bool = False) -> str | None:
-    """What Windows' OCR reads in ``picture`` (``ocr.ps1``), or None if it
-    couldn't run."""
+    """What the OCR reads in ``picture``, or None if it couldn't run: ``redact.reader``'s
+    own text recognition when one is set (no Windows here), else Windows' (``ocr.ps1``).
+    ``lines``: each line after its place, as :func:`parse_lines` takes it."""
+    from farmbot import redact
+
+    if redact.reader is not None:
+        try:
+            found = sorted(redact.reader(picture) or [], key=lambda line: (line[0].y, line[0].x))
+        except Exception as exc:
+            log.info("Couldn't read the text: %s", exc)
+            return None
+        return "\n".join(f"{r.x} {r.y} {r.w} {r.h}\t{words}" if lines else words for r, words in found)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "text.png"
         imagefile.write(str(path), picture)
@@ -459,6 +505,11 @@ def for_account(profiles: Profiles, config: Config, mask: np.ndarray,
     if score >= SAME:
         return name, False
     if score >= DIFFERENT:
+        # A name drawn at another screen size resamples to as little as 0.77 like its picture
+        # (12 px tall): read as that profile's name, it's that account.
+        if name and _safe(namer(mask)).lower() == name.lower():
+            log.info("Account name looks a little like %s (%.2f) and reads as it: that profile", name, score)
+            return name, False
         log.info("Account name looks a little like %s (%.2f): not switching", name, score)
         return None, False
     if not create:

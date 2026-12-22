@@ -6693,6 +6693,9 @@ class FarmbotWindow(FluentWindow):
         ups = page.add(SettingCardGroup("Upgrades"))
         self.switch(ups, "upgrade.enabled", FIF.UP, "Upgrade automatically", UPGRADE_HELP)
         self._start_amounts(ups)
+        self._start_amounts(ups, "upgrade.reserve_", "0", "never spend below this amount. Empty: all of it.",
+                            "Never spend below", FIF.SAVE, "Upgrades only get what's above these amounts, so some "
+                            "loot is always kept back. Empty: all of it.")
         self.upgrade_list = self.priority(ups, "upgrade.order", "What to upgrade first",
                       ORDER_HELP,
                       {"pets": ("upgrade.pets", FIF.LEAF, "Pets", ("dark",)),
@@ -6741,6 +6744,7 @@ class FarmbotWindow(FluentWindow):
             ups, "upgrade.builders", "Builders upgrades may keep busy; the rest stay free for walls. "
                                      "Default: all but one.")
         self.depends("upgrade.enabled", "upgrade.start_gold", "upgrade.start_elixir", "upgrade.start_dark",
+                     "upgrade.reserve_gold", "upgrade.reserve_elixir", "upgrade.reserve_dark",
                      "upgrade.order", "upgrade.pets", "upgrade.heroes", "upgrade.lab",
                      "upgrade.buildings", "upgrade.first", "upgrade.only", "upgrade.research_only", "upgrade.plans",
                      "upgrade.equipment", "upgrade.equipment_only",

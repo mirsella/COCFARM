@@ -37,6 +37,18 @@ UI_SCALES = [round(0.6 + 0.05 * i, 2) for i in range(19)]  # 0.6 .. 1.5
 WATCH_EVERY = 0.5  # s: in battle, how often a longer wait looks for a reward popup
 CALIBRATE_RETRY = 5.0  # seconds before an anchor that didn't give the UI scale is measured again
 COARSE_MARGIN = 0.1  # how far below the threshold the half-size search may score and still be worth refining
+# The button that gives the UI scale scores 0.92-0.97 on every phone and emulator screenshot in
+# tests/fixtures/phones. Under this it was found, but only just: the scale may be off.
+CALIBRATION_CONFIDENT = 0.90
+
+
+def looked_late(started: float, deadline: float, timeout: float) -> bool:
+    """Whether a look that ``started`` then may end a wait until ``deadline``:
+    it began in the wait's second half. On a phone a search that finds
+    nothing can take longer than the whole wait (Add Wall, tried at several
+    sizes: over 4 s), and its one look came before the tap had shown
+    anything: it is looked at once more."""
+    return started >= deadline - timeout / 2
 
 
 def normalize(image: np.ndarray, height: int = REFERENCE_HEIGHT, ui_scale: float = 1.0) -> np.ndarray:
@@ -271,6 +283,10 @@ class T:
     # for only once Unable to attack is seen, since the searching screen
     # shows a faded one that would pass for a lockout.
     LOCKOUT_RETURN_HOME = "buttons/lockout_return_home"
+    # "Searching for opponents..." on the clouds: still looking for a base (the
+    # lockout has its words there instead). Offline, it stays about a minute
+    # before "Connection lost".
+    SEARCHING = "buttons/searching"
     # ...shown in the battle menu instead: the regular card's "Attack available in:" countdown
     ATTACK_COOLDOWN = "buttons/attack_cooldown"
     # The village export (tasks/export.py): profile → Settings → More Settings → Data Export
@@ -372,8 +388,23 @@ WINDOW_SIZES = (0.9, 0.95, 1.05, 1.1)  # each looked at give or take 0.03
 # (the wall's Upgrade, Upgrade More, Add Wall). When one isn't found at the
 # usual sizes these are tried too, and the size that matched is tried first
 # from then on.
-ANY_SIZE = {T.UPGRADE, T.UPGRADE_MORE, T.ADD_WALL}
+# The phone's own dialogs over the game (Connection lost: Try Again; Another
+# device: Reload Game) are drawn at its display density and font size, not
+# at the game's UI scale. Where that size is known (Game.dialog_scale), their
+# pictures are looked for at it.
+SYSTEM_DIALOGS = {T.TRY_AGAIN, T.RELOAD}
+ANY_SIZE = {T.UPGRADE, T.UPGRADE_MORE, T.ADD_WALL, T.ARMY_ATTACK, T.LOOT_CART, T.STORAGE_MAX}
 ANY_SIZES = (1.3, 1.2, 1.1, 1.4, 0.85)
+# On a screen narrower than 16:9 (860 x 672, a tablet) the army window is drawn to
+# fit the width: its Attack! about 0.66x the HUD's size. Each size give or take
+# 0.03, so 0.57-0.84 with no gaps.
+OWN_SIZES = {T.ARMY_ATTACK: (0.6, 0.67, 0.74, 0.81),
+             # On a phone, labels over the village's buildings are drawn 1.10-1.14 times
+             # the PC's pictures once the screen is scaled to the buttons (8 sizes).
+             T.LOOT_CART: (1.1, 1.12, 1.14),
+             # The builder base's see-through storage box: 1.06x on a 2340 x 1080 phone, where the
+             # buttons are 1.18x (tried after the UI's own size, which the home village's box is at).
+             T.STORAGE_MAX: (0.95, 1.01, 1.07, 1.13)}
 
 # Zooming out: pinches at most, and the share of the middle of the screen
 # whose grey level changes by more than VIEW_GREY (0-255) below which the
@@ -582,6 +613,15 @@ CURVE_STEPS_LEAST = 6
 CURVE_EXTRA = 0.08  # s a curved swipe takes over a plain one, about (writing it to the touchscreen)
 
 
+def _best_spot(screen: np.ndarray, template: np.ndarray, score: float, region: Rect | None, name: str) -> Match:
+    """Where ``template`` matches best on ``screen`` (in ``region``), matched in full."""
+    x0, y0 = (region.x, region.y) if region is not None else (0, 0)
+    area = screen if region is None else screen[region.y:region.y + region.h, region.x:region.x + region.w]
+    _, _, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED))
+    th, tw = template.shape[:2]
+    return Match(name, x0 + x + tw // 2, y0 + y + th // 2, score, tw, th)
+
+
 class Game:
     def __init__(
         self,
@@ -616,12 +656,16 @@ class Game:
         # When each anchor last failed to give the UI scale. Measuring takes about a second, so while
         # the game loads it's tried again every CALIBRATE_RETRY seconds, not on every screenshot.
         self._calibration_tried: dict[str, float] = {}
+        self._calibration_logged = False  # (once a game: measured, or given and first seen to fit)
         self._any_sizes: dict[str, float] = {}  # ANY_SIZE picture -> the size it last matched at
         self._selected_sizes: dict[str, float] = {}  # the same, under a selected building (no list open)
         self._zoomed_view: np.ndarray | None = None  # the screen the last full zoom-out ended on
         # Finds on the screenshot in ``_seen_on``: (name, threshold, region) -> matches.
         self._seen_on: np.ndarray | None = None
         self._seen: dict[tuple, list[Match]] = {}
+        # Screenshot pixels per picture pixel for the phone's own dialogs (SYSTEM_DIALOGS), set where
+        # the display density is known; 0: looked for like the game's buttons.
+        self.dialog_scale = 0.0
         # The game's package, set by the bot: taps stop if another app comes in front.
         self.package = ""
         self._front_checked = -FRONT_CHECK
@@ -752,7 +796,29 @@ class Game:
         self.vision.scales.clear()
         self.vision.scales.update(self.picture_scales)
         self._rescale()
+        self._log_calibration(name, scale)
         return True
+
+    def _log_calibration(self, name: str, scale: float, given: bool = False, likeness: float | None = None) -> None:
+        """Say how sure the UI scale is, once it's measured: the screen, the
+        scale, the button it came from and how closely that button matches.
+        A warning when the match is weak or the scale is at the end of the
+        range looked through (the real one may lie past it)."""
+        self._calibration_logged = True
+        h, w = self.raw.shape[:2]
+        if likeness is None:
+            likeness = self.best_score(name)  # (a whole-screen look at several sizes: seconds on a slow phone)
+        log.info("Calibration: screen %dx%d, buttons %.2fx (%s %s, likeness %.2f)",
+                 w, h, scale, "given at the start (remembered, or set); checked on" if given else "from",
+                 name.rsplit("/", 1)[-1], likeness)
+        reasons = []
+        if likeness < CALIBRATION_CONFIDENT:
+            reasons.append(f"the button matches only {likeness:.2f} (under {CALIBRATION_CONFIDENT:.2f})")
+        if scale <= UI_SCALES[0] + 0.02 or scale >= UI_SCALES[-1] - 0.02:
+            reasons.append(f"{scale:.2f}x is at the end of the sizes tried ({UI_SCALES[0]}-{UI_SCALES[-1]})")
+        if reasons:
+            log.warning("Calibration confidence is low: %s. If taps miss, send a bug report "
+                        "with a screenshot from this screen", "; ".join(reasons))
 
     def _calibrate_window(self, screen: np.ndarray, name: str, threshold: float | None,
                           region: Rect | None) -> bool:
@@ -839,10 +905,12 @@ class Game:
         matches = self.find_all(name, threshold, region)
         return matches[0] if matches else None
 
-    def find_all(self, name: str, threshold: float | None = None, region: Rect | None = None) -> list[Match]:
+    def find_all(self, name: str, threshold: float | None = None, region: Rect | None = None,
+                 first: bool = False) -> list[Match]:
         """Every match of the picture ``name`` on the current screenshot, best
         first (within ``region`` when given). The first look at an anchor
-        measures the UI scale."""
+        measures the UI scale. ``first``: any one of ``name``'s pictures will
+        do (see :meth:`Vision.find_all`)."""
         screen = self._current()
         if not self.ui_scale and name in ANCHORS and self._calibrate(name):
             screen = self.screen
@@ -851,36 +919,56 @@ class Game:
         if self._seen_on is not screen:
             self._seen_on, self._seen = screen, {}
         key = (name, threshold, region)
+        if first and key not in self._seen:
+            key = (name, threshold, region, True)
         if key not in self._seen:
-            found = self.vision.find_all(screen, name, threshold, region)
+            self._dialog_size(screen, name)
+            found = self.vision.find_all(screen, name, threshold, region, first=first)
             if not found and name in ANY_SIZE:
                 found = self._find_any_size(screen, name, threshold, region)
             if not found and name in WINDOW_ANCHORS and self._calibrate_window(screen, name, threshold, region):
                 found = self.vision.find_all(self.screen, name, threshold, region)
             self._seen[key] = found
+        if not self._calibration_logged and not first and name in ANCHORS and self._seen[key] and self.raw is not None:
+            # The UI scale was known from the start (remembered from the last run, or set): how well it fits.
+            # How well it fits is the score it was just found with.
+            self._log_calibration(name, self.ui_scale or 1.0, given=True,
+                                  likeness=max(m.score for m in self._seen[key]))
         return list(self._seen[key])
 
-    def prefetch(self, looks: list[tuple[str, Rect | None]]) -> None:
-        """Look for each ``(name, region)`` on the current screenshot at
-        once, ahead of the finds that will ask for them (answered from what
-        this found). Pictures whose look can change what the game knows
-        (working out the UI or window size, any-size buttons) are left to
-        their own find."""
+    def prefetch(self, looks: list[tuple]) -> None:
+        """Look for each ``(name, region)`` (or ``(name, region, threshold)``) on the
+        current screenshot at once, ahead of the finds that will ask for them
+        (answered from what this found). Pictures whose look can change what the
+        game knows (working out the UI or window size, any-size buttons) are left
+        to their own find."""
         screen = self._current()
         if not self.ui_scale:
             return
         if self._seen_on is not screen:
             self._seen_on, self._seen = screen, {}
-        todo = [(name, region) for name, region in dict.fromkeys(looks)
-                if (name, None, region) not in self._seen and name not in ANY_SIZE
+        keys = [(look[0], look[2] if len(look) > 2 else None, look[1]) for look in looks]
+        todo = [(name, threshold, region) for name, threshold, region in dict.fromkeys(keys)
+                if (name, threshold, region) not in self._seen and name not in ANY_SIZE
                 and not (name in WINDOW_ANCHORS and not self.window_scale) and self.has(name)]
         if len(todo) < 2:
             return
+        for name, _, _ in todo:
+            self._dialog_size(screen, name)
         pool = find_pool()
-        futures = [(name, region, pool.submit(self.vision.find_all, screen, name, None, region))
-                   for name, region in todo]
-        for name, region, future in futures:
-            self._seen[(name, None, region)] = future.result()
+        futures = [(key, pool.submit(self.vision.find_all, screen, key[0], key[1], key[2])) for key in todo]
+        for key, future in futures:
+            self._seen[key] = future.result()
+
+    def _dialog_size(self, screen: np.ndarray, name: str) -> None:
+        """A phone dialog's picture (SYSTEM_DIALOGS) is looked for at the dialog's size on this
+        screenshot: ``dialog_scale`` on the phone's screen, scaled as the screenshot is."""
+        if not self.dialog_scale or name not in SYSTEM_DIALOGS or self.raw is None:
+            return
+        size = round(self.dialog_scale * screen.shape[0] / self.raw.shape[0], 3)
+        for tname, _ in self.vision.library.get(name):
+            self.vision.scales[tname] = size
+            self.vision.fixed_scales.add(tname)
 
     def find_any_size(self, name: str, sizes: tuple[float, ...], threshold: float | None = None,
                       region: Rect | None = None) -> list[Match]:
@@ -898,8 +986,8 @@ class Game:
         return found
 
     def _find_any_size(self, screen: np.ndarray, name: str, threshold: float | None,
-                       region: Rect | None, sizes: tuple[float, ...] = ANY_SIZES) -> list[Match]:
-        """``name`` at a size near one of ``sizes`` (the one that last
+                       region: Rect | None, sizes: tuple[float, ...] | None = None) -> list[Match]:
+        """``name`` at a size near one of ``sizes`` (None: ANY_SIZES, or its OWN_SIZES; the one that last
         matched is tried first, on its own: quick)."""
         threshold = self.vision.default_threshold if threshold is None else threshold
         for tname, image in self.vision.library.get(name):
@@ -908,11 +996,14 @@ class Game:
                 found = match_template(screen, _resized(image, last), threshold, region, tname)
                 if found:
                     return found
-            size, score = best_scale(screen, image, list(sizes), region)
+            size, score = best_scale(screen, image, list(sizes if sizes is not None else OWN_SIZES.get(name, ANY_SIZES)),
+                                     region)
             if score >= threshold:
                 log.debug("%s found at %.2fx its picture's size", tname, size)
                 self._any_sizes[tname] = size
-                return match_template(screen, _resized(image, size), threshold, region, tname)
+                resized = _resized(image, size)
+                # (a small label on busy village art can slip past match_template's half-size first look)
+                return match_template(screen, resized, threshold, region, tname) or                     [_best_spot(screen, resized, score, region, tname)]
         return []
 
     def likeness(self, name: str) -> float:
@@ -922,7 +1013,7 @@ class Game:
             return 0.0
         screen = self._current()
         return max(max(self.vision.likeness(screen, image),
-                       best_scale(screen, image, list(ANY_SIZES))[1] if name in ANY_SIZE else 0.0)
+                       best_scale(screen, image, list(OWN_SIZES.get(name, ANY_SIZES)))[1] if name in ANY_SIZE else 0.0)
                    for _, image in self.vision.library.get(name))
 
     def read_number(self, region: Rect, font: str, style: TextStyle = TextStyle()) -> int | None:
@@ -1048,6 +1139,11 @@ class Game:
         that changed anything (so a refused deploy is worth trying again)."""
         stop = getattr(self.device, "stop_fast_taps", None)
         return bool(stop and stop())
+
+    def back(self) -> bool:
+        """Press Android's Back button, on devices that can."""
+        back = getattr(self.device, "back", None)
+        return bool(back and back())
 
     def zoom_out(self, force: bool = False, quick: bool = False) -> bool:
         """Pinch the view all the way out, on devices that can. The game
@@ -1321,9 +1417,10 @@ class Game:
         ``timeout``: its match, or None."""
         deadline = self.clock() + timeout
         while True:
+            started = self.clock()
             self.refresh()
             match = self.find(name, threshold)
-            if match or self.clock() >= deadline:
+            if match or (self.clock() >= deadline and looked_late(started, deadline, timeout)):
                 return match
             self.wait(interval, exact=True)  # a poll: see wait()
 

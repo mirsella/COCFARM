@@ -25,10 +25,12 @@ never changed: what's shared is the blocked copy.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Callable
 
 import cv2
 import numpy as np
@@ -36,6 +38,13 @@ import numpy as np
 from farmbot import imagefile
 from farmbot.geometry import Rect
 from farmbot.vision import TemplateLibrary, match_template
+
+log = logging.getLogger(__name__)
+
+# Where Windows' OCR isn't (the Android app sets this to the phone's own text
+# recognition): reads ``image`` and returns its lines of text, each with where
+# it is in ``image``, or None if it can't read. None here: Windows' OCR.
+reader: Callable[[np.ndarray], list[tuple[Rect, str]] | None] | None = None
 
 BASE_HEIGHT = 920  # the corner below is measured on a 1177 x 920 screen; the HUD scales with the height
 # The player's or the defender's name, clan and badge: the village's sits lower
@@ -186,9 +195,20 @@ def read_lines(image: np.ndarray, zoom: float) -> list[Rect] | None:
 def read_text(image: np.ndarray, zoom: float) -> list[tuple[Rect, str]] | None:
     """The lines of text Windows' OCR reads on ``image`` (made ``zoom``
     times bigger first), each with where it is in ``image``; None if it
-    can't read (no OCR, or it failed)."""
+    can't read (no OCR, or it failed). Read by ``reader`` instead when it's set."""
     import subprocess
     import tempfile
+
+    if reader is not None:
+        try:
+            lines = reader(cv2.resize(image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC))
+        except Exception as exc:
+            log.debug("Couldn't read the text: %s", exc)
+            return None
+        if lines is None:
+            return None
+        return [(Rect(round(r.x / zoom), round(r.y / zoom), round(r.w / zoom), round(r.h / zoom)), text)
+                for r, text in lines]
 
     if not OCR_LINES.exists():
         return None

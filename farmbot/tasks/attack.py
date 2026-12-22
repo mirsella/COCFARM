@@ -13,13 +13,15 @@ from typing import TYPE_CHECKING, Callable, Iterator
 import cv2
 import numpy as np
 
-from farmbot import armybar, buildings, deployzone, diag, human, lootspots, plan, redline as rl, result, roles, text
+from farmbot import (armybar, buildings, deployzone, diag, hud, human, lootspots, plan, redline as rl, result, roles,
+                     text)
 from farmbot.armybar import Card
 from farmbot.config import HEROES, QUAKE_SPELLS, Config
 from farmbot.game import VIEW_STILL, Game, T, view_change
 from farmbot.geometry import STANDARD_WIDTH, Point, Rect, middle, points_along, scaled
 from farmbot.tasks.search import Loot, loot_value, read_loot
 from farmbot.tasks.village import open_event_chests, pick_reward
+from farmbot.vision import Match
 
 if TYPE_CHECKING:
     import random
@@ -88,9 +90,12 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
     if floor is not None:
         for s, pts in found.items():
             kept = [p for p in pts if p[1] < floor]
-            if not kept:  # (none above the buttons: the fixed line, above them too)
-                kept, sources[s] = [p for p in lines[s] if p[1] < floor], "fixed line"
-            found[s] = kept or lines[s]  # (the fixed line under them as well: as it is, as before)
+            if not kept:
+                # The fixed line, above them too. It's for one screen's shape: on a wider, shorter one
+                # (a phone) all of it can run under the buttons; its points there move up, clear of them.
+                kept = [p for p in lines[s] if p[1] < floor] or [(x, min(y, floor - 1)) for x, y in lines[s]]
+                sources[s] = "fixed line"
+            found[s] = kept
     w, h = screen.shape[1], screen.shape[0]
     for s, pts in found.items():
         # The speed button and the Overall Damage on the right: a troop tap there toggles 4x.
@@ -222,9 +227,12 @@ def button_row_top(game: Game) -> int | None:
     Heroes, Next): taps at or below it could press one of them, so no troop
     is dropped there. ``None`` if neither End Battle nor Next is seen."""
     tops = [m.y - m.h // 2 for name in (T.END_BATTLE, T.NEXT) if game.has(name)
-            for m in game.find_all(name)[:1]]
-    width = game.screen.shape[1] if game.screen is not None else STANDARD_WIDTH
-    return round(min(tops) - scaled(BUTTON_ROW_MARGIN, width)) if tops else None
+            for m in game.find_all(name, first=True)[:1]]  # (any of End Battle's pictures)
+    if not tops:
+        return None
+    h, w = game.screen.shape[:2] if game.screen is not None else (result.STANDARD_HEIGHT, STANDARD_WIDTH)
+    w = min(w, h * STANDARD_WIDTH // result.STANDARD_HEIGHT)  # (a phone's wide screen: its buttons go by its height)
+    return round(min(tops) - scaled(BUTTON_ROW_MARGIN, w))
 
 
 POINT_MAX_BLOCKED = 0.5  # a red-line point with more non-ground around it is dropped
@@ -1898,7 +1906,7 @@ def end_reason(acfg, *, bonus: bool = False, at_end_damage: bool = False, at_sta
 
 def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
                   room: dict[str, int] | None = None, for_stars: bool = False,
-                  league: bool = False) -> float | None:
+                  league: bool = False, war_map: bool = False) -> float | None:
     """Wait for the battle to end. End it early once the available loot has
     stopped dropping, or once ``end_at_loot_share`` of the ``target`` loot
     (what scouting reported) is taken, or once what's taken fills the
@@ -1910,7 +1918,8 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
     destroyed, the troops gone, or the game's own clock), however the
     loot stands. ``league``: league bonus farming: it ends as soon as the
     Overall Damage reaches ``league_bonus_damage`` too, looked at often
-    (the battle plays at 4x)."""
+    (the battle plays at 4x). ``war_map``: a clan war battle (its result
+    screen sits lower)."""
     acfg = cfg.attack
     if for_stars:
         acfg = replace(acfg, end_when_no_loot=False, end_at_loot_share=0.0, end_when_full=False,
@@ -1951,6 +1960,8 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         # the battle would otherwise be watched to its time limit.
         game.check_in_front()
         game.refresh()
+        if connection_lost(game):
+            return None
         if took_reward(game, cfg):
             place_reward_troops(game, cfg)
             if game.clock() - started < acfg.battle_timeout:
@@ -1963,14 +1974,14 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
             game.refresh()
         now = game.clock()
         if font is not None:
-            damage = result.overall_damage(game.screen, font)
+            damage = result.overall_damage(game.screen, font, *battle_hud(game))
             at_damage = at_damage + 1 if wanted and damage is not None and damage >= wanted else 0
             at_end_damage = at_end_damage + 1 if end_damage and damage is not None and damage >= end_damage else 0
             if league and damage is not None and damage > best_damage and (best_damage < 0 or damage - best_damage <= DAMAGE_JUMP):
                 # Still rising (defences give damage but no loot): the battle isn't stalled.
                 best_damage, last_change = damage, now
         if end_stars:
-            lit = result.battle_stars(game.screen)
+            lit = result.battle_stars(game.screen, *battle_hud(game))
             stars = None if lit is None else result.stars_earned(lit)
             at_stars = at_stars + 1 if stars is not None and stars >= end_stars else 0
         looks_at_loot = acfg.end_when_no_loot or (target and acfg.end_at_loot_share) or room
@@ -2034,13 +2045,15 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
                      "the battle counts as over")
         return taken
     if not found:
+        if connection_lost(game):
+            return None
         _keep_result_screen(game)
         _keep_result_wait(game)
         raise ResultNotFound(f"result screen not detected: return-home button never appeared {RESULT_TIMEOUT}s "
                              f"after the battle "
                              f"({game.scores(T.RETURN_HOME, T.END_BATTLE, T.SURRENDER_OK)}; UI scale "
                              f"{game.ui_scale or 1.0:.2f})")
-    read_result(game)
+    read_result(game, war=war_map)
     look_at_result(game)
     if not return_home(game):
         # Tapped, and still showing: the next round's popup check tries again.
@@ -2054,6 +2067,27 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         game.games_note = clan_games.catch_note(game)
     open_event_chests(game)
     return taken
+
+
+def battle_hud(game: Game) -> tuple[float, int]:
+    """The UI scale and the HUD's inset, for what's read off a battle's corner (``result``)."""
+    return game.ui_scale or 1.0, hud.inset(game, measure_now=False)
+
+
+def connection_lost(game: Game) -> bool:
+    """The game lost the server mid-battle ("Connection lost": Try Again, or
+    another device logged in: Reload Game). The battle is over either way:
+    the button is tapped, the game loads the village again, and the round
+    ends with what it had won (the next round's screen check takes it from
+    there). True if so."""
+    for name in (T.TRY_AGAIN, T.RELOAD):
+        if game.has(name) and game.find(name):
+            log.warning("The game lost its connection in the battle (%s showing): tapped it; the battle is over",
+                        name.rsplit("/", 1)[-1])
+            game.click(name)
+            game.wait(3)
+            return True
+    return False
 
 
 class ResultNotFound(RuntimeError):
@@ -2188,17 +2222,17 @@ def _steady_result(game: Game, font, shift: result.Shift, fresh: bool) -> result
     return last if isinstance(last, result.Result) else None
 
 
-def read_result(game: Game) -> result.Result | None:
+def read_result(game: Game, war: bool = False) -> result.Result | None:
     """The battle's stars and Total damage off its result screen, once two
     readings agree (kept in ``game.last_result``); None if not read. If the
     usual spots don't read (a war's "New Best" banner pushes the stars down;
     an update can move them), they're read again where the "Total damage:"
-    label is."""
+    label is. ``war``: a clan war battle's result screen."""
     try:
         font = game.vision.font(T.LOOT_FONT)
     except Exception:  # noqa: BLE001 (no font: the stars alone)
         font = None
-    found = _steady_result(game, font, (0, 0), fresh=True)
+    found = _steady_result(game, font, (0, result.WAR_DROP if war else 0), fresh=True)
     if found is None or (font is not None and found.damage is None):
         shift = result.anchor(game.screen)
         if result.moved(shift):
@@ -2279,19 +2313,31 @@ def scroll_bar(game: Game, cfg: Config, forward: bool = True) -> bool:
 
 BAR_ROOM = 1.5  # card widths of room right of the last card: the bar can't scroll
 BAR_GAP = 0.6  # of a card: more between cards (or before the first) is one not found
+# On a screen wider than this (in the game's pixels) the bar is drawn inset by half
+# the difference on each side: measured on every phone size from 2160 x 1080
+# (inset 186) to 2412 x 1080 (278); the PC's 860 x 672 is narrower, no inset.
+# (A wider PC window drawn without the inset only asks more room at the right: at
+# worst a test swipe, as before.)
+BAR_SPAN = 1189
+
+
+def bar_inset(game: Game) -> int:
+    """Where the troop bar's first card starts on this screen."""
+    return max(0, (game.size[0] - BAR_SPAN) // 2)
 
 
 def bar_fits(game: Game, cfg: Config) -> bool:
-    """The whole army is on show: its cards end well before the screen's
-    right edge (empty slots after them), so there is nothing to scroll to
-    and no test swipe is needed."""
+    """The whole army is on show: its cards end well before the bar's right
+    end (empty slots after them), so there is nothing to scroll to and no
+    test swipe is needed."""
     cards = sorted(armybar.find_cards(game.refresh(), cfg.bar), key=lambda c: c.left)
-    if not cards or cards[0].left > BAR_GAP * cfg.bar.card_width:
+    inset = bar_inset(game)
+    if not cards or cards[0].left > inset + BAR_GAP * cfg.bar.card_width:
         return False
     # a gap in the row: a card not found, so maybe more past the edge too
     if any(b.left - a.right > BAR_GAP * cfg.bar.card_width for a, b in zip(cards, cards[1:])):
         return False
-    return cards[-1].right < game.size[0] - BAR_ROOM * cfg.bar.card_width
+    return cards[-1].right < game.size[0] - inset - BAR_ROOM * cfg.bar.card_width
 
 
 def rewind_bar(game: Game, cfg: Config) -> None:
@@ -2457,7 +2503,12 @@ def loot_front(game: Game, cfg: Config, edges: dict[str, list[Point]], target: L
     return LootFront(sides, stretches, found)
 
 
-CONFIRM = Rect(280, 250, 620, 410)  # the "Confirm Attack" question (war and ranked alike)
+def confirm_area(title: Match) -> Rect:
+    """Where the "Confirm Attack" question's own Attack! is, from its title
+    (war and ranked alike): below the title and about as far either side
+    as the title is wide, which leaves out the army window's Attack! behind
+    it on a wide phone screen."""
+    return Rect(title.x - title.w, title.y, 2 * title.w, round(1.3 * title.w))
 
 
 def into_battle(game: Game, timeout: float, who: str) -> bool:
@@ -2470,9 +2521,10 @@ def into_battle(game: Game, timeout: float, who: str) -> bool:
     while game.clock() < deadline:
         game.wait(1.0, exact=True)
         game.refresh()
-        if game.find(T.WAR_CONFIRM_TITLE):
+        title = game.find(T.WAR_CONFIRM_TITLE)
+        if title:
             # Only its own green Attack!: a tap beside the question closes it.
-            if game.click(T.WAR_CONFIRM_ATTACK, region=game.region(CONFIRM)):
+            if game.click(T.WAR_CONFIRM_ATTACK, region=confirm_area(title)):
                 log.debug("%s: confirmed the attack", who)
             continue
         if game.click(T.WAR_ARMY_ATTACK) or (game.has(T.ARMY_ATTACK) and game.click(T.ARMY_ATTACK)):
@@ -2496,6 +2548,19 @@ def lure_out(game: Game, cfg: Config, card: Card, at: Point) -> None:
     _wait(game, cfg, cfg.attack.star_lure_wait, SETTLE)
 
 
+def _keep_screen(game: Game, cfg: Config, name: str) -> None:
+    """Keep what the bot saw, next to the error screens (one file, the last time)."""
+    if not cfg.bot.error_screens or game.screen is None:
+        return
+    from farmbot import imagefile, instances
+
+    path = instances.resolve(cfg, cfg.bot.error_screens) / name
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        imagefile.write(str(path), game.screen)
+        log.info("Saved the screen to %s", path)
+    except OSError as exc:
+        log.warning("Could not save %s: %s", path, exc)
 
 BATTLE_REFOCUS_SETTLE = 3.0  # back in front, the game takes a moment before it answers a pinch
 
@@ -2595,6 +2660,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         if center is None:
             log.warning("Deploy points: the base still wasn't found after zooming out (the view may be zoomed "
                         "in); dropping troops on the fixed lines")
+            _keep_screen(game, cfg, "no_base.png")
     sides = acfg.sides
     # Fought for stars: the whole army in from one side (or corner), the rest kept as spares,
     # facing what the bot knows of the base (the Clan Castle to lure, an air army's Air Defenses).
@@ -3013,7 +3079,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     game.refresh()
     speed_up(game, cfg)  # everything is down: troops, spells, heroes and siege (and their abilities)
     try:
-        return finish_battle(game, cfg, target, room, for_stars, league)
+        return finish_battle(game, cfg, target, room, for_stars, league, war_map)
     finally:
         game.bar_shift, game.bar_top = (), None  # (the village's buttons are where they are)
         game.during_wait = None

@@ -194,9 +194,10 @@ def _hero_battle(make_game, monkeypatch, charges_at):
     game.clock.now = landed  # (the FakeClock)
     taps = []
     monkeypatch.setattr(builder, "start_battle", lambda g: None)
-    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False: (landed, []))
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False, layout=None: (landed, []))
+    monkeypatch.setattr(builder, "battle_layout", lambda g, c: builder.Layout(c, builder.PC_SIZE))
     monkeypatch.setattr(builder, "stage_reset", lambda g: False)
-    monkeypatch.setattr(builder, "hero_charges", lambda s, c: charges_at(game.clock() - landed))
+    monkeypatch.setattr(builder, "hero_charges", lambda s, c, *_: charges_at(game.clock() - landed))
     monkeypatch.setattr(builder, "_finish", lambda g, stages: builder.BattleResult(stages))
     monkeypatch.setattr(game, "tap", lambda x, y, **k: taps.append(round(game.clock() - landed, 1))
                         if (x, y) == (cfg.hero_x, cfg.card_y) else None)

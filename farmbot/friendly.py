@@ -93,6 +93,14 @@ def describe_status(text: str, now: datetime | None = None) -> Status:
         until = m.group(1)
         return Status("waiting", f"Waiting until {until}" if until else "Outside your playing hours",
                       "Outside the hours you picked on When to play.")
+    if m := re.match(r"Paused: battery (\d+)% \(resumes at (\d+)%\)", text):
+        return Status("paused", "Paused: battery low",
+                      f"The battery is at {m.group(1)}%. It carries on at {m.group(2)}%, or press Resume.")
+    if text.startswith("Paused: not charging"):
+        return Status("paused", "Paused: not charging", "Plug the phone in and it carries on, or press Resume.")
+    if m := re.match(r"Paused: phone is hot \((\d+)°C, resumes below (\d+)°C\)", text):
+        return Status("paused", "Paused: phone is hot",
+                      f"The battery is at {m.group(1)}°C. It carries on below {m.group(2)}°C, or press Resume.")
     if m := re.match(r"Paused: daily limit of (\d+) attacks reached", text):
         return Status("waiting", "Waiting until midnight",
                       f"Today's limit of {m.group(1)} attacks is reached (When to play).")
@@ -160,6 +168,10 @@ RULES = [
      "This farm's instance has no game to play, so it stopped. Install Clash of Clans in it and sign in "
      "(or make the farm from an instance that has the game), or switch this farm off on the Farms page.",
      "retry", "Try again"),
+    (r"needs an update from the Play Store",
+     "Clash of Clans needs an update",
+     "The game won't play until it's updated, and COCFARM only ever touches the game, so the update is yours: "
+     "open the Play Store, update Clash of Clans, then press Start.", "retry", "Try again"),
     (r"(BlueStacks|LDPlayer|MuMu)[^.]* (was )?not found|not installed",
      "COCFARM can't find {emulator}",
      "The game runs inside the emulator, so nothing can be played. Install it, or pick the other one.",

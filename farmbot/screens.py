@@ -10,9 +10,14 @@ from __future__ import annotations
 
 import enum
 import logging
+import time
 
-from farmbot import wordbuttons
+import cv2
+import numpy as np
+
+from farmbot import hud, wordbuttons
 from farmbot.game import Game, T
+from farmbot.geometry import Rect
 
 log = logging.getLogger(__name__)
 
@@ -50,15 +55,82 @@ COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.PICK_REWARD, T.E
           T.CHEST_TAP, T.RETURN_HOME, T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
 
 
+# Where on the screen the screen check looks for a picture: (top, bottom) as shares of
+# the screen's height, across its whole width. A miss is most of a screen check's time
+# (each ruled out at a dozen sizes), and a band is that much less to look through.
+# Each band is what every saved screenshot showed (1 Dec 2026: tests/fixtures, every
+# phone size; the Windows bot's 360 saved screens) with room to spare. Pictures never
+# seen on a saved screenshot (Remove Ads, Google Play's dialog) are looked for everywhere.
+BANDS: dict[str, tuple[float, float]] = {
+    T.MAINTENANCE: (0.0, 0.45),  # seen at 0.00-0.04
+    T.PICK_REWARD: (0.0, 0.45),  # 0.16-0.20
+    T.RETURN_HOME: (0.55, 1.0),  # 0.82-0.86
+    T.END_BATTLE: (0.45, 1.0),  # 0.67-0.82
+    T.STAR_BONUS_CLAIM: (0.45, 1.0),  # 0.74-0.77
+    T.CLOSE: (0.0, 0.6),  # a window's X, top right of it: 0.02-0.33
+    T.BATTLE: (0.45, 1.0),  # 0.65-0.97
+    T.LOGIN: (0.55, 1.0),  # 0.91-0.95
+    T.CAPITAL_RETURN_HOME: (0.55, 1.0),  # 0.92-0.97
+    T.CAPITAL_LEAVE_RAID: (0.55, 1.0),  # 0.83-0.97
+    T.WAR_RETURN_HOME: (0.55, 1.0),  # 0.92-0.97
+    T.WAR_TO_ENEMY: (0.2, 0.75),  # 0.45-0.48
+    T.WAR_TO_HOME: (0.2, 0.75),  # 0.45-0.48
+    # A window's own buttons sit along its bottom, and windows are centred: below the
+    # screen's middle (seen at 0.59-0.88; few screenshots, so the band is wide).
+    T.OKAY: (0.4, 1.0),
+    T.CONTINUE: (0.4, 1.0),  # (a chest's reward too: 0.74-0.81)
+    T.TRY_AGAIN: (0.4, 1.0),
+    T.RELOAD: (0.4, 1.0),
+    T.BB_OKAY: (0.4, 1.0),
+}
+
+
+def _band(game: Game, name: str) -> Rect | None:
+    """Where the screen check looks for ``name`` (None: everywhere). Everywhere
+    too while the UI scale isn't known: the screen's height changes once it is."""
+    band = BANDS.get(name)
+    if band is None or not game.ui_scale:
+        return None
+    w, h = game.size
+    top, bottom = int(h * band[0]), int(round(h * band[1]))
+    return Rect(0, top, w, bottom - top)
+
+
+def _looks(game: Game, names) -> list[tuple[str, Rect | None]]:
+    return [(name, _band(game, name)) for name in names]
+
+
 def _seen(game: Game, name: str) -> bool:
-    return game.has(name) and game.find(name) is not None
+    return game.has(name) and game.find(name, region=_band(game, name)) is not None
+
+
+# A screen check slower than this is counted, and said in the log at most once a minute
+# (slow phones: how long the bot really waits between steps, for bug reports).
+SLOW_CHECK = 3.0
+SLOW_LOG_EVERY = 60.0
+_slow = {"logged": 0.0, "count": 0, "total": 0.0, "worst": 0.0}
+
+
+def _timed(took: float) -> None:
+    if took < SLOW_CHECK:
+        return
+    _slow["count"] += 1
+    _slow["total"] += took
+    _slow["worst"] = max(_slow["worst"], took)
+    now = time.monotonic()
+    if now - _slow["logged"] >= SLOW_LOG_EVERY:
+        log.info("Slow screen checks: %d over %.0f s since the last note, %.1f s on average, %.1f s at worst",
+                 _slow["count"], SLOW_CHECK, _slow["total"] / _slow["count"], _slow["worst"])
+        _slow.update(logged=now, count=0, total=0.0, worst=0.0)
 
 
 def identify(game: Game, refresh: bool = True) -> Screen:
     """Name the screen on show. The order matters: the reward picker
     covers a battle, popups cover a village, and the home village's
     Battle button also matches the builder base's."""
+    start = time.monotonic()
     screen = _identify(game, refresh)
+    _timed(time.monotonic() - start)
     try:
         game.last_seen = screen  # (said in a failed round's log line)
     except AttributeError:  # (a stand-in game that takes no new attributes)
@@ -66,13 +138,75 @@ def identify(game: Game, refresh: bool = True) -> Screen:
     return screen
 
 
-def _identify(game: Game, refresh: bool) -> Screen:
-    from farmbot.tasks import builder, village  # tasks import this module's callers
+# The expected screen first: a screen that has hardly changed since the last one fully
+# checked as a village is that village again, without ruling out every window (seconds
+# on a slow phone). Compared on a 64 x 32 grey thumbnail: a window, a loading screen or a
+# battle changes 27% of its cells or more on every saved screenshot; the same village
+# resting changes well under SAME_VILLAGE. Always against that fully checked screen (a
+# window sliding in a little at a time can't creep past), and a full check again after
+# SAME_VILLAGE_HITS of these or SAME_VILLAGE_AGE seconds.
+SAME_VILLAGE = 0.03  # share of the thumbnail's cells (0: never)
+SAME_VILLAGE_CHANGE = 24  # grey levels a cell must change by to count
+SAME_VILLAGE_HITS = 5
+SAME_VILLAGE_AGE = 60.0
+THUMB = (64, 32)
 
+
+def _thumb(screen) -> np.ndarray:
+    small = cv2.resize(screen, THUMB, interpolation=cv2.INTER_AREA)
+    return (cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small).astype(np.int16)
+
+
+def changed_share(a: np.ndarray, b: np.ndarray) -> float:
+    return float((np.abs(a - b) > SAME_VILLAGE_CHANGE).mean())
+
+
+def _same_village(game: Game, screen, thumb: np.ndarray) -> Screen | None:
+    ref = getattr(game, "_village_ref", None)
+    if not ref or SAME_VILLAGE <= 0:
+        return None
+    if (ref["shape"] != screen.shape or ref["ui"] != game.ui_scale or ref["hits"] >= SAME_VILLAGE_HITS
+            or time.monotonic() - ref["when"] > SAME_VILLAGE_AGE):
+        return None
+    if changed_share(thumb, ref["thumb"]) >= SAME_VILLAGE:
+        return None
+    ref["hits"] += 1
+    return ref["screen"]
+
+
+def _keep_village(game: Game, screen, thumb: np.ndarray | None, named: Screen) -> None:
+    ref = None
+    if thumb is not None and named in VILLAGES:
+        ref = {"screen": named, "thumb": thumb, "shape": screen.shape, "ui": game.ui_scale, "hits": 0,
+               "when": time.monotonic()}
+    try:
+        game._village_ref = ref
+    except AttributeError:  # (a stand-in game that takes no new attributes)
+        pass
+
+
+def _identify(game: Game, refresh: bool) -> Screen:
     if refresh:
         game.refresh()
-    # Every picture of a step looked for at once (the same answers, sooner).
-    game.prefetch([(name, None) for name in COVERS])
+    screen = game.screen if game.screen is not None else game.refresh()
+    thumb = _thumb(screen) if game.ui_scale and isinstance(screen, np.ndarray) else None
+    if thumb is not None and (same := _same_village(game, screen, thumb)):
+        return same
+    named = _full_check(game)
+    if game.ui_scale and thumb is None and isinstance(game.screen, np.ndarray):
+        thumb = _thumb(game.screen)  # (the UI scale only just measured)
+    _keep_village(game, game.screen, thumb, named)
+    return named
+
+
+def _full_check(game: Game) -> Screen:
+    from farmbot.tasks import builder, village  # tasks import this module's callers
+
+    measured = bool(game.ui_scale)
+    # Every picture of a step looked for at once (the same answers, sooner), each where
+    # its own look will be. (The builder battle's banners are looked for in their own strip.)
+    game.prefetch(_looks(game, (T.MAINTENANCE, T.RATE_TITLE, T.PICK_REWARD, T.RETURN_HOME, T.BB_RETURN_HOME,
+                                T.END_BATTLE)) + village.chest_looks(game))
     if _seen(game, T.MAINTENANCE):  # over everything
         return Screen.MAINTENANCE
     if _seen(game, T.RATE_TITLE):  # Google Play's, over the game
@@ -87,16 +221,22 @@ def _identify(game: Game, refresh: bool) -> Screen:
         return Screen.CHEST
     if _seen(game, T.RETURN_HOME) or _seen(game, T.BB_RETURN_HOME):
         return Screen.RESULTS
-    if any(_seen(game, name) for name in (T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)):
+    if _seen(game, T.END_BATTLE) or builder.banner(game, T.BB_BATTLE_STARTS) or builder.banner(game, T.BB_BATTLE_ENDS):
         return Screen.BATTLE
-    game.prefetch([(name, None) for name in (*POPUP_BUTTONS, T.BATTLE, T.LOGIN, *CAPITAL_EXITS, T.WAR_RETURN_HOME, T.WAR_TO_ENEMY, T.WAR_TO_HOME)]
-                  + [(T.BB_BATTLE, game.region(builder.BATTLE_AREA))])
+    game.prefetch(_looks(game, (*POPUP_BUTTONS, T.BATTLE))
+                  + [(T.BB_BATTLE, hud.from_left(game, game.region(builder.BATTLE_AREA)))])
     if any(_seen(game, name) for name in POPUP_BUTTONS):
         return Screen.POPUP
     if builder.in_builder_base(game, refresh=False):
         return Screen.BUILDER
     if _seen(game, T.BATTLE):
+        if not measured and game.ui_scale:
+            # The Battle button just gave the UI scale (the first look after a start): the
+            # builder base's own button was looked for at the wrong size. Look again.
+            return _full_check(game)
         return Screen.HOME
+    # The rare screens, only looked for once no village showed (each look a slow phone's second).
+    game.prefetch(_looks(game, (T.LOGIN, *CAPITAL_EXITS, T.WAR_RETURN_HOME, T.WAR_TO_ENEMY, T.WAR_TO_HOME)))
     if _seen(game, T.LOGIN):
         return Screen.LOGIN
     if _seen(game, T.WAR_RETURN_HOME) and (_seen(game, T.WAR_TO_ENEMY) or _seen(game, T.WAR_TO_HOME)):
@@ -179,10 +319,9 @@ def settle(game: Game, steps: int | None = None) -> Screen:
             game.click(T.CLOSE_CHAT)
             game.screen = None
             game.wait(1)
-        elif _seen(game, T.FIND_MATCH) and getattr(game.device, "back", None):
-            # The battle menu, left open by a round that failed: Back closes it.
+        elif _seen(game, T.FIND_MATCH) and game.back():
+            # The battle menu, left open (by a stop, or a round that failed): it has no X; Back closes it.
             log.info("Closing the battle menu")
-            game.device.back()
             game.screen = None
             game.wait(1.5)
         elif seen[-UNKNOWN_BEFORE_WORDS:] == [Screen.UNKNOWN] * UNKNOWN_BEFORE_WORDS and wordbuttons.tap_safe_word(game):

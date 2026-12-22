@@ -178,6 +178,8 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         return 0
     # No dark elixir before Town Hall 7: nothing is looked for in it (the research filter's dark button).
     budget = {k: getattr(loot, k) for k in full if not (k == "dark" and "dark" in (locked or {}))}
+    kept = reserve(ucfg, budget)
+    budget = Budget({k: v - kept[k] for k, v in budget.items()}, kept)
     _drop_locked(kinds, locked)
     lab_busy = "research" in kinds and "lab" in goblins(game)
     if lab_busy:
@@ -220,7 +222,7 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         if hand_over is not None:
             # The walls need one free: what was free less what these upgrades just put to work.
             still_free = None if free is None else max(free - (builders - left["builders"]), 0)
-            hand_over.update(loot=replace(loot, **budget), builders=still_free)
+            hand_over.update(loot=replace(loot, **{k: v + kept[k] for k, v in budget.items()}), builders=still_free)
             handed = True
     finally:
         if not handed:
@@ -267,6 +269,23 @@ def _put_helpers_to_work(game: Game, ucfg, lst: BuildList, buildings: bool, rese
         open_tab(game, helper.tab, lst)
         if assign_helper(game, helper) and report is not None:
             report[key] = True
+
+
+class Budget(dict):
+    """What upgrades may spend of each resource, and what's ``kept`` back
+    of it (never spent): what the storages hold is the two together."""
+
+    def __init__(self, spend: dict[str, int], kept: dict[str, int]):
+        super().__init__(spend)
+        self.kept = kept
+
+
+def reserve(ucfg, budget: dict[str, int]) -> dict[str, int]:
+    """What of ``budget`` is kept back (``upgrade.reserve_gold`` and the like): never spent."""
+    kept = {k: min(max(int(getattr(ucfg, f"reserve_{k}", 0) or 0), 0), v) for k, v in budget.items()}
+    if any(kept.values()):
+        log.info("Upgrades: kept back %s", ", ".join(f"{v:,} {k}" for k, v in kept.items() if v))
+    return kept
 
 
 def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader, full: set[str],
@@ -490,6 +509,7 @@ def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader,
     for; ``budget`` follows. What ``upgrade_row`` said, or FAILED if it
     wasn't paid for."""
     before = budget[row.kind]
+    kept = getattr(budget, "kept", {}).get(row.kind, 0)  # (held, not to be spent)
     outcome = upgrade_row(game, row, lst)
     if not started(outcome):
         return outcome
@@ -498,10 +518,10 @@ def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader,
     if after is None:
         budget[row.kind] = before - row.price
     else:
-        if getattr(after, row.kind) >= before:
+        if getattr(after, row.kind) >= before + kept:
             log.info("Upgrades: the upgrade (%s) didn't go through", what)
             return FAILED
-        budget[row.kind] = getattr(after, row.kind)
+        budget[row.kind] = max(getattr(after, row.kind) - kept, 0)
     log.info("%s %s for %s %s", "Built" if outcome == PLACED else "Upgraded", what, f"{row.price:,}", row.kind)
     if outcome == PLACED:
         game.built_new += 1
@@ -558,18 +578,23 @@ def _town_hall(game: Game, money: list[str], budget: dict[str, int], read_resour
     paid = [r for r in TOWN_HALL_MONEY if r in money]
     if not paid or not game.has(T.TOWN_HALL_ROW):
         return 0
+    looked_for = ("town hall", tuple(paid))
+    if _none_picked_lately(game, looked_for, budget):
+        return 0  # not to be had a moment ago, with about this much
     if not set_filter(game, lst.resource_filter[paid[0]], None, T.SORT_COST_MAX, lst):
         return 0
     row, seen = town_hall_row(game, tuple(paid), lst)
     if row is None:
         log.info("Upgrades: %s", "the Town Hall costs more than the gold there is" if seen else
                  "no Town Hall upgrade in the list (under way already, or the top level)")
+        _none_picked(game, looked_for, budget)
         return 0
     if passed_over(row, _passed_over(game)):
         return 0  # locked a moment ago: the game wants other buildings first
     if row.price > budget[row.kind]:
         log.info("Upgrades: the Town Hall costs %s %s, more than the %s there is", f"{row.price:,}", row.kind,
                  f"{budget[row.kind]:,}")
+        _none_picked(game, looked_for, budget)
         return 0
     outcome = _spend(game, row, budget, read_resources, "Town Hall", lst)
     if started(outcome):
@@ -618,12 +643,13 @@ def _buildings(game: Game, kinds: list[str | None], money: list[str], budget: di
                 return done
             alone = group[0] if len(group) == 1 else None
             what_for = alone or " or ".join(group)
-            # (The two villages' lists apart: their resources share names.)
-            looked_for = (f"builder base {kind}" if lst.builder_base else kind, group)
-            # Picked buildings, or heroes: a list that had none lately isn't
-            # looked through again until there's more to spend (or a while on).
-            remembers = bool(only) or kind == "hero"
-            if remembers and _none_picked_lately(game, looked_for, budget):
+            # A list that had nothing to pay for a moment ago (storages full every round,
+            # nothing they cover) isn't filtered for and scrolled again until there's
+            # more money or a while has passed. (The two villages' lists apart: their
+            # resources share names.)
+            village_kind = f"builder base {kind}" if lst.builder_base else kind
+            looked_for = (village_kind, group) if only else (village_kind, group, "any")
+            if _none_picked_lately(game, looked_for, budget):
                 log.debug("Upgrades: no %s for %s lately; not looked for again yet", kind or "picks", what_for)
                 continue
             # One resource, no picks: the list sorted from whichever end
@@ -640,12 +666,17 @@ def _buildings(game: Game, kinds: list[str | None], money: list[str], budget: di
                 if kind == "hero":
                     _none_picked(game, looked_for, budget)
                 continue  # nothing of that kind to upgrade
-            spent = False
+            spent = 0  # the last price paid in this list
             skip = _passed_over(game)  # rows that wouldn't upgrade (lately): the next one
             failed = 0  # of those, the ones that weren't locked (a locked Town Hall doesn't count)
+            tried = False  # a row was tapped: the list had something, if it wouldn't upgrade
             first_look = True
             while builders > 0 and failed < MAX_FAILED_ROWS:
-                if spent and alone and not _may_afford(game, alone, budget[alone], kind, lst, sort):
+                # Sorted Cost Max, the rows after the one just paid for cost no more than
+                # it: with that much left, one of them is affordable (no trip to the filter
+                # menu, Cost Min and back, to see).
+                if (spent and alone and (sort != T.SORT_COST_MAX or budget[alone] < spent)
+                        and not _may_afford(game, alone, budget[alone], kind, lst, sort)):
                     break
                 pages: list[int] = []
                 if sort == T.SORT_COST_MIN:
@@ -658,14 +689,14 @@ def _buildings(game: Game, kinds: list[str | None], money: list[str], budget: di
                     _sorted_pages(game, sorted_key, sort, sum(pages), budget[alone])
                 first_look = False
                 if row is None:
-                    if kind == "hero" and not spent and not only:
-                        _none_picked(game, looked_for, budget)
-                    if only and not spent:
-                        log.info("Upgrades: no %s of the buildings picked that %s covers",
-                                 "new one" if kind == "new" else "upgrade", what_for)
+                    if not spent and not tried:
+                        if only:
+                            log.info("Upgrades: no %s of the buildings picked that %s covers",
+                                     "new one" if kind == "new" else "upgrade", what_for)
                         _none_picked(game, looked_for, budget)
                     break
                 what = "a new building" if kind == "new" else kind or "a building"
+                tried = True
                 outcome = _spend(game, row, budget, read_resources, what, lst)
                 if not _list_open(game, lst):
                     seen["broken"] = True
@@ -676,7 +707,7 @@ def _buildings(game: Game, kinds: list[str | None], money: list[str], budget: di
                     _pass_over(game, row)
                     failed += outcome != LOCKED
                     continue
-                spent = True
+                spent = max(row.price, 1)
                 builders -= 1
                 done += 1
     seen["looked"] = True
@@ -746,7 +777,9 @@ def _none_picked(game: Game, looked_for: tuple, budget: dict[str, int]) -> None:
 def _none_picked_lately(game: Game, looked_for: tuple, budget: dict[str, int]) -> bool:
     """Whether that list had none lately, with about as much to spend."""
     lately = game.__dict__.get("none_picked", {})
-    until, had = lately.get(looked_for, (0.0, 0))
+    if looked_for not in lately:
+        return False
+    until, had = lately[looked_for]
     if game.clock() >= until or sum(budget[r] for r in looked_for[1]) >= had * PICKED_MORE:
         lately.pop(looked_for, None)
         return False

@@ -22,7 +22,8 @@ import numpy as np
 
 # The Device interface and the device errors live in farmbot/platform/base.py;
 # imported here too, so `from farmbot.device import DeviceError` keeps working.
-from farmbot.platform.base import Device, DeviceError, GameNotInstalled, GaveUp, NoAnswer  # noqa: F401
+from farmbot.platform.base import (Device, DeviceError, GameNeedsUpdate, GameNotInstalled, GaveUp,  # noqa: F401
+                                   NoAnswer)
 # Screencap decoding and touch-event encoding live in farmbot/touch.py;
 # imported here for AdbDevice, and so old imports from farmbot.device keep working.
 from farmbot.touch import (ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE,  # noqa: F401
@@ -226,6 +227,11 @@ class AdbDevice:
         """Send one payment tap without reconnecting and retrying it."""
         args = ("shell", "input", "tap", str(int(x)), str(int(y)))
         self._call([self.adb_path, *self._server, "-s", self.serial, *args], args)
+
+    def back(self) -> bool:
+        """Android's back button: closes the game's open window."""
+        self.shell("input", "keyevent", "KEYCODE_BACK")
+        return True
 
     def press(self, x: int, y: int, hold_ms: int) -> None:
         """A tap held down ``hold_ms`` (a swipe that doesn't move: every
@@ -449,10 +455,6 @@ class AdbDevice:
         time.sleep(REFOCUS_AWAY)
         self.start_app(package)
         return True
-
-    def back(self) -> None:
-        """Android's back button: closes the game's open window."""
-        self.shell("input", "keyevent", "4")
 
     def foreground_package(self) -> str:
         """The focused app's package, from ``dumpsys window`` ("" if none shows)."""

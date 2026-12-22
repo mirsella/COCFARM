@@ -69,9 +69,9 @@ def _home_battle(make_game, monkeypatch, cfg, damage=None, stars=None, no_loot=F
     started = game.clock()
     monkeypatch.setattr(attack, "damage_font", lambda g: object())
     monkeypatch.setattr(attack.result, "overall_damage",
-                        lambda screen, font: damage(state["looks"]) if damage else None)
+                        lambda screen, font, *_: damage(state["looks"]) if damage else None)
     monkeypatch.setattr(attack.result, "battle_stars",
-                        lambda screen: ["silver"] * stars(state["looks"]) if stars else [])
+                        lambda screen, *_: ["silver"] * stars(state["looks"]) if stars else [])
     cfg.attack.end_when_no_loot, cfg.attack.end_at_loot_share, cfg.attack.end_when_full = no_loot, 0, False
     cfg.attack.no_loot_seconds = 5
     cfg.attack.battle_timeout = 60
@@ -145,15 +145,15 @@ def _builder_battle(make_game, monkeypatch, cfg, damage=None, lit=None):
     game.clock.now = 0.0
     ended = []
     monkeypatch.setattr(builder, "start_battle", lambda g: None)
-    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False: (0.0, []))
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False, layout=None: (0.0, []))
     monkeypatch.setattr(builder, "stage_reset", lambda g: False)
     monkeypatch.setattr(builder, "_finish", lambda g, stages: builder.BattleResult(stages))
     monkeypatch.setattr(builder, "end_battle", lambda g: ended.append(game.clock()) or True)
     monkeypatch.setattr(attack, "damage_font", lambda g: object())
     monkeypatch.setattr(builder.result, "overall_damage",
-                        lambda screen, font, most=100: None if not damage or damage(game.clock()) > most
+                        lambda screen, font, *_, most=100: None if not damage or damage(game.clock()) > most
                         else damage(game.clock()))
-    monkeypatch.setattr(builder.result, "battle_stars", lambda screen: lit(game.clock()) if lit else [])
+    monkeypatch.setattr(builder.result, "battle_stars", lambda screen, *_: lit(game.clock()) if lit else [])
     real_find = game.find
     monkeypatch.setattr(game, "find", lambda name, *a, **k: game.clock() > 60
                         if name == T.BB_RETURN_HOME else real_find(name, *a, **k))

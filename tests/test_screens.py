@@ -247,7 +247,7 @@ def test_settle_claims_the_daily_reward_instead_of_closing_it(tmp_path):
 
     def screens(device):
         screen = blank_screen()
-        paste(screen, patch(pictures["buttons/battle"]), 200, 400)
+        paste(screen, patch(pictures["buttons/battle"]), 200, 700)
         if state["reward"]:
             paste(screen, patch(pictures["buttons/daily_reward_claim"]), 600, 600)
             paste(screen, patch(pictures["buttons/close"]), 1300, 150)

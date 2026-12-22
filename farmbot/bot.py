@@ -43,6 +43,9 @@ MAINTENANCE_MOST = timedelta(hours=6)  # waited out at most: longer, and somethi
 OTHER_DEVICE_POLL = 5.0  # s between looks at Pause/Stop while the account is left to another device
 PLAYING_ELSEWHERE = "Paused: you're playing on another device"  # (the window shows Resume on it)
 EXTRA_PAUSE = timedelta(hours=2)
+# Rounds the upgrades aren't looked for after a look that found nothing to start (storages
+# full, the Build list looked through): each look is ~45 s of the Build list for nothing.
+UPGRADE_QUIET_ROUNDS = 2
 TOWN_HALL_ROUNDS = 3  # rounds in a row with full storages and nothing to upgrade, before resting for the Town Hall
 SNACKS_LOOK = timedelta(hours=3)  # the snack box with nothing to use, its number unchanged: opened again after this
 TOWN_HALL_LOOK = timedelta(hours=2)  # the rest is cut into these: a potion or a book ends the upgrade sooner
@@ -270,6 +273,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._on_builder = on_builder
         self._on_storage_max = on_storage_max
         self.pause_event = pause_event or threading.Event()  # set: wait at the next safe point
+        # Why it's paused, when it isn't the player (the phone's battery guard); "": by the player.
+        self.pause_why: Callable[[], str] = lambda: ""
         self.resources: Loot | None = None  # last reading of your resource bar
         self.gained = Loot(0, 0, 0)
         # This run's work besides battles, for the summary sent when it stops.
@@ -294,6 +299,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         # Resting while the Town Hall upgrades: what this round's upgrades found, how many walls went up,
         # the rounds in a row with nothing to spend on, and whether a rest was taken.
         self._upgrade_idle = False
+        self._upgrade_quiet = 0  # rounds left without a look at the upgrades (UPGRADE_QUIET_ROUNDS)
         self._round_walls = 0
         self._idle_rounds = 0
         self._town_hall_rested = False
@@ -387,16 +393,17 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         is in the game, switch to its profile. True if the settings changed."""
         if self._on_account is None:
             return False
-        mask = accounts.name_mask(self.game.screen)
+        mask = accounts.name_mask(accounts.name_screen(self.game))
         if mask is None:
             return False
         if self._account_mask is not None and accounts.likeness(mask, self._account_mask) >= accounts.SAME:
             return False  # the same account as before
         self.game.wait(NAME_REREAD_WAIT)  # a name half drawn, or a window opening over it, reads differently a second later
-        again = accounts.name_mask(self.game.refresh())
+        self.game.refresh()
+        again = accounts.name_mask(accounts.name_screen(self.game))
         if again is None or accounts.likeness(mask, again) < accounts.SAME:
             return False
-        picture = accounts.name_picture(self.game.screen)
+        picture = accounts.name_picture(accounts.name_screen(self.game))
         if self._account_by_card:  # (only another profile's name plainly: no new profile)
             name = self._on_account(mask, picture, create=False)
             if name is None:  # (no other profile's: still the one the card picked; not read again until it changes)
@@ -468,6 +475,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             self._games_going, self._games_quiet, self._games_kept = None, 0, False
             self._games_save = None  # (the other account's file)
             self._walls_known, self._builder_walls_known = {}, {}
+            self._upgrade_quiet = 0
             self.village, self._said_locked = None, set()
             self._bb_report, self._bb_started, self._bb_sent_home, self._wake_visit = None, False, False, None
             self._recipe_done, self._recipe_tries = None, 0  # (that account's recipes)
@@ -536,7 +544,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if not self.pause_event.is_set():
             return
         log.info("Paused")
-        self.status("Paused by you: press Resume to carry on")
+        self.status(self.pause_why() or "Paused by you: press Resume to carry on")
         while self.pause_event.is_set():
             self.game.wait(PAUSE_POLL)
         log.info("Resumed")
@@ -650,6 +658,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if device.foreground_package() == package:
             return
         self._wait_for_android()
+        # Phones: Android doesn't always report the game coming to the front,
+        # so there only the screenshots tell whether it is still loading.
+        watch_closing = not hasattr(device, "game_shown")
         for _ in range(START_TRIES):
             log.info("Starting %s", package)
             device.start_app(package)
@@ -668,11 +679,14 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                 if self.game.clock() >= deadline:
                     log.info("Nothing known on screen after %ds; carrying on", STARTUP_TIMEOUT)
                     return
-                if device.foreground_package() != package and not self._game_alive(package):
+                if watch_closing and device.foreground_package() != package and not self._game_alive(package):
                     break  # it closed while loading
                 self.game.wait(LOAD_POLL)  # a look takes ~0.3 s: the village is seen soon after it shows
             else:
                 log.info("Game loaded: %s", screen.value)
+                shown = getattr(device, "game_shown", None)  # phones: the screenshots prove it's in front
+                if shown:
+                    shown()
                 self._home_view, self._home_fresh = None, True
                 # Its "Update Available!" window can also open over the loaded village, which then
                 # reads as home round it: its words are looked for once each start.
@@ -1127,10 +1141,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self.notifier.send("The game updated: check COCFARM", text, "on_critical_error", "error")
 
     def _diagnostics(self) -> str:
-        """The emulator and the scales the bot is using, the screen's size and
+        """The emulator (or the phone) and the scales the bot is using, the screen's size and
         what it last made of it, and what it was at: for a failure's log line."""
         g = self.game
-        said = [f"emulator {self.config.device.mode}", f"UI scale {g.ui_scale or 1.0:.2f}",
+        phone = getattr(g.device, "phone_name", None)  # (on a phone, the emulator setting means nothing)
+        where = f"phone {phone}".strip() if isinstance(phone, str) else f"emulator {self.config.device.mode}"
+        said = [where, f"UI scale {g.ui_scale or 1.0:.2f}",
                 f"window scale {g.window_scale or g.vision.window_scale:.2f}"]
         screen = getattr(g, "screen", None)
         if screen is not None and hasattr(screen, "shape"):
@@ -1920,6 +1936,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                     self.status("Upgrading equipment")
                     self._count_started(upgrade.upgrade(self.game, cfg, self.read_resources, set(),
                                                         locked=self.locked(), kinds=["equipment"]))
+            if full and self._upgrade_quiet and not cfg.upgrade.wake_up:
+                self._upgrade_quiet -= 1
+                log.info("Upgrades: nothing to start last time; looking again in %d round(s)", self._upgrade_quiet + 1)
+                self._upgrade_idle = bool(cfg.upgrade.buildings)  # (as last time, for the Town Hall's rest)
+                full = set()
             if full and (before or not after):
                 self._home_upgrades(full, before, walls_after=cfg.walls.enabled, handed=handed)
         runs_after = bool(cfg.upgrade.enabled and full and after)  # (upgrades after the walls, this round)
@@ -1982,6 +2003,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if "building" in kinds or first:
             # (what the round's buildings did: whether more loot has anywhere to go)
             self._upgrade_idle = bool(report.get("idle")) and cfg.upgrade.buildings
+        # Nothing to start, the list looked through: no look for the next rounds.
+        round_started = self._upgrade_report[1]  # (both of the round's runs, before and after the walls)
+        self._upgrade_quiet = UPGRADE_QUIET_ROUNDS if report.get("idle") and not round_started else 0
         if report.get("town_hall"):
             self._read_village_again()  # for when it'll be done
         if started:
@@ -2933,6 +2957,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                     raise
                 except search.GameRefreshed as exc:  # the game reloaded itself for new content: search again
                     log.info("%s; searching again", exc)
+                    continue
+                except search.ConnectionLost as exc:  # Try Again tapped, the village back: search again
+                    self.errors += 1  # (offline for good, it still stops after MAX_CONSECUTIVE_ERRORS)
+                    if self.errors >= MAX_CONSECUTIVE_ERRORS:
+                        raise RoundsFailed(f"{self.errors} rounds in a row failed: {exc}") from exc
+                    log.warning("%s; searching again (%d in a row)", exc, self.errors)
                     continue
                 except search.SearchBlocked as exc:  # a battle left midway: closing the game a while clears it
                     self._wait_out_blocked(exc)
