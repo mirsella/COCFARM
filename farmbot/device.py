@@ -51,6 +51,16 @@ class GameNotInstalled(RuntimeError):
                          "Install it there and sign in, or switch this farm off")
 
 
+class GameNeedsUpdate(GameNotInstalled):
+    """The game asks for an update this device can't install by itself (a
+    phone: the bot only ever touches the game, never the Play Store).
+    Restarting won't help either, so the bot stops and says so."""
+
+    def __init__(self, package: str):
+        RuntimeError.__init__(self, f"Clash of Clans ({package}) needs an update from the Play Store. "
+                              "Update it there, then start again")
+
+
 REFOCUS_AWAY = 1.5  # s the game is left in the background by refocus_app
 
 
@@ -58,6 +68,8 @@ class Device(Protocol):
     def screenshot(self) -> np.ndarray: ...
     def tap(self, x: int, y: int) -> None: ...
     # Optional: def tap_many(self, points, pause=0.0) -> None, for quick bursts.
+    # Optional: def back(self) -> bool, Android's Back button.
+    # Optional: def uncover(self, bare: bool) -> None, the phone app's own button off the game (True) or back.
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None: ...
     def type_text(self, text: str) -> None: ...
     def start_app(self, package: str) -> None: ...
@@ -583,6 +595,11 @@ class AdbDevice:
     def tap(self, x: int, y: int) -> None:
         self.shell("input", "tap", str(int(x)), str(int(y)))
 
+    def back(self) -> bool:
+        """Android's back button: closes the game's open window."""
+        self.shell("input", "keyevent", "KEYCODE_BACK")
+        return True
+
     def press(self, x: int, y: int, hold_ms: int) -> None:
         """A tap held down ``hold_ms`` (a swipe that doesn't move: every
         Android has it, and the game takes it as a tap)."""
@@ -790,10 +807,6 @@ class AdbDevice:
         time.sleep(REFOCUS_AWAY)
         self.start_app(package)
         return True
-
-    def back(self) -> None:
-        """Android's back button: closes the game's open window."""
-        self.shell("input", "keyevent", "4")
 
     def foreground_package(self) -> str:
         out = self.shell("dumpsys", "window")

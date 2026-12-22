@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 import cv2
 import numpy as np
 
+from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
 from farmbot.text import pieces
@@ -334,6 +335,9 @@ def set_filter(game: Game, resource: str | None = None, kind: str | None = None,
     if tab is not None and filters is not None and filters.get(tab) == wanted:
         return True  # already so
     ok, grey = _set_filter(game, resource, kind, sort, lst)
+    # Each trip to the filter menu (a few seconds each), for a round's sequence in the log file.
+    log.info("Build list filter: %s, %s, %s%s", resource or "any resource", kind or "any type", sort or "unsorted",
+             "" if ok else " (grey)" if grey else " (not set)", extra=FILE_ONLY)
     if filters is not None and tab is not None:
         filters[tab] = wanted if ok else None  # (part set: not known)
     if grey and tab is not None:
@@ -398,14 +402,41 @@ def _set_filter(game: Game, resource: str | None, kind: str | None, sort: str | 
     return ok, grey
 
 
+TAB_SCALES = np.arange(0.85, 1.101, 0.005)  # tab strips as drawn: 1.0 on Windows, 0.92 on a wide phone
+TAB_BORDER_DARK = 60  # a border between two tabs: a dark column (tabs themselves: 100+)
+
+
+def tab_scale(screen: np.ndarray, lst: BuildList = HOME) -> float:
+    """How wide the list's tabs are drawn, against ``lst.tabs`` (measured on
+    Windows). A wide phone's are narrower (borders at 455/342/228 px from the
+    right, not 494/371/247), so each is found by the dark borders between
+    them; 1.0 if they can't be seen (no list)."""
+    h, w = screen.shape[:2]
+    centres = sorted(lst.tabs.values())
+    borders = [(a + b) / 2 for a, b in zip(centres, centres[1:])]
+    reach = round(max(borders) * TAB_SCALES[-1]) + 3
+    if not borders or reach >= w:
+        return 1.0
+    band = cv2.cvtColor(screen[h - 100:h - 20, w - reach:], cv2.COLOR_BGR2HSV)[..., 2]
+    column = np.median(band, axis=0)[::-1]  # [i]: i px from the right edge
+    best, scale = None, 1.0
+    for s in TAB_SCALES:
+        dark = max(float(column[round(b * s) - 2:round(b * s) + 3].min()) for b in borders)
+        if dark < TAB_BORDER_DARK and (best is None or dark < best - 1 or (dark <= best + 1 and abs(s - 1) < abs(scale - 1))):
+            best, scale = dark, float(s)
+    return scale
+
+
 def tab_open(game: Game, tab: str, lst: BuildList = HOME) -> bool | None:
     """Whether ``tab`` is the list's open tab, lighter than the others,
     which all look alike; None if that isn't what's seen (no list, say)."""
     w, h = game.size
     x0, x1, y0, y1 = TAB_STRIP
+    screen = game._current()
+    s = tab_scale(screen, lst)
     light = {}
     for name, x in lst.tabs.items():
-        hsv = _median_hsv(game._current(), w - x - x0, h - y0, w - x - x1, h - y1)
+        hsv = _median_hsv(screen, w - round(s * (x + x0)), h - y0, w - round(s * (x + x1)), h - y1)
         if hsv is None:
             return None
         light[name] = hsv[2]
@@ -429,7 +460,7 @@ def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
     title = (slice(20, 50), slice(w - 377, w - 77))
     for _ in range(2):
         before = game._current()[title].astype(np.int16)
-        game.tap(w - lst.tabs[tab], h - lst.tab_from_bottom)
+        game.tap(w - round(tab_scale(game._current(), lst) * lst.tabs[tab]), h - lst.tab_from_bottom)
         game.wait(1.2)
         game.refresh()
         lit = tab_open(game, tab, lst)
@@ -979,6 +1010,8 @@ def pay_button(game: Game, kind: str) -> tuple[int, int] | None:
 GEM_SCALES = (0.5, 0.6, 0.7, 0.85, 1.0, 1.2)  # gem icons in windows are drawn at many sizes
 GEM_LIKENESS = 0.8
 POPUP_AREA = (150, 1000)  # x range of a centred window: clear of the resource bar's own gem
+# (on a 1177-wide screen: the window is centred, so a wider one, a phone's, shifts it right)
+POPUP_CENTRE = 588
 GEM_BELOW_BUTTON = 80  # an upgrade window's price is this far below its button's label (home) or middle
 # And no further above it: higher up, with Buildings & Heroes open, is the
 # resource bar's own gem count (moved left, into the window's x range).
@@ -988,7 +1021,8 @@ GEM_ABOVE_BUTTON = 250
 def shows_gems(screen, top: int, bottom: int, gem) -> bool:
     """True if a gem icon is anywhere in the window between ``top`` and
     ``bottom`` (bot px)."""
-    area = screen[max(top, 0):bottom, POPUP_AREA[0]:POPUP_AREA[1]]
+    shift = screen.shape[1] // 2 - POPUP_CENTRE  # 0 on a 1177-wide screen; a phone's window sits further right
+    area = screen[max(top, 0):bottom, POPUP_AREA[0] + shift:POPUP_AREA[1] + shift]
     for scale in GEM_SCALES:
         icon = cv2.resize(gem, None, fx=scale, fy=scale)
         if area.shape[0] < icon.shape[0] or area.shape[1] < icon.shape[1]:
@@ -1007,13 +1041,23 @@ def asks_for_gems(game: Game, button_y: int) -> bool:
     return shows_gems(game.screen, max(120, button_y - GEM_ABOVE_BUTTON), button_y + GEM_BELOW_BUTTON, gem)
 
 
+LIST_X_CORNER = 120  # px: the list's own X is this near the screen's right edge, a window's X isn't
+
+
+def over_list(m, list_close_y: int, width: int) -> bool:
+    """Whether the X ``m`` is a window's over the list, not the list's own:
+    lower than it (a 920-high screen), or (a phone's shorter one, where an
+    upgrade window's X is nearly as high) away from the right edge."""
+    return m.y > list_close_y + 40 or m.x < width - LIST_X_CORNER
+
+
 def close_windows(game: Game, list_close_y: int) -> None:
     """Close windows open over the list (an upgrade window left open, a
     popup offering to do it for gems) with their X, never their buttons.
     The list's own X, at ``list_close_y``, stays."""
     for _ in range(3):
         game.refresh()
-        xs = [m for m in game.find_all(T.CLOSE) if m.y > list_close_y + 40]
+        xs = [m for m in game.find_all(T.CLOSE) if over_list(m, list_close_y, game.size[0])]
         if not xs:
             return
         game.tap_match(max(xs, key=lambda m: m.score))
@@ -1051,7 +1095,7 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
             else:
                 m = green_confirm(game)
                 confirm = (m.x, m.y) if m else None
-        opened = any(m.y > list_y + 40 for m in game.find_all(T.CLOSE))
+        opened = any(over_list(m, list_y, w) for m in game.find_all(T.CLOSE))
         if opened and confirm is None and not locked and not lst.builder_base:
             # A window opened with no Confirm seen: it may be drawn at another size.
             m = green_confirm(game, any_size=True)
@@ -1236,7 +1280,8 @@ def tab_free(game: Game, tab: str, lst: BuildList = HOME) -> int | None:
     Buildings & Heroes, researchers under the builder base's Army Upgrades."""
     w, h = game.size
     half, top, height = TAB_COUNTER
-    return _read_free(game, Rect(w - lst.tabs[tab] - half, h - top, 2 * half, height))
+    x = round(tab_scale(game._current(), lst) * lst.tabs[tab])
+    return _read_free(game, Rect(w - x - half, h - top, 2 * half, height))
 
 
 def _read_free(game: Game, region: Rect, lead: bool = False) -> int | None:

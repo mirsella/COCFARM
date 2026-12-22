@@ -18,7 +18,7 @@ import tempfile
 import time
 from typing import Callable, Iterator, Protocol
 
-from farmbot import townhall
+from farmbot import hud, townhall
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
 from farmbot.tasks.village import close_all_windows
@@ -27,7 +27,12 @@ log = logging.getLogger(__name__)
 
 PROFILE_AT = (68, 75)  # the player's level badge, top left
 # A swipe up over the list's left half: the settings' names, no buttons.
-LIST_SWIPE = (411, 684, 411, 274)
+# Placed from the screen's centre and height (the window is centred), so a
+# wider screen (a phone) still swipes on the list: (411, 684) -> (411, 274) in
+# the 1177x920 frame of a Windows emulator.
+LIST_SWIPE_LEFT_OF_CENTRE = 177
+LIST_SWIPE_FROM, LIST_SWIPE_TO = 684 / 920, 274 / 920  # of the screen's height
+NUDGE = 150 / 920  # a short swipe, of the screen's height
 MAX_SWIPES = 10
 COPY_WAIT = 8.0  # seconds for the copy to reach Windows' clipboard
 FRESH = 300  # an export older than this (seconds) is an earlier one
@@ -153,7 +158,8 @@ def copy_village(game: Game, clipboard: Clipboard | None = None, now: Callable[[
     Leaves the village as it found it, with the windows closed."""
     if not all(game.has(n) for n in NEEDED):
         return None
-    clipboard = clipboard or WindowsClipboard()
+    # A device with a clipboard of its own (the phone app's) is read from that.
+    clipboard = clipboard or getattr(getattr(game, "device", None), "clipboard", None) or WindowsClipboard()
     if not clipboard.available():
         return None
     with _one_at_a_time(lock) as mine:
@@ -171,10 +177,17 @@ def copy_village(game: Game, clipboard: Clipboard | None = None, now: Callable[[
         return text
 
 
+def list_swipe(size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """The swipe that scrolls More Settings' list, in a ``size`` (w, h) screen."""
+    w, h = size
+    x = w // 2 - LIST_SWIPE_LEFT_OF_CENTRE
+    return x, round(h * LIST_SWIPE_FROM), x, round(h * LIST_SWIPE_TO)
+
+
 def _copy(game: Game, clipboard: Clipboard, now: Callable[[], float]) -> str | None:
     tab = None
     for _ in range(2):  # (a popup may take the first tap)
-        game.tap(*PROFILE_AT)
+        game.tap(PROFILE_AT[0] + hud.inset(game), PROFILE_AT[1])  # (in with a camera hole's HUD inset)
         tab = game.wait_for(T.SETTINGS_TAB, timeout=4)
         if tab is not None:
             break
@@ -194,16 +207,23 @@ def _copy(game: Game, clipboard: Clipboard, now: Callable[[], float]) -> str | N
         row = game.find(T.DATA_EXPORT)
         if row is not None or i == MAX_SWIPES:
             break
-        game.swipe(*LIST_SWIPE, 600)
+        game.swipe(*list_swipe(game.size), 600)
         game.wait(0.8)
     if row is None:
         log.info("Village data: no Data Export in More Settings")
         return None
-    game.wait(0.6)  # the list coming to rest
-    game.refresh()
-    row = game.find(T.DATA_EXPORT) or row
-    width = game.size[0] - row.x
-    copy = game.find(T.EXPORT_COPY, region=Rect(row.x, max(row.y - row.h, 0), width, 2 * row.h))
+    copy = None
+    for nudge in range(2):  # the row may stop at the list's bottom edge, its Copy half hidden: lift it
+        if nudge:
+            x, y1, _, _ = list_swipe(game.size)
+            game.swipe(x, y1, x, y1 - round(game.size[1] * NUDGE), 600)
+        game.wait(0.6)  # the list coming to rest
+        game.refresh()
+        row = game.find(T.DATA_EXPORT) or row
+        width = game.size[0] - row.x
+        copy = game.find(T.EXPORT_COPY, region=Rect(row.x, max(row.y - row.h, 0), width, 2 * row.h))
+        if copy is not None:
+            break
     if copy is None:
         log.info("Village data: no Copy button in the Data Export row")
         return None

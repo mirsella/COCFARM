@@ -43,6 +43,7 @@ COLOURS = {
 RESOURCES = (("gold", "🪙"), ("elixir", "💧"), ("dark", "⚫"))  # emoji: when the loot card can't be drawn
 
 Post = Callable[[str, dict, dict], None]  # webhook url, Discord message (JSON payload), files by name
+Local = Callable[[str, str, str], None]  # the phone's own notification: title, text, kind
 
 # Alerts' limit on repeats (Notifier.alert), kept here rather than on a
 # Notifier: the window starts a stopped farm again with a new Bot (and
@@ -178,10 +179,21 @@ def loot_parts(attacks: int | None, loot) -> tuple[list[tuple[str, str]], dict]:
     return fields, files
 
 
+def phone_brief(attacks: int | None, loot) -> str:
+    """"12 attacks · 🪙 1.95M  💧 2.1M  ⚫ 9.6k": a phone notification's line."""
+    parts = [] if attacks is None else [f"{attacks:,} attack{'s' if attacks != 1 else ''}"]
+    if loot is not None:
+        parts.append("  ".join(f"{emoji} {compact(getattr(loot, key))}" for key, emoji in RESOURCES))
+    return " · ".join(parts)
+
+
 class Notifier:
     def __init__(self, cfg: NotifyConfig, post: Post = _post, background: bool = True,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, local: Local | None = None):
         self.cfg = cfg
+        # Android: each message also as the phone's own notification (no
+        # webhook needed), while notify.phone is on. None on Windows.
+        self._local = local
         self._post = post
         self._background = background
         self._clock = clock
@@ -212,7 +224,11 @@ class Notifier:
 
     @property
     def configured(self) -> bool:
-        return bool(self.cfg.discord_webhook)
+        return bool(self.cfg.discord_webhook) or self._phone
+
+    @property
+    def _phone(self) -> bool:
+        return self._local is not None and bool(getattr(self.cfg, "phone", True))
 
     def send(self, title: str, text: str = "", event: str = "", kind: str = "info",
              attacks: int | None = None, loot=None, fields: list[tuple[str, str]] = ()) -> None:
@@ -221,6 +237,10 @@ class Notifier:
         after the attacks (a run's summary)."""
         if not self.configured or (event and not getattr(self.cfg, event, True)):
             return
+        if self._phone:
+            self._notify_phone(title, text, kind, attacks, loot, fields)
+        if not self.cfg.discord_webhook:
+            return
         lines, files = loot_parts(attacks, loot)
         fields = lines + list(fields)
         payload = message(title, text, kind, fields, image=bool(files), who=self.who)
@@ -228,6 +248,21 @@ class Notifier:
             threading.Thread(target=self._send, args=(payload, files), daemon=True).start()
         else:
             self._send(payload, files)
+
+    def _notify_phone(self, title: str, text: str, kind: str, attacks: int | None, loot,
+                      fields: list[tuple[str, str]]) -> None:
+        """The phone's notification: the text, then the attacks and loot on
+        one short line, then any other fields (a summary's lines)."""
+        text = text.replace("```", "").replace("**", "").strip()  # Discord's markdown: plain on a phone
+        lines = [text] if text else []
+        brief = phone_brief(attacks, loot)
+        if brief:
+            lines.append(brief)
+        lines += [f"{name}: {value}" for name, value in fields]
+        try:
+            self._local(f"{title} · {self.who}" if self.who else title, "\n".join(lines), kind)
+        except Exception as exc:  # never stop the bot for a notification
+            log.warning("Phone notification not shown: %s", exc)
 
     def _send(self, payload: dict, files: dict | None = None) -> bool:
         try:
@@ -239,7 +274,7 @@ class Notifier:
 
     def test(self) -> bool:
         """Send a test message now (not in the background). True if Discord took it."""
-        return self.configured and self._send(message(
+        return bool(self.cfg.discord_webhook) and self._send(message(
             "Notifications work", "COCFARM can post to this channel. You'll hear from it here when storage is "
             "full, when it stops, when it restarts the emulator, and with a daily summary (and, if turned on, "
             "with progress updates and alerts when something goes wrong).", "info"))

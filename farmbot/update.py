@@ -45,6 +45,9 @@ TIMEOUT = 15
 CHECK_EVERY = 3600  # seconds between calls to GitHub's API
 MIN_GAP = 60  # "Check now" asks GitHub at most once a minute
 ASSET = "COCFARM-windows.zip"
+# The Android app has releases of its own, beside Windows' (which GitHub
+# marks latest): its update check looks through this many recent releases.
+RELEASES_LOOKED_AT = 20
 STATE = Path("update.json")
 WORK = Path("_update")
 EXE = "COCFARM.exe"
@@ -111,17 +114,38 @@ def _save(path: Path, state: dict) -> None:
         log.debug("Couldn't save %s: %s", path, exc)
 
 
-def _release(data: dict, repo: str) -> Release:
+def _names(asset: str | tuple[str, ...]) -> tuple[str, ...]:
+    return (asset,) if isinstance(asset, str) else tuple(asset)
+
+
+def _release(data: dict, repo: str, asset: str | tuple[str, ...] = ASSET) -> Release:
+    """``asset``: the file to download, or files, the first a release has
+    being taken (the phone's own app before the one for every phone)."""
     tag = str(data.get("tag_name") or "")
     numbers = parse_version(tag)  # "v0.5.0-10" (a build of main) is COCFARM 0.5.0
     release = Release(".".join(map(str, numbers)) if len(numbers) == 3 else tag.lstrip("v"), str(data.get("html_url") or f"https://github.com/{repo}/releases"))
-    for asset in data.get("assets") or []:
-        if asset.get("name") == ASSET:
-            release.download = str(asset.get("browser_download_url") or "")
-            release.size = int(asset.get("size") or 0)
-            digest = str(asset.get("digest") or "")
+    items = {item.get("name"): item for item in data.get("assets") or [] if isinstance(item, dict)}
+    for name in _names(asset):
+        item = items.get(name)
+        if item is not None and item.get("browser_download_url"):
+            release.download = str(item.get("browser_download_url") or "")
+            release.size = int(item.get("size") or 0)
+            digest = str(item.get("digest") or "")
             release.sha256 = digest.split(":", 1)[1].lower() if digest.startswith("sha256:") else ""
+            break
     return release
+
+
+def _newest_with(data: list, repo: str, asset: str | tuple[str, ...]) -> Release | None:
+    """The newest published release in ``data`` (GitHub's list, newest
+    first) that has ``asset``; ``None`` if none does."""
+    for item in data:
+        if item.get("draft") or item.get("prerelease"):
+            continue
+        release = _release(item, repo, asset)
+        if release.download:
+            return release
+    return None
 
 
 def _header(headers: dict[str, str], name: str) -> str:
@@ -143,8 +167,11 @@ def _at(when: float) -> str:
 
 
 def check(repo: str, current: str = __version__, *, force: bool = False, state_path: Path | None = None,
-          now: Callable[[], float] = time.time, get: Callable[[str, dict], Response] | None = None) -> Check:
+          now: Callable[[], float] = time.time, get: Callable[[str, dict], Response] | None = None,
+          asset: str | tuple[str, ...] = ASSET) -> Check:
     """Is a newer release of ``repo`` ("owner/name") out than ``current``?
+    (``asset``: the file it downloads, the Windows zip or the Android app;
+    or the files it may download, the first a release has being taken.)
 
     Asks GitHub at most every :data:`CHECK_EVERY` seconds (``force``: at most
     every :data:`MIN_GAP`), never while it says the limit is used up, and
@@ -154,8 +181,9 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
         return Check(None, "Update checks are off.")
     state_path = state_path or STATE
     state = _load(state_path)
-    if state.get("repo") != repo:
-        state = {"repo": repo}
+    wanted = "|".join(_names(asset))
+    if state.get("repo") != repo or state.get("asset", ASSET) != wanted:
+        state = {"repo": repo, "asset": wanted}
     t = now()
     gap = MIN_GAP if force else CHECK_EVERY
     if t < state.get("wait_until", 0):
@@ -163,7 +191,9 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
     elif t - state.get("checked", 0) < gap and "checked" in state:
         note = ""
     else:
-        url = f"https://api.github.com/repos/{repo}/releases/latest"
+        # Windows' zip is on the latest release; the Android app is on its own releases.
+        url = (f"https://api.github.com/repos/{repo}/releases/latest" if _names(asset) == (ASSET,)
+               else f"https://api.github.com/repos/{repo}/releases?per_page={RELEASES_LOOKED_AT}")
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
         if state.get("etag") and state.get("latest"):
             headers["If-None-Match"] = state["etag"]
@@ -175,7 +205,15 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
             return _answer(state, current, "Couldn't reach GitHub. Check your internet connection.")
         if status == 200:
             try:
-                state["latest"] = asdict(_release(json.loads(body), repo))
+                data = json.loads(body)
+                if isinstance(data, list):
+                    found = _newest_with(data, repo, asset)
+                    if found is None:
+                        state.pop("latest", None)
+                    else:
+                        state["latest"] = asdict(found)
+                else:
+                    state["latest"] = asdict(_release(data, repo, asset))
             except (ValueError, TypeError, AttributeError) as exc:
                 log.debug("Odd answer from GitHub: %s", exc)
             state["etag"] = _header(answer, "ETag")
@@ -205,14 +243,16 @@ def _answer(state: dict, current: str, note: str) -> Check:
 
 
 def download(release: Release, folder: Path | None = None, progress: Callable[[int, int], None] | None = None,
-             cancel: threading.Event | None = None, opener: Callable[[str, dict], object] | None = None) -> Path:
-    """Download the release's zip into ``folder`` and check it. A part
-    download left from last time is resumed rather than started over."""
+             cancel: threading.Event | None = None, opener: Callable[[str, dict], object] | None = None,
+             suffix: str = ".zip") -> Path:
+    """Download the release's zip (or, with ``suffix`` ".apk", the Android
+    app) into ``folder`` and check it. A part download left from last time
+    is resumed rather than started over."""
     if not release.download:
-        raise UpdateError("This release has no COCFARM-windows.zip to download.")
+        raise UpdateError("This release has no download for this version of COCFARM.")
     folder = folder or WORK
     folder.mkdir(exist_ok=True)
-    zip_path = folder / f"COCFARM-{release.version}.zip"
+    zip_path = folder / f"COCFARM-{release.version}{suffix}"
     if zip_path.exists() and _matches(zip_path, release):
         return zip_path
     part = zip_path.with_suffix(".part")

@@ -47,7 +47,7 @@ ERROR_LEVELS = ("ERROR", "CRITICAL")
 _LEVEL = re.compile(r"^\S+ \S+ (\w+)\s")  # "2026-11-12 10:00:00,123 ERROR   ..."
 # "2026-11-12 10:00:00,123 ERROR   [farm 2] farmbot.bot: Cycle failed ..."
 _RECORD = re.compile(r"^(\d{4})-(\d\d-\d\d) (\d\d:\d\d):\S+ (\w+)\s+(?:\[farm (\d+)\] )?[\w.]+: (.*)$")
-_DIAGNOSTICS = re.compile(r" \[emulator [^\]]*\]$")  # (a failure's own details: they differ every time)
+_DIAGNOSTICS = re.compile(r" \[(?:emulator|phone)\b[^\]]*\]$")  # (a failure's own details: they differ every time)
 ERRORS_SHOWN = 20
 WARNINGS_SHOWN = 8
 
@@ -66,7 +66,7 @@ _RULES: list[tuple[re.Pattern, str]] = [
     # The Windows user's folders, either slash: C:\Users\name\..., /Users/name/...
     (re.compile(r"(?i)\b([a-z]:[\\/]+(?:users|documents and settings)[\\/]+)[^\\/\s'\"]+"), r"\1" + USER),
     (re.compile(r"(?i)(?<![\w.])(/(?:users|home)/)[^/\s'\"]+"), r"\1" + USER),
-    # Player and clan tags (#2PP, #9QJ8LUYV2: the game's letters only).
+    # Player and clan tags (#2PP, #2PPYLQGR0: the game's letters only).
     # (At least one letter: "attack #200" is a count, not a tag.)
     (re.compile(r"(?<![\w&])#(?=[0289]*[PYLQGRJCUV])[0289PYLQGRJCUV]{3,12}\b"), "#<tag>"),
     # What the log says it read as a player name.

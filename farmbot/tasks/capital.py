@@ -96,7 +96,14 @@ MAIN_TROOPS = ("super_miner", "flying_fortress")
 SPELLS = ("heal", "skeleton", "lightning")
 
 # Health bars over the units: a thin bright green fill (and a dark rest).
-BAR_AREA = (60, 760)  # y range looked at: under the top banner, above the troop bar
+BAR_AREA = (60, 760)  # y range looked at: under the top banner, above the troop bar (a 920-high screen)
+SHIP_FROM_BOTTOM = 120  # (800 on a 920-high screen)
+BAR_FROM_BOTTOM = 160  # the troop bar's height: a phone's screen is shorter (780), the bar as tall
+
+
+def bar_area(height: int) -> tuple[int, int]:
+    """BAR_AREA on a screen ``height`` high: the troop bar is measured from the bottom."""
+    return BAR_AREA[0], height - BAR_FROM_BOTTOM
 BAR_BORDER = 2  # px of dark end a full health bar still has after its fill
 BAR_EDGE = 45  # drop in green from a smoky bar's fill to its frame (seen 45-100; grass to a ring's glow is softer)
 BAR_LOST = 100  # brightest a bar's lost part gets (clear ~50, under smoke up to ~90; grass and smoke 150+)
@@ -244,7 +251,7 @@ def _find_badge(game: Game):
     for _ in range(2):
         game.refresh()
         badge = game.find(T.CAPITAL_BADGE)
-        if badge is not None and badge.y < 760:
+        if badge is not None and badge.y < game.size[1] - BAR_FROM_BOTTOM:  # clear of the bottom buttons
             return badge
         # Low on the screen the airship sits behind the buttons: drag the village up.
         game.swipe(700, 500, 700, 300, 600)
@@ -266,7 +273,7 @@ def _start_raid(game: Game) -> bool:
         log.info("Clan Capital: no raid badge, and no picture of the airship matches it (its look changes): "
                  "add one in Pictures, Capital airship")
         return False
-    if ship.y > 800:
+    if ship.y > game.size[1] - SHIP_FROM_BOTTOM:  # behind the bottom buttons
         return False
     game.tap_match(ship)
     deadline = game.clock() + 10
@@ -576,7 +583,7 @@ def deploy_area(screen: np.ndarray) -> tuple[np.ndarray, tuple[int, int] | None]
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     zone = ((h >= 40) & (h <= 65) & (s >= 70) & (s <= 125) & (v >= 160) & (v <= 215)).astype(np.uint8)
-    top, bottom = BAR_AREA
+    top, bottom = bar_area(screen.shape[0])
     zone[:top], zone[bottom:] = 0, 0
     zone = cv2.morphologyEx(zone, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))  # over the flowers
     zone = cv2.morphologyEx(zone, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
@@ -589,7 +596,7 @@ def _base_grass(hsv: np.ndarray) -> np.ndarray:
     """The enemy base's darker grass (a mask), the buildings left out."""
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     base = ((h >= 38) & (h <= 66) & (s >= 120) & (v >= 120) & (v <= 165)).astype(np.uint8)
-    top, bottom = BAR_AREA
+    top, bottom = bar_area(hsv.shape[0])
     base[:top], base[bottom:] = 0, 0
     return cv2.morphologyEx(base, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
 
@@ -616,7 +623,7 @@ def buildings(screen: np.ndarray) -> np.ndarray:
     wall = (h >= 8) & (h <= 30) & (s >= 25) & (s <= 125) & (v >= 150)
     grey = s < 40
     found = (~(green | water | wall | grey) & (base_area(hsv) > 0)).astype(np.uint8)
-    top, bottom = BAR_AREA
+    top, bottom = bar_area(hsv.shape[0])
     found[:top], found[bottom:] = 0, 0
     return cv2.morphologyEx(found, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(np.float32)
 
@@ -624,7 +631,7 @@ def buildings(screen: np.ndarray) -> np.ndarray:
 def enemy_bars(screen: np.ndarray) -> list[tuple[int, int]]:
     """``(x, y)`` of the purple health bars over the base's buildings: each
     shows while its building is being hit, and a few seconds after."""
-    top, bottom = BAR_AREA
+    top, bottom = bar_area(screen.shape[0])
     hsv = cv2.cvtColor(screen[top:bottom], cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     fill = ((h >= 138) & (h <= 162) & (s >= 150) & (v >= 170)).astype(np.uint8)
@@ -729,7 +736,7 @@ def health_bars(screen: np.ndarray) -> list[tuple[int, int, float]]:
     barely darker than the smoke: found then as a thin line of strong green
     with a sharp drop in green just above and below it (the pale green rings
     around spells and defences fade softly, and are whiter)."""
-    top, bottom = BAR_AREA
+    top, bottom = bar_area(screen.shape[0])
     # In 8 bits with OpenCV (a few times quicker than numpy in 16): its
     # subtraction stops at 0, which the "more than" tests below don't mind.
     a = screen[top:bottom]
@@ -987,7 +994,7 @@ def heal_ahead(screen: np.ndarray, where: tuple[float, float],
     dist = np.hypot(dx, dy)
     score = density * (1 - 0.5 * dist / MINER_REACH)  # nearer is surer: they must get there
     score[dist > MINER_REACH] = 0
-    top, bottom = BAR_AREA
+    top, bottom = bar_area(screen.shape[0])
     score[:top], score[bottom:] = 0, 0
     if heading is not None:
         n = float(np.hypot(*heading))
@@ -1019,7 +1026,7 @@ def _pan(game: Game, towards: tuple[float, float], screen: np.ndarray, cards: li
     """Drags the view so ``towards`` moves toward the screen's middle (at
     most PAN_MOST), slowly, inside the battlefield. Warns if a card's count
     changed meanwhile: a drag that cast the selected spell (not seen yet)."""
-    top, bottom = BAR_AREA
+    top, bottom = bar_area(screen.shape[0])
     cx, cy = screen.shape[1] / 2, (top + bottom) / 2
     vx, vy = cx - towards[0], cy - towards[1]
     n = float(np.hypot(vx, vy))
@@ -1093,7 +1100,7 @@ def _heal_miners(game: Game, card: int | None, heal_at: float, dropped: float) -
 
         if track and pans < MAX_PANS and now - last_pan >= PAN_GAP:
             t, x, y = track[-1]
-            top, bottom = BAR_AREA
+            top, bottom = bar_area(screen.shape[0])
             w = screen.shape[1]
             edge = x < PAN_EDGE or x > w - PAN_EDGE or y < top + PAN_EDGE or y > bottom - PAN_EDGE
             off = abs(x - w / 2) > w / 4 or abs(y - (top + bottom) / 2) > (bottom - top) / 4

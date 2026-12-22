@@ -9,7 +9,7 @@ from typing import Callable
 
 import cv2
 
-from farmbot import human
+from farmbot import hud, human
 from farmbot.config import RegionsConfig, SearchConfig
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
@@ -35,6 +35,11 @@ class NextNotFound(SearchError):
 class GameRefreshed(SearchError):
     """The game's "New Content" window showed instead of a base: Refresh was
     pressed and the game reloaded to the village. Searching again is all it takes."""
+
+
+class ConnectionLost(SearchError):
+    """The game lost the server while scouting ("Connection lost"): Try Again
+    was tapped and the village loaded again. Searching again is all it takes."""
 
 
 class LootUnreadable(SearchError):
@@ -111,8 +116,16 @@ def look_at_base(game: Game, loot: Loot, criteria: SearchConfig, picked: bool, o
         game.wait(seconds, exact=True)
 
 
+def hud_region(game: Game, regions: RegionsConfig, name: str, measure: bool = True) -> Rect:
+    """A loot or resource region, moved in by the HUD's inset: one placed from
+    the left edge further right, one placed from the right edge further left."""
+    r = game.region(regions.rect(name))
+    inset = hud.inset(game, measure)
+    return Rect(r.x - inset if getattr(regions, name)[0] < 0 else r.x + inset, r.y, r.w, r.h)
+
+
 def _loot_number(game: Game, regions: RegionsConfig, name: str) -> int | None:
-    region = game.region(regions.rect(name))
+    region = hud_region(game, regions, name)
     found = game.read_number(region, T.LOOT_FONT)
     if found is None:
         # Snow behind the digits passes for their white and joins them: again without its blue.
@@ -125,14 +138,29 @@ def _loot_number(game: Game, regions: RegionsConfig, name: str) -> int | None:
     return found
 
 
-def read_loot(game: Game, regions: RegionsConfig) -> Loot | None:
+def read_loot(game: Game, regions: RegionsConfig, reads: list | None = None) -> Loot | None:
+    """The base's loot, or None if gold or elixir can't be read. ``reads``: each
+    number as read (None: not read) is added to it, for the log when it fails."""
     gold = _loot_number(game, regions, "loot_gold")
     elixir = _loot_number(game, regions, "loot_elixir")
+    known = gold is not None and elixir is not None
+    dark = _loot_number(game, regions, "loot_dark") if known or reads is not None else None
+    if reads is not None:
+        reads.append((gold, elixir, dark))
     if gold is None or elixir is None:
+        # A HUD inset remembered from a misleading screen: measured again here, and read again if it changed.
+        if hud.remeasure(game):
+            return read_loot(game, regions, reads)
         return None
     # Dark elixir is absent on low town halls; treat unreadable as zero.
-    dark = _loot_number(game, regions, "loot_dark") or 0
-    return Loot(gold, elixir, dark)
+    return Loot(gold, elixir, dark or 0)
+
+
+def describe_reads(reads: list) -> str:
+    """"985,746 / ? / 7,698; ...": each reading of gold / elixir / dark, for a failure's log line."""
+    def one(n):
+        return "?" if n is None else f"{n:,}"
+    return "; ".join(" / ".join(one(n) for n in read) for read in reads) or "none"
 
 
 # A loot boost (a food item, 16 Nov 2026) shows "Loot Available 2x:" over a
@@ -148,10 +176,10 @@ def loot_boost(game: Game, regions: RegionsConfig) -> int:
     """How many times the shown loot is multiplied: 1 without a boost, else
     the label's number. The elixir row tells: white (pinkish) without one,
     yellow with one (gold's digits are a little yellow either way)."""
-    elixir = game.region(regions.rect("loot_elixir"))
+    elixir = hud_region(game, regions, "loot_elixir")
     if game.read_number(elixir, T.LOOT_FONT, YELLOW) is None:
         return 1
-    gold = game.region(regions.rect("loot_gold"))
+    gold = hud_region(game, regions, "loot_gold")
     from farmbot import wordbuttons
 
     top = max(gold.y - BOOST_LABEL, 0)
@@ -180,16 +208,17 @@ def unboosted(loot: Loot, boost: int) -> Loot:
 SETTLE_READS = 4  # tries at a steady reading of a base's loot
 
 
-def read_settled_loot(game: Game, regions: RegionsConfig, interval: float = 0.3) -> Loot | None:
+def read_settled_loot(game: Game, regions: RegionsConfig, interval: float = 0.3,
+                      reads: list | None = None) -> Loot | None:
     """The base's loot once two readings in a row agree: the counters
     count up when a base loads, and a reading mid-way is wrong. ``None``
-    if it never reads the same twice."""
+    if it never reads the same twice. ``reads``: as for :func:`read_loot`."""
     last = None
     for attempt in range(SETTLE_READS):
         if attempt:
             game.wait(interval)
             game.refresh()
-        loot = read_loot(game, regions)
+        loot = read_loot(game, regions, reads)
         if loot is not None and loot == last:
             return loot
         last = loot
@@ -197,7 +226,7 @@ def read_settled_loot(game: Game, regions: RegionsConfig, interval: float = 0.3)
 
 
 def _own(game: Game, regions: RegionsConfig, name: str, shift: int = 0) -> int | None:
-    r = game.region(regions.rect(name))
+    r = hud_region(game, regions, name, measure=not shift)
     return game.read_number(Rect(r.x - shift, r.y, r.w, r.h), T.LOOT_FONT)
 
 
@@ -235,7 +264,7 @@ OVER_FULL = 3  # a storage holding more than its size holds at most this many ti
 
 def _max_region(game: Game, regions: RegionsConfig, kind: str) -> Rect:
     """Where the box's "Max:" label can be, under the ``kind`` bar."""
-    r = game.region(regions.rect(f"own_{kind}"))
+    r = hud_region(game, regions, f"own_{kind}")
     middle = r.y + r.h // 2
     left = max(r.x + r.w - MAX_SPAN[0], 0)
     return Rect(left, middle + MAX_AREA[0], r.x + r.w + MAX_SPAN[1] - left, MAX_AREA[1])
@@ -253,7 +282,7 @@ def has_dark(game: Game, regions: RegionsConfig, shift: int = 0) -> bool:
     read as dark elixir it'd be the gems, and a tap on it opens the Shop."""
     if not game.has(T.GEM):
         return True
-    r = game.region(regions.rect("own_dark"))
+    r = hud_region(game, regions, "own_dark", measure=not shift)
     # The bar's icon, right of its number (a window open on the right pushes it ``shift`` over),
     # and no taller than its bar: the next bar down (the gems', from town hall 7) isn't it.
     x = r.x - shift
@@ -266,7 +295,7 @@ def storage_max(game: Game, regions: RegionsConfig, kind: str) -> int | None:
     opens (closed again after). ``None`` without the "Max:" picture."""
     if not game.has(T.STORAGE_MAX):
         return None
-    r = game.region(regions.rect(f"own_{kind}"))
+    r = hud_region(game, regions, f"own_{kind}")
     bar = (r.x + r.w // 2, r.y + r.h // 2)
     where = _max_region(game, regions, kind)
 
@@ -428,7 +457,8 @@ def _find_a_match(game: Game, timeout: float) -> bool:
             log.warning("Attack countdown in the battle menu: %s", _screen_state(game))
             raise SearchBlocked("lockout screen detected (attack countdown): the Battle card says \"Attack "
                                 "available in\" (a battle left without surrendering still runs)")
-        if game.click(T.FIND_MATCH, region=Rect(0, 0, REGULAR_MATCH_RIGHT, game.size[1]), leftmost=True):
+        regular = Rect(0, 0, REGULAR_MATCH_RIGHT + hud.inset(game), game.size[1])  # (the menu moves in with the HUD)
+        if game.click(T.FIND_MATCH, region=regular, leftmost=True):
             return True
         if game.clock() >= deadline:
             return False
@@ -436,6 +466,9 @@ def _find_a_match(game: Game, timeout: float) -> bool:
 
 
 NEXT_TIMEOUT = 40  # s for a base to show (slow emulators and networks take a while on the clouds)
+# ...and at most this long while the game still says "Searching for opponents...": offline,
+# it says so for about a minute before "Connection lost" (MuMu, 24 Nov 2026: 62 s).
+SEARCHING_MOST = 90
 ARMY_RETAP = 3  # s the army window may stay up after Attack! before it's tapped again
 RECALIBRATE_AFTER = 10  # s without Next before the UI scale is measured again on this screen
 # "Unable to attack Village!" is drawn a little differently on some emulators:
@@ -454,6 +487,12 @@ def white_share(screen) -> float:
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
     white = (hsv[..., 1] <= WHITE_PIXEL[0]) & (hsv[..., 2] >= WHITE_PIXEL[1])
     return float(white.mean())
+
+
+def _searching(game: Game) -> bool:
+    """Still "Searching for opponents...": the white clouds of a search, not
+    the lockout's white screen."""
+    return game.has(T.SEARCHING) and game.find(T.SEARCHING) is not None
 
 
 def _unable_to_attack(game: Game) -> bool:
@@ -480,28 +519,61 @@ def _blocked(game: Game, why: str) -> SearchBlocked:
                          "Try again later.\" (a battle left without surrendering still runs)")
 
 
+def _connection_lost(game: Game) -> bool:
+    """The phone's "Connection lost" dialog over the scouting screen: its
+    button tapped, and the village waited for. True if it showed."""
+    from farmbot.tasks.village import RECONNECT_BUTTONS, wait_for_reload
+
+    for name in RECONNECT_BUTTONS:
+        if game.has(name) and game.find(name):
+            log.warning("The game lost its connection while scouting (%s showing): tapped it",
+                        name.rsplit("/", 1)[-1])
+            game.click(name)
+            game.wait(1.5)
+            wait_for_reload(game)
+            return True
+    return False
+
+
 def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
     """Until a base shows (its Next button). Raises :class:`SearchBlocked`
     if the game says it can't attack. Halfway through a long wait the UI
-    scale is measured again, in case Next is there at another size."""
+    scale is measured again, in case Next is there at another size. While
+    the game still says "Searching for opponents..." it's waited on up to
+    :data:`SEARCHING_MOST`: offline, "Connection lost" comes next."""
+    from farmbot.tasks.village import RECONNECT_BUTTONS
+
     start = game.clock()
     deadline = start + timeout
     recalibrated = False
+    still_searching = False
     tapped = start
     while True:
         game.refresh()
-        if game.find(T.NEXT):
+        if game.find(T.NEXT):  # (on its own first: a base that's there isn't kept waiting)
             return True
+        # Then the step's other looks at once (each a slow phone's second when missed; 1.5x
+        # sooner with an A04s's threads). Not Return Home: only looked for without the clouds.
+        game.prefetch([(T.UNABLE_TO_ATTACK, None, UNABLE_THRESHOLD), (T.SEARCHING, None), (T.NEW_CONTENT, None),
+                       *((name, None) for name in RECONNECT_BUTTONS)])
         if _unable_to_attack(game):
             raise _blocked(game, "its words")
-        if game.clock() - tapped >= ARMY_RETAP and game.has(T.ARMY_ATTACK) and game.click(T.ARMY_ATTACK):
-            # the army window still up: its Attack! tap went unanswered (18 Nov 2026)
+        if _connection_lost(game):
+            raise ConnectionLost("the game lost its connection while scouting: tapped Try Again")
+        searching = _searching(game)
+        if not searching and game.clock() - tapped >= ARMY_RETAP and game.has(T.ARMY_ATTACK):
+            # Looked for once every ARMY_RETAP, and not under the search's clouds (the army
+            # window gone): Attack! is looked for at several sizes, a slow phone's second
+            # or more each time it's not there.
+            found = game.click(T.ARMY_ATTACK)
             tapped = game.clock()
-            log.info("The army window's Attack! didn't answer: tapped it again")
-            continue
+            if found:
+                # the army window still up: its Attack! tap went unanswered (18 Nov 2026)
+                log.info("The army window's Attack! didn't answer: tapped it again")
+                continue
         if refresh_for_new_content(game):
             raise GameRefreshed("the game's \"New Content\" window showed instead of a base: refreshed")
-        if game.has(T.RETURN_HOME) and game.find(T.RETURN_HOME):
+        if not searching and game.has(T.RETURN_HOME) and game.find(T.RETURN_HOME):
             # A result screen instead of a base: the lockout's own Return
             # Home (its words drawn too differently to match), or a battle
             # left on its result.
@@ -516,6 +588,19 @@ def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
             if game.recalibrate(T.NEXT) and game.find(T.NEXT):
                 return True
         if game.clock() >= deadline:
+            if searching and game.clock() < start + max(timeout, SEARCHING_MOST):
+                # The clouds, not the lockout: a slow or lost connection.
+                # Waited on: "Connection lost" comes next if it's gone.
+                if not still_searching:
+                    still_searching = True
+                    log.warning("Still \"Searching for opponents\" after %ds: waiting up to %ds for the game",
+                                timeout, max(timeout, SEARCHING_MOST))
+                game.wait(0.5, exact=True)
+                continue
+            if searching:
+                log.warning("Still \"Searching for opponents\" after %ds: the game's connection looks lost",
+                            max(timeout, SEARCHING_MOST))
+                return False
             if white_share(game.screen) >= LOCKOUT_WHITE:
                 raise _blocked(game, "a white screen where a base should be")
             log.warning("Next not detected after %ds: %s", timeout, _screen_state(game))
@@ -574,6 +659,22 @@ def same_base(before, after) -> bool:
 MAX_UNREADABLE = 3  # bases in a row whose loot can't be read before giving up
 
 
+def _unread_loot(game: Game, regions: RegionsConfig, reads: list) -> str:
+    """What the loot reader saw, for the log: each reading (gold / elixir / dark,
+    "?" not read), where it looked on the screen, and what the screen was."""
+    gold = hud_region(game, regions, "loot_gold")
+    shape = getattr(game.screen, "shape", None)
+    size = f"{shape[1]}x{shape[0]}" if shape is not None else "?"
+    try:
+        from farmbot import screens
+
+        seen = screens.identify(game, refresh=False).value
+    except Exception:  # (only for the log)
+        seen = "?"
+    return (f"reads {describe_reads(reads)}; gold looked for at {gold.x},{gold.y} {gold.w}x{gold.h} "
+            f"on {size} (HUD inset {hud.inset(game, measure_now=False)}); the screen: {seen}")
+
+
 def search(game: Game, criteria: SearchConfig, regions: RegionsConfig, on_base: BaseCallback | None = None,
            zoom_out: bool = False, look: bool = False, near: bool = False) -> Loot:
     """Press Next until a base meets ``criteria``; returns its loot.
@@ -598,19 +699,21 @@ def search(game: Game, criteria: SearchConfig, regions: RegionsConfig, on_base: 
         if count == 1 and zoom_out:
             game.zoom_out()
         game.refresh()
-        loot = read_settled_loot(game, regions)
+        reads: list = []
+        loot = read_settled_loot(game, regions, reads=reads)
         if loot is None and not zoomed:
             # The battle opens at the village's zoom: left zoomed in on an
             # upgrade, the base's health bars can sit over the numbers.
             zoomed = True
             game.zoom_out()
-            loot = read_settled_loot(game, regions)
+            loot = read_settled_loot(game, regions, reads=reads)
         if loot is None:
             unreadable += 1
+            said = _unread_loot(game, regions, reads)
             if unreadable >= MAX_UNREADABLE:
                 raise LootUnreadable(f"could not read available loot on {unreadable} bases in a row (UI scale "
-                                     f"{game.ui_scale or 1.0:.2f}); check regions and the loot font")
-            log.warning("Base %d: loot OCR failed; skipping it", count)
+                                     f"{game.ui_scale or 1.0:.2f}; {said}); check regions and the loot font")
+            log.warning("Base %d: loot not read, skipping it (%s)", count, said)
             _press_next(game, criteria.next_delay)
             continue
         unreadable = 0

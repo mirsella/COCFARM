@@ -13,7 +13,7 @@ import numpy as np
 
 from farmbot import bubbles, imagefile, redact
 from farmbot.config import WallsConfig
-from farmbot.game import Game, T
+from farmbot.game import Game, T, looked_late
 from farmbot.geometry import Rect
 from farmbot.tasks.build_list import (LIST_BOTTOM_FROM_BOTTOM, LIST_PAGE, LIST_STEP, LIST_SWIPE_FROM_BOTTOM,
                                       LIST_SWIPE_X, LIST_TOP, MAX_SORTED_SCROLLS, SLOW_SWIPE_MS,
@@ -53,19 +53,23 @@ def chest_room(game: Game, refresh: bool = False):
         room = game.find(T.EVENT_CHEST)
         if room is not None:
             return room, True
-    if game.has(T.CHEST_SKIP):
-        w, h = game.size
-        skip = game.find(T.CHEST_SKIP, region=Rect(int(w * SKIP_AREA[0]), int(h * SKIP_AREA[1]),
-                                                   w - int(w * SKIP_AREA[0]), h - int(h * SKIP_AREA[1])))
-        if skip is not None:
-            return skip, False
-    if game.has(T.CHEST_TAP):
-        w, h = game.size
-        tap = game.find(T.CHEST_TAP, region=Rect(int(w * TAP_AREA[0]), int(h * TAP_AREA[1]),
-                                                 int(w * TAP_AREA[2]), int(h * TAP_AREA[3])))
-        if tap is not None:
-            return tap, False
+    looks = dict(chest_looks(game))
+    for name in (T.CHEST_SKIP, T.CHEST_TAP):
+        if game.has(name):
+            found = game.find(name, region=looks[name])
+            if found is not None:
+                return found, False
     return None
+
+
+def chest_looks(game: Game) -> list[tuple[str, Rect | None]]:
+    """The chest room's pictures and where each is looked for (the screen
+    check looks for them all at once, in the same places)."""
+    w, h = game.size
+    return [(T.EVENT_CHEST, None),
+            (T.CHEST_SKIP, Rect(int(w * SKIP_AREA[0]), int(h * SKIP_AREA[1]),
+                                w - int(w * SKIP_AREA[0]), h - int(h * SKIP_AREA[1]))),
+            (T.CHEST_TAP, Rect(int(w * TAP_AREA[0]), int(h * TAP_AREA[1]), int(w * TAP_AREA[2]), int(h * TAP_AREA[3])))]
 
 
 def in_chest_room(game: Game, refresh: bool = False) -> bool:
@@ -303,7 +307,26 @@ def clear_popups(game: Game, rounds: int = 5) -> int:
         log.info("Dismissed popup via %s", hit)
         pressed += 1
         game.wait(1.5)
+        if hit in RECONNECT_BUTTONS:
+            wait_for_reload(game)
     return pressed
+
+
+RECONNECT_BUTTONS = (T.TRY_AGAIN, T.RELOAD)
+RELOAD_WAIT = 60  # s the game takes at most to load the village again after Try Again
+
+
+def wait_for_reload(game: Game) -> None:
+    """After Try Again the game loads the village again (a black screen, then
+    the loading screen): wait for it, or for the dialog to come back, rather
+    than tap at the loading screen."""
+    deadline = game.clock() + RELOAD_WAIT
+    while game.clock() < deadline:
+        game.refresh()
+        if any(game.find(b) for b in (T.BATTLE, T.BB_BATTLE, *RECONNECT_BUTTONS)):
+            return
+        game.wait(1, exact=True)
+    log.warning("The village didn't come back within %ds of Try Again", RELOAD_WAIT)
 
 
 def leave_battle(game: Game) -> bool:
@@ -777,9 +800,10 @@ def _wait_for_any(game: Game, names: str | tuple[str, ...], timeout: float):
     names = [n for n in names if game.has(n)]
     deadline = game.clock() + timeout
     while True:
+        started = game.clock()
         game.refresh()
         match = next((m for n in names if (m := game.find(n)) is not None), None)
-        if match is not None or game.clock() >= deadline:
+        if match is not None or (game.clock() >= deadline and looked_late(started, deadline, timeout)):
             return match
         game.wait(0.5, exact=True)
 
@@ -850,6 +874,7 @@ def _confirm_walls(game: Game, timeout: float = 4) -> bool | None:
     okay = game.has(T.OKAY)
     deadline = game.clock() + timeout
     while True:
+        started = game.clock()
         game.refresh()
         confirm = green_confirm(game) if game.has(T.UPGRADE_CONFIRM) else None
         if confirm is None and okay:
@@ -861,7 +886,7 @@ def _confirm_walls(game: Game, timeout: float = 4) -> bool | None:
                 return None
             game.tap_match(confirm)
             return True
-        if game.clock() >= deadline:
+        if game.clock() >= deadline and looked_late(started, deadline, timeout):
             return False
         game.wait(0.5)
 
@@ -936,6 +961,42 @@ CASTLE_TAPS = ((0.2, 0.8), (1.0, 0.6), (0.2, 1.1), (-0.6, 0.8))  # (on a 20 px b
 LABEL_TAPS = ((0, 3.0), (0.5, 3.4))
 LABEL_LIKENESS = 0.55  # on the label's white letters (the sky or base behind them varies)
 MAX_SPOTS = 8  # labels tried at most (each storage that's full shows "Full!" too)
+# The game's own buttons round the village, in the pictures' space (the screen
+# scaled to the buttons, 780 high on a phone): (left, top, right, bottom), a
+# negative x or y counted from the right or bottom edge. White numbers on them
+# (the gem count, the Clan War timer) pass for a label at the phone's looser
+# likeness, and a tap there opens the gem shop, where the next spot's tap picks
+# a gem pack (Google Play's "Buy" sheet: Galaxy A16, 25 Nov 2026). No tap of the
+# castle search goes in them.
+HUD_AREAS = (
+    (0, 0, 175, None),          # left column: profile, builders, shield, Clan War, Battle
+    (0, 0, 300, 255),           # top left: name, Builder Base boat
+    (-330, 0, None, 290),       # top right: gold, elixir, dark, gems (its + opens the shop), shield
+    (-150, 0, None, None),      # right column: Shop, Free! offer, Build
+    (0, -100, 640, None),       # bottom left row: clan, events, news
+    (-400, -100, None, None),   # bottom right row: chests, forge
+)
+
+
+def in_hud(screen: np.ndarray, x: float, y: float) -> bool:
+    """Whether (x, y) on ``screen`` is on one of the game's own buttons
+    round the village (``HUD_AREAS``)."""
+    height, width = screen.shape[:2]
+    for left, top, right, bottom in HUD_AREAS:
+        x0 = left if left >= 0 else width + left
+        y0 = top if top >= 0 else height + top
+        x1 = width if right is None else right
+        y1 = height if bottom is None else bottom
+        if x0 <= x < x1 and y0 <= y < y1:
+            return True
+    return False
+# On a phone (UI scale 1.18-1.21, measured on 8 sizes) labels over buildings are
+# drawn 1.1 times the PC's pictures once the screen is scaled to the buttons: the
+# village is zoomed differently from the buttons there. Resized, the pictures
+# match less well (0.46-0.58 on the castle's own label).
+PHONE_UI_SCALE = 1.1
+PHONE_LABEL_ZOOM = 1.1
+SCALED_LABEL_LIKENESS = 0.45
 
 
 def _white_letters(image: np.ndarray) -> np.ndarray:
@@ -943,7 +1004,12 @@ def _white_letters(image: np.ndarray) -> np.ndarray:
     return ((hsv[:, :, 2] > 190) & (hsv[:, :, 1] < 70)).astype(np.float32)
 
 
-def castle_labels(screen: np.ndarray, library) -> list[tuple[float, float, int]]:
+def label_zoom(ui_scale: float) -> float:
+    """How much bigger than the pictures labels over buildings are drawn."""
+    return PHONE_LABEL_ZOOM if ui_scale > PHONE_UI_SCALE else 1.0
+
+
+def castle_labels(screen: np.ndarray, library, zoom: float = 1.0) -> list[tuple[float, float, int]]:
     """Each "Full!" or "Request" label on ``screen`` (``buttons/castle_label``
     pictures), as (x, y, height) of its middle: "Request" first (only the
     castle shows it; "Full!" shows over full storages too), then best match
@@ -951,15 +1017,18 @@ def castle_labels(screen: np.ndarray, library) -> list[tuple[float, float, int]]
     if not library.has(T.CASTLE_LABEL):
         return []
     letters = _white_letters(screen)
+    likeness = LABEL_LIKENESS if zoom == 1.0 else SCALED_LABEL_LIKENESS
     found: list[tuple[int, float, float, float, int]] = []
     for name, picture in library.get(T.CASTLE_LABEL):
+        if zoom != 1.0:
+            picture = cv2.resize(picture, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_LINEAR)
         h, w = picture.shape[:2]
         pattern = _white_letters(picture)
         if pattern.max() == 0 or letters.shape[0] < h or letters.shape[1] < w:
             continue
         rank = 0 if name.rsplit("/", 1)[-1].startswith("request") else 1
         scores = cv2.matchTemplate(letters, pattern, cv2.TM_CCOEFF_NORMED)
-        ys, xs = np.where(scores >= LABEL_LIKENESS)
+        ys, xs = np.where(scores >= likeness)
         for x, y in zip(xs, ys):
             found.append((rank, -float(scores[y, x]), x + w / 2, y + h / 2, h))
     spots: list[tuple[float, float, int]] = []
@@ -977,13 +1046,28 @@ def _castle_spots(game: Game) -> list[tuple[float, float, float, tuple]]:
         if look:
             game.wait(1)
         screen = game.refresh()
-        spots = [(x, y, h, LABEL_TAPS) for x, y, h in castle_labels(screen, library)[:MAX_SPOTS]]
+        spots = [(x, y, h, LABEL_TAPS) for x, y, h in castle_labels(screen, library, label_zoom(game.ui_scale))[:MAX_SPOTS]]
         if library.has(T.CASTLE_BADGE):
             spots += [(b.x + b.w / 2, b.y + b.h / 2, b.h, CASTLE_TAPS)
                       for _, b in redact.matches(screen, library, T.CASTLE_BADGE)[:1]]
+        spots = [(x, y, unit, taps) for x, y, unit, taps in spots
+                 if not any(in_hud(screen, x + dx * unit, y + dy * unit) for dx, dy in taps)]
         if spots:
             return spots
     return []
+
+
+def _village_showing(game: Game) -> bool:
+    """Whether the village is still on show, its Battle button in place (a
+    building picked by the last tap leaves it there): a window a tap opened
+    is closed once, and if the button still doesn't show, False: the next tap
+    could land in a shop."""
+    game.refresh()
+    if game.find(T.BATTLE) is not None:
+        return True
+    close_all_windows(game)
+    game.refresh()
+    return game.find(T.BATTLE) is not None
 
 
 def collect_treasury(game: Game) -> bool:
@@ -1000,6 +1084,9 @@ def collect_treasury(game: Game) -> bool:
         opened = False
         for x, y, unit, taps in spots:
             for dx, dy in taps:
+                if not _village_showing(game):
+                    log.info("Treasury: a tap by a label opened something other than the castle; stopped looking")
+                    return False
                 game.tap(round(x + dx * unit), round(y + dy * unit))
                 if game.click_when_visible(T.TREASURY, timeout=2):
                     opened = True

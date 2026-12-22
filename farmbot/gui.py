@@ -4869,6 +4869,9 @@ class FarmbotWindow(FluentWindow):
         ups = page.add(SettingCardGroup("Upgrades"))
         self.switch(ups, "upgrade.enabled", FIF.UP, "Upgrade automatically", UPGRADE_HELP)
         self._start_amounts(ups)
+        self._start_amounts(ups, "upgrade.reserve_", "0", "never spend below this amount. Empty: all of it.",
+                            "Never spend below", FIF.SAVE, "Upgrades only get what's above these amounts, so some "
+                            "loot is always kept back. Empty: all of it.")
         self.upgrade_list = self.priority(ups, "upgrade.order", "What to upgrade first",
                       ORDER_HELP,
                       {"pets": ("upgrade.pets", FIF.LEAF, "Pets", ("dark",)),
@@ -4939,6 +4942,7 @@ class FarmbotWindow(FluentWindow):
             ups, "upgrade.builders", "How many of your builders upgrades may keep busy; the rest stay free for "
             "walls (a wall needs a free builder) or for you. Default: all but one. From your village data.")
         self.depends("upgrade.enabled", "upgrade.start_gold", "upgrade.start_elixir", "upgrade.start_dark",
+                     "upgrade.reserve_gold", "upgrade.reserve_elixir", "upgrade.reserve_dark",
                      "upgrade.order", "upgrade.pets", "upgrade.heroes", "upgrade.lab",
                      "upgrade.buildings", "upgrade.first", "upgrade.only", "upgrade.research_only",
                      "upgrade.equipment", "upgrade.equipment_only",
@@ -4971,33 +4975,36 @@ class FarmbotWindow(FluentWindow):
                      "walls.only_when_full")
         self._note(page, self._template_note("Upgrading walls", "Upgrades"))
 
-    def _start_amounts(self, group) -> None:
+    def _start_amounts(self, group, prefix: str = "upgrade.start_", empty: str = "when full",
+                       tip: str = "start upgrading at this amount (e.g. 4m). Empty: once it's full.",
+                       title: str = "Start sooner", card_icon=None,
+                       help_text: str = "Start upgrading once a resource reaches an amount (e.g. 4m), so builders "
+                                        "don't wait for a full storage. Empty: when it's full.") -> None:
         """When upgrades may start: one card, a field per resource ("when
-        full" while empty)."""
+        full" while empty). With another ``prefix``, the same for another
+        amount per resource (what upgrades never spend below)."""
         box = QWidget()
         row = QHBoxLayout(box)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         paths = []
         for kind, name in (("gold", "Gold"), ("elixir", "Elixir"), ("dark", "Dark elixir")):
-            path = f"upgrade.start_{kind}"
+            path = f"{prefix}{kind}"
             icon = IconWidget(icons.icon(kind, 28))
             icon.setFixedSize(20, 20)
             icon.setToolTip(name)
             edit = LineEdit()
             edit.setFixedWidth(118)
             edit.setAlignment(Qt.AlignRight)
-            edit.setPlaceholderText("when full")
-            edit.setToolTip(f"{name}: start upgrading at this amount (e.g. 4m). Empty: once it's full.")
+            edit.setPlaceholderText(empty)
+            edit.setToolTip(f"{name}: {tip}")
             self._bind(path, bind_line(with_commas(edit)))
             if paths:
                 row.addSpacing(10)
             row.addWidget(icon)
             row.addWidget(edit)
             paths.append(path)
-        card = self._card(group, paths[0], FIF.SPEED_HIGH, "Start sooner",
-                          "Start upgrading once a resource reaches an amount (e.g. 4m), so builders don't wait "
-                          "for a full storage. Empty: when it's full.", box)
+        card = self._card(group, paths[0], card_icon or FIF.SPEED_HIGH, title, help_text, box)
         for path in paths[1:]:
             self.cards[path] = card
 
@@ -5454,6 +5461,10 @@ class FarmbotWindow(FluentWindow):
         self.segments(deploy, "builder.corner", FIF.MOVE, "Go in from",
                       "Auto picks the map corner farthest from the enemy buildings.",
                       {"auto": "Auto", "left": "Left", "top": "Top", "right": "Right"}, width=80)
+        self.segments(deploy, "builder.drop_distance", FIF.MOVE, "Drop point",
+                      "Far: out at the map's edge, so troops walk longer first (witches summon more bats). "
+                      "Close: just off the buildings.",
+                      {"close": "Close", "far": "Far"}, width=80)
         self.switch(deploy, "builder.use_hero", Glyph.CROWN, "Hero goes first", "Off: troops only.")
         self.segments(deploy, "builder.first_hero", Glyph.CROWN, "First hero",
                       "The hero for the first base. Keep: whichever is set in the game.",

@@ -18,6 +18,79 @@ from farmbot.update import STATE, _load, _save, parse_version
 KINDS = ["New", "Improved", "Fixed"]
 
 NOTES: dict[str, list[tuple[str, str, str]]] = {
+    "1.9.10": [
+        ("Improved", "Quicker on slower phones",
+         "Each look at the screen takes less: COCFARM remembers the buttons' sizes from one run to the next, looks "
+         "only where each button sits, and skips the full check while the village hasn't changed. Waiting for a base "
+         "and placing troops are quicker too."),
+        ("Fixed", "The builder hero's ability waits for a full charge",
+         "On phones, the three bars over the hero's card weren't seen, so its ability went after 15 seconds, often "
+         "before it was charged. It now goes once all three bars are full."),
+        ("Improved", "The builder army goes in from the corner",
+         "New profiles drop the hero and troops out at the map's edge beyond the corner (Settings, Builder base, "
+         "Drop point: Far). A profile set to Close keeps it."),
+        ("Fixed", "Builder battles seen at once",
+         "A builder battle that started right after COCFARM looked at the village could go unrecognised for a few "
+         "seconds."),
+    ],
+    "1.9.9": [
+        ("Fixed", "A new install no longer closes on its first open",
+         "Opened for the first time while the phone turned it sideways, COCFARM could close, or skip its welcome "
+         "tour. The tour now always shows on the screen that's up."),
+        ("Improved", "Updates clean up after themselves",
+         "Each update's download (about 55 MB) stayed in COCFARM's folder. Once installed, it's now deleted."),
+        ("Fixed", "The right update on emulators",
+         "On an emulator such as MuMu, an update could download the app for the other processor. It now picks the "
+         "one COCFARM runs as."),
+    ],
+    "1.9.8": [
+        ("Fixed", "Phones with a camera hole in the screen",
+         "On a phone whose camera sits in a hole in the screen (such as a Galaxy A16), the game draws its numbers "
+         "and buttons further in from the edges. The loot, your storages, the battle menu, the war button, your "
+         "profile and the battle's damage are now found there, so searching no longer stops at \"loot not read\" "
+         "and \"Next not found\"."),
+        ("Fixed", "Requesting troops from the clan chat on phones",
+         "The chat's Request button was looked for below a phone's screen, so a request from the chat never went "
+         "out. It's now found on any phone."),
+    ],
+    "1.9.7": [
+        ("Fixed", "Google Play Games' banner no longer ends a round",
+         "Its \"Welcome back\" banner over the game was taken for another app in front, so the round failed and "
+         "the game was restarted; the game now stays in front under it."),
+        ("Improved", "Share log sends the error screens too",
+         "A failed round saves the screen in COCFARM's own folder, which a phone's file manager can't open: Share "
+         "log now sends the newest 6 of them with the log."),
+        ("Improved", "Clearer log lines when something goes wrong",
+         "A failure names your phone instead of an emulator, and a base whose loot can't be read says what was read "
+         "and where."),
+        ("Improved", "No more long waits between rounds",
+         "\"Waits run a touch longer\" is now off at first: the rest between rounds stretched to as much as 3 "
+         "minutes and looked like the farm had stopped. It can be switched on under Like a person."),
+        ("Improved", "Plays down to 1% battery",
+         "The battery pause now starts at 1% rather than 15%, and 1% can be picked in Settings."),
+    ],
+    "1.9.6": [
+        ("Fixed", "Clan war attacks on phones",
+         "War attacks now work on a phone: the war is found and opened, the base's panel and Confirm Attack are "
+         "answered, and each attack goes in with the siege machine and spells, as on the PC."),
+        ("Fixed", "The floating button no longer pauses the farm",
+         "It sits where the game puts its clan war button at first: it now steps aside while COCFARM looks for and "
+         "taps that button, so the tap no longer lands on it and pauses the farm."),
+        ("Fixed", "War results in the star log",
+         "A clan war battle's stars and damage are read off its result screen, which sits lower than a raid's; "
+         "they were logged as unknown."),
+        ("Fixed", "The treasury search on phones",
+         "While looking for the Clan Castle, numbers on the game's own buttons (the gem count, the war timer) are no "
+         "longer taken for it: a tap on them could open the gem shop."),
+        ("Fixed", "Walls, Treasury, Edit Army and more on phones",
+         "The Treasury button, the Wall row, Upgrade More, Add Wall, Edit Army, the loot cart's Collect and the event "
+         "chest's Continue are now seen at a phone's sizes, so these steps no longer stop there."),
+        ("Fixed", "A round no longer ends mid-attack",
+         "A deploy spot just past the top of the screen made Android refuse the tap and end the round; such spots "
+         "are now kept on the screen."),
+        ("Improved", "Several walls at once on phones",
+         "A slow look on a phone no longer cuts a wait short, so walls go up several at a time again."),
+    ],
     "1.9.5": [
         ("New", "League bonus farming",
          "Turn it on under Attacking → Ending the battle: every base is attacked, the whole army goes down at once "
@@ -56,6 +129,18 @@ NOTES: dict[str, list[tuple[str, str, str]]] = {
         ("Fixed", "Clan chat opened while collecting",
          "A resource bubble right next to the clan chat button could open the chat instead. Bubbles beside the "
          "screen's buttons are now skipped."),
+        ("Fixed", "A lost connection no longer restarts the game",
+         "When the game loses its connection in a battle or while looking for a base, its Try Again is tapped and "
+         "farming carries on. A search that hangs on \"Searching for opponents...\" is no longer taken for the "
+         "\"Unable to attack\" lockout, which closed the game for minutes."),
+        ("Improved", "Tablets",
+         "Account names, the profile window and the floating button work at tablet sizes. The floating button "
+         "snaps to the nearer side edge when dropped and keeps its spot when the screen turns."),
+        ("Improved", "Phones with black bars round the game",
+         "A game shown with black bars (letterboxed) is played inside them, and zooming out works there."),
+        ("Improved", "Checks before it starts",
+         "COCFARM checks the phone at the start: a locked screen is waited out, a missing Clash of Clans stops it "
+         "at once with a clear message, and Home shows a step to let it run in the background."),
     ],
     "1.9.3": [
         ("Fixed", "Troops round bases on busy sceneries",

@@ -13,6 +13,7 @@ import logging
 import cv2
 import numpy as np
 
+from farmbot import hud
 from farmbot.config import ClanConfig
 from farmbot.game import Game, T
 from farmbot.vision import Rect
@@ -42,6 +43,16 @@ def in_clan(game: Game, close: bool = True) -> bool | None:
 # ("10m") under the castle once a request is out (bot coordinates).
 REQUEST_AREA = [380, 850, 120, 60]  # [x, y, w, h]
 COOLDOWN_TEXT = [428, 880, 52, 26]
+# On a phone the chat is drawn at the game's UI scale and in from a camera
+# hole, so its Request button isn't at the PC's place: it's looked for in
+# the chat's bottom-left corner (the button's middle: 612,729 in a
+# 1675x773 frame with a 144-px inset), and its timer placed from where the
+# button was last seen, by the button's height (on a PC: middle 450,879,
+# 42 high; the timer 22 left of it, 1 down, 52x26).
+PHONE_REQUEST_BAND = 0.16  # of the height, up from the bottom
+PHONE_REQUEST_WIDTH = 0.36  # of the width, right of the inset
+REQUEST_HIGH = 42
+TIMER_FROM_BUTTON = (-22, 1, 52, 26)  # x, y, w, h from the button's middle, by REQUEST_HIGH
 TIMER_FONT = "fonts/timer"  # the timer's digits, learned from the game (fonts/loot misreads 3 as 5)
 WAIT_OUT = 75  # s: a cooldown this short is waited out in the chat, then the request sent
 WAIT_LOOK = 5.0  # s between looks at the button while waiting it out
@@ -80,7 +91,10 @@ def read_timer(game: Game) -> tuple[int, str] | None:
         font = game.vision.font(TIMER_FONT)
     except (FileNotFoundError, ValueError):
         font = game.vision.font(T.LOOT_FONT)
-    found = text.pieces(game._current(), game.region(COOLDOWN_TEXT))
+    area = _timer_area(game)
+    if not area.w:
+        return None
+    found = text.pieces(game._current(), area)
     if not found:
         return None
     masks = [mask for _, mask in found]
@@ -168,9 +182,41 @@ def request_troops(game: Game, cfg: ClanConfig, close: bool = True) -> tuple[boo
     return sent, wait
 
 
+def _request_area(game: Game) -> Rect:
+    """Where the free Request button is looked for: REQUEST_AREA on a PC,
+    the chat's bottom-left corner on a phone."""
+    if not hud.on_phone(game):
+        return game.region(REQUEST_AREA)
+    w, h = game.size
+    band = round(h * PHONE_REQUEST_BAND)
+    return Rect(0, h - band, hud.inset(game) + round(w * PHONE_REQUEST_WIDTH), band)
+
+
+def _find_request(game: Game):
+    """The free Request button, remembered where it was (its timer shows
+    there once it's on cooldown)."""
+    match = game.find(T.REQUEST, region=_request_area(game))
+    if match is not None:
+        game.__dict__["_request_at"] = match
+    return match
+
+
+def _timer_area(game: Game) -> Rect:
+    """The Request button's cooldown timer: COOLDOWN_TEXT on a PC; on a
+    phone, from where the button was last seen (an empty area until then)."""
+    if not hud.on_phone(game):
+        return game.region(COOLDOWN_TEXT)
+    seen = game.__dict__.get("_request_at")
+    if seen is None:
+        return Rect(0, 0, 0, 0)
+    k = seen.h / REQUEST_HIGH
+    x, y, w, h = TIMER_FROM_BUTTON
+    return Rect(round(seen.x + x * k), round(seen.y + y * k), round(w * k), round(h * k))
+
+
 def _request_free(game: Game) -> bool:
     game.refresh()
-    return game.find(T.REQUEST, region=game.region(REQUEST_AREA)) is not None
+    return _find_request(game) is not None
 
 
 # Emptying the Clan Castle: Battle → Edit Army → the bin on the castle's row
@@ -308,8 +354,11 @@ def _close_army(game: Game) -> None:
 def _send_request(game: Game) -> bool:
     """Request (when free: on cooldown it shows a gem price and isn't the
     button's picture) → Send."""
-    if not game.click(T.REQUEST, region=game.region(REQUEST_AREA)):
+    match = _find_request(game)
+    if match is None:
         return False
+    game.tap_match(match)
+    game.screen = None
     if game.click_when_visible(T.REQUEST_SEND, timeout=4):
         log.info("Requested Clan Castle troops")
         return True

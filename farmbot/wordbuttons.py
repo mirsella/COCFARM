@@ -42,9 +42,26 @@ def safe_word(text: str) -> str | None:
     return None
 
 
+def _stacked(lines: list[tuple[Rect, str]]) -> list[tuple[Rect, str]]:
+    """Two lines one right under the other, about centred on each other, as one:
+    a narrow button's words wrap ("Return" over "Home" on a phone's result screen)."""
+    out = []
+    for top, upper in lines:
+        for under, lower in lines:
+            if under is top:
+                continue
+            gap = under.y - (top.y + top.h)
+            middle = (top.x + top.w / 2) - (under.x + under.w / 2)
+            if -top.h / 2 <= gap <= top.h and abs(middle) <= max(top.w, under.w) / 2:
+                x, y = min(top.x, under.x), top.y
+                out.append((Rect(x, y, max(top.x + top.w, under.x + under.w) - x, under.y + under.h - y),
+                            f"{upper} {lower}"))
+    return out
+
+
 def find(lines: list[tuple[Rect, str]]) -> tuple[str, Rect] | None:
-    """The first safe word's button among the OCR's ``lines``."""
-    found = [(word, rect) for rect, text in lines if (word := safe_word(text))]
+    """The first safe word's button among the OCR's ``lines`` (or two of them stacked)."""
+    found = [(word, rect) for rect, text in lines + _stacked(lines) if (word := safe_word(text))]
     if not found:
         return None
     return min(found, key=lambda f: SAFE_WORDS.index(f[0]))

@@ -22,6 +22,28 @@ STARS = ((325, 140), (430, 64), (535, 140))
 STAR_HALF = 5
 EARNED, UNEARNED = 200, 120  # a star's brightness: earned above, not earned below; between: no stars shown
 DAMAGE = (390, 110, 475, 140)  # x0, y0, x1, y1 of the green "88%"
+# The result screen grows from the screen's middle by the smaller of the
+# width over 860 and the height over this: on a screen as narrow as the PC's
+# (860 x 672) its width sets the size; on a phone's wide one, its height.
+# Measured: the stars are 1.26x on a phone's 2340 x 1080 screen (1690 x 780 once
+# scaled to the pictures), as big as the width alone would make them at 860.
+LAYOUT_HEIGHT = 619
+# A clan war's result screen has its stars and damage this much lower ("New Best"
+# over them, the war's rewards either side): measured on the PC's and a phone's.
+WAR_DROP = 36
+STANDARD_HEIGHT = 672
+
+
+def _layout(screen: np.ndarray) -> tuple[float, float, float]:
+    """How the 860 x 672 result layout sits on ``screen``: its size and middle."""
+    height, width = screen.shape[:2]
+    return min(width / STANDARD_WIDTH, height / LAYOUT_HEIGHT), width / 2, height / 2
+
+
+def _at(screen: np.ndarray, x: float, y: float) -> tuple[int, int]:
+    """A point of the 860 x 672 result layout, on ``screen``."""
+    size, mid_x, mid_y = _layout(screen)
+    return round(mid_x + (x - STANDARD_WIDTH / 2) * size), round(mid_y + (y - STANDARD_HEIGHT / 2) * size)
 GREEN = ((35, 80, 120), (85, 255, 255))
 
 
@@ -31,13 +53,14 @@ class Result:
     damage: int | None  # % (None: not read)
 
 
-def stars(screen: np.ndarray) -> int | None:
-    """Stars earned, or None if the three stars aren't plainly there."""
-    s = screen.shape[1] / STANDARD_WIDTH
+def stars(screen: np.ndarray, drop: int = 0) -> int | None:
+    """Stars earned, or None if the three stars aren't plainly there.
+    ``drop``: how much lower they are (``WAR_DROP``), in the 860 layout."""
+    s = _layout(screen)[0]
     value = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)[..., 2]
     count = 0
-    for x, y in STARS:
-        x, y, h = round(x * s), round(y * s), max(2, round(STAR_HALF * s))
+    for spot in STARS:
+        (x, y), h = _at(screen, spot[0], spot[1] + drop), max(2, round(STAR_HALF * s))
         level = float(value[y - h:y + h, x - h:x + h].mean())
         if level >= EARNED:
             count += 1
@@ -62,10 +85,9 @@ def split(mask: np.ndarray) -> list[np.ndarray]:
     return halves
 
 
-def damage(screen: np.ndarray, font: text.Font) -> int | None:
+def damage(screen: np.ndarray, font: text.Font, drop: int = 0) -> int | None:
     """The Total damage %, or None if it can't be read."""
-    s = screen.shape[1] / STANDARD_WIDTH
-    x0, y0, x1, y1 = (round(v * s) for v in DAMAGE)
+    (x0, y0), (x1, y1) = _at(screen, DAMAGE[0], DAMAGE[1] + drop), _at(screen, DAMAGE[2], DAMAGE[3] + drop)
     hsv = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
     green = cv2.inRange(hsv, *GREEN)
     white = np.zeros((y1 - y0, x1 - x0, 3), np.uint8)
@@ -83,12 +105,13 @@ def damage(screen: np.ndarray, font: text.Font) -> int | None:
     return int(digits) if digits and int(digits) <= 100 else None
 
 
-def read(screen: np.ndarray, font: text.Font | None) -> Result | None:
-    """The stars and damage on a result ``screen``, or None (no stars there)."""
-    earned = stars(screen)
+def read(screen: np.ndarray, font: text.Font | None, drop: int = 0) -> Result | None:
+    """The stars and damage on a result ``screen``, or None (no stars there).
+    ``drop``: ``WAR_DROP`` for a clan war's result screen."""
+    earned = stars(screen, drop)
     if earned is None:
         return None
-    return Result(earned, damage(screen, font) if font is not None else None)
+    return Result(earned, damage(screen, font, drop) if font is not None else None)
 
 
 # During a battle, bottom right over the troop bar: "Overall Damage" and,
@@ -106,12 +129,16 @@ OVERALL_LABEL = (110, 166, 108, 22)
 OVERALL_LETTERS = 7
 
 
-def overall_damage(screen: np.ndarray, font: text.Font) -> int | None:
+def overall_damage(screen: np.ndarray, font: text.Font, ui_scale: float = 0.0, inset: int = 0) -> int | None:
     """The Overall Damage % during a battle, or None if it can't be read.
     The number is the last run of digits left of the "%" sign, the right
-    end of the box."""
-    s = screen.shape[1] / STANDARD_WIDTH
+    end of the box. ``ui_scale``: the game's measured one (Game.ui_scale).
+    The game's buttons go with the screen's height times it, not with its
+    width: a wide phone's screen is far wider than a PC's for the same buttons.
+    ``inset``: a camera hole's HUD inset (see farmbot.hud), the box that much further left."""
+    s = screen.shape[0] * ui_scale / STANDARD_HEIGHT if ui_scale else screen.shape[1] / STANDARD_WIDTH
     h, w = screen.shape[:2]
+    w -= inset
     dx, dy, bw, bh = OVERALL_BOX
     region = Rect(w - round(dx * s), h - round(dy * s), round(bw * s), round(bh * s))
     lx, ly, lw, lh = OVERALL_LABEL

@@ -3,7 +3,9 @@
 Templates are PNG crops of game UI taken from your own screenshots
 (see ``farmbot crop``). A template is addressed by its path relative to
 the template root without the extension, e.g. ``buttons/attack``. A
-directory name addresses every PNG in it, e.g. ``troops``.
+directory name addresses every PNG in it, e.g. ``troops``. ``name@phone.png``
+beside ``name.png`` is another look of the same button (drawn differently
+on phones), matched as well.
 """
 
 from __future__ import annotations
@@ -62,6 +64,9 @@ class TemplateLibrary:
         found = [file] if file.exists() else []
         if target.is_dir():
             found += sorted(target.glob("*.png"))
+        if file.exists():
+            # name@phone.png: the same button as drawn somewhere else (phones draw some bigger)
+            found += sorted(target.parent.glob(f"{target.name}@*.png"))
         return found
 
     def has(self, name: str) -> bool:
@@ -255,7 +260,16 @@ def _resized(image: np.ndarray, scale: float) -> np.ndarray:
 
 
 ADAPTIVE_NEAR = 0.15  # a picture this close to matching at the window size gets the fine size search
-ADAPTIVE_REST = 20  # misses before a fine size search that found nothing is tried again
+ADAPTIVE_REST = 20  # near misses before a fine size search that found nothing is tried again
+ADAPTIVE_NEARER = 0.03  # ... or sooner, once the picture comes this much nearer
+# Phones draw some panels between those sizes (Buildings & Heroes at 0.95x,
+# the clan chat at 1.06x on a 2340 x 1080 screen): sizes this far apart are
+# tried in between, so the fine search (each +-0.03) leaves no gaps.
+WINDOW_STEP = 0.06
+# Tablets draw windows smaller or bigger than their buttons (the army window
+# at 0.86x, the builder Start Attack window at 1.3x on a 2000 x 1200 one): sizes across
+# this range are tried too.
+WINDOW_RANGE = (0.84, 1.32)
 
 
 def _score(screen: np.ndarray, template: np.ndarray, region: Rect | None = None) -> float:
@@ -307,7 +321,10 @@ class Vision:
         self.window_scale = 1.0
         self.scales: dict[str, float] = {}
         self.fixed_scales: set[str] = set()  # set in the config: never second-guessed
-        self._rest: dict[str, int] = {}  # template name -> misses left before its next fine size search
+        # template name -> (near misses left before its next fine size search, how near the failed one was)
+        self._rest: dict[str, tuple[int, float]] = {}
+        # (screen, a half-size copy of it, and that in grey)
+        self._half: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
         self._nearly: set[str] = set()  # resting after a near miss (a button popping in, say)
         # Pictures (or directories) shown at both sizes, such as the Okay of a
         # small window and of a big one: on a miss the other size is always tried.
@@ -327,10 +344,15 @@ class Vision:
         name: str,
         threshold: float | None = None,
         region: Rect | None = None,
+        first: bool = False,
     ) -> list[Match]:
+        """``first``: stop at the first of ``name``'s pictures found (the rest, not on
+        screen, would each be ruled out at a dozen sizes)."""
         threshold = self.default_threshold if threshold is None else threshold
         matches: list[Match] = []
         for tname, image in self.library.get(name):
+            if first and matches:
+                break
             cached = self.scales.get(tname, 1.0)
             found = match_template(screen, _resized(image, cached), threshold, region, tname)
             if found and tname not in self.scales:
@@ -352,22 +374,65 @@ class Vision:
             # 860 x 672 screen, popping in) mustn't lock that size in. Looked at
             # again now and then (each look costs a match).
             relook = self.scales.get(tname) == 1.0 and tname not in self.fixed_scales
-            if not found and self.adaptive and (tname not in self.scales or relook) and self.window_scale != 1.0 \
-                    and (self._ready(tname) or self._there_now(screen, image, tname, threshold, region)):
-                if match_template(screen, _resized(image, self.window_scale), threshold - ADAPTIVE_NEAR, region):
-                    # Most misses are buttons that simply aren't on screen: one
-                    # look at the window size rules them out before the fine search.
-                    scale, score = best_scale(screen, image, [1.0, self.window_scale], region)
+            if not found and self.adaptive and (tname not in self.scales or relook) and self.window_scale != 1.0:
+                sizes, near = None, 0.0
+                if relook:
+                    # One look at the window size, between rests.
+                    if self._ready(tname) or self._there_now(screen, image, tname, threshold, region):
+                        if match_template(screen, _resized(image, self.window_scale), threshold - ADAPTIVE_NEAR, region):
+                            sizes = [1.0, self.window_scale]
+                        else:
+                            self._rest[tname] = (ADAPTIVE_REST, 0.0)
+                else:
+                    # Most misses are buttons that simply aren't on screen: a quick
+                    # look at each likely size, on a half-size screenshot, rules
+                    # them out before the fine search. (Some screens, phones among
+                    # them, draw windows a little off these sizes: close to one is
+                    # worth the search, around the size that came closest.)
+                    near, size = self._near_size(screen, image, region)
+                    if near >= threshold - ADAPTIVE_NEAR and (
+                            self._ready(tname, near) or self._there_now(screen, image, tname, threshold, region)):
+                        sizes = [size]
+                if sizes:
+                    scale, score = best_scale(screen, image, sizes, region)
                     if score >= threshold:
                         self.scales[tname] = scale
                         found = match_template(screen, _resized(image, scale), threshold, region, tname)
                     else:
-                        self._rest[tname] = ADAPTIVE_REST
+                        self._rest[tname] = (ADAPTIVE_REST, near)
                         self._nearly.add(tname)
-                elif relook:
-                    self._rest[tname] = ADAPTIVE_REST
             matches.extend(found)
         return sorted(matches, key=lambda m: -m.score)
+
+    def _near_size(self, screen: np.ndarray, image: np.ndarray, region: Rect | None) -> tuple[float, float]:
+        """``(score, size)``: the window size at which ``image`` comes
+        closest to matching, from a half-size copy of ``screen`` (made once
+        per screenshot)."""
+        if self._half is None or self._half[0] is not screen:
+            half = cv2.resize(screen, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+            grey = cv2.cvtColor(half, cv2.COLOR_BGR2GRAY) if half.ndim == 3 and half.shape[2] == 3 else half
+            self._half = (screen, half, grey)
+        half, grey = self._half[1], self._half[2]
+        part = region and Rect(region.x // 2, region.y // 2, region.w // 2, region.h // 2)
+        # In grey (a third of the work) when the picture has the contrast for it. Grey can
+        # score a little under colour (by 0.067 at most over every picture on every phone
+        # screenshot, 17 Nov 2026): it gets GREY_DROP back, so nothing near is ruled out.
+        tgrey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 and image.shape[2] == 3 else None
+        if tgrey is not None and grey is not half and float(tgrey.std()) >= GREY_MIN_CONTRAST:
+            score, size = max((_score(grey, _resized(tgrey, size / 2), part), size) for size in self.window_sizes())
+            return min(score + GREY_DROP, 1.0), size
+        return max((_score(half, _resized(image, size / 2), part), size) for size in self.window_sizes())
+
+    def window_sizes(self) -> list[float]:
+        """Sizes a window's picture may show at: the HUD's, the window size,
+        and its inverse. Pictures taken where a window was shrunk come out
+        that much bigger on screens wider than 16:9 (phones), which don't
+        shrink it; tablets draw them anywhere in WINDOW_RANGE. Sizes in
+        between are tried too (see WINDOW_STEP)."""
+        ends = sorted({1.0, self.window_scale, round(1 / self.window_scale, 2), *WINDOW_RANGE})
+        low, high = ends[0], ends[-1]
+        steps = max(1, -int(-(high - low) // WINDOW_STEP))  # rounded up
+        return sorted(set(ends) | {round(low + (high - low) * i / steps, 2) for i in range(steps + 1)})
 
     def likeness(self, screen: np.ndarray, image: np.ndarray) -> float:
         """Best score of ``image`` at its own size or the window's."""
@@ -384,15 +449,17 @@ class Vision:
         return tname in self._nearly and bool(
             match_template(screen, _resized(image, self.window_scale), threshold, region))
 
-    def _ready(self, tname: str) -> bool:
-        """Whether a fine size search for ``tname`` may run now (after one
-        found nothing, it rests for a number of misses)."""
-        left = self._rest.get(tname, 0)
-        if left:
-            self._rest[tname] = left - 1
-        else:
-            self._nearly.discard(tname)
-        return not left
+    def _ready(self, tname: str, near: float | None = None) -> bool:
+        """Whether a fine size search for ``tname`` may run now: after one
+        found nothing, it rests for a number of misses, unless the picture
+        comes clearly nearer than it was (``near``: the screen changed, a
+        list scrolled, say)."""
+        left, failed = self._rest.get(tname, (0, 0.0))
+        if left and (near is None or near < failed + ADAPTIVE_NEARER):
+            self._rest[tname] = (left - 1, failed)
+            return False
+        self._nearly.discard(tname)
+        return True
 
     def find(
         self,

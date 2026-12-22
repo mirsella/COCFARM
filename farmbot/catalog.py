@@ -183,6 +183,9 @@ PICTURES: list[Picture] = [
             "battle was left without surrendering: the words \"Unable to attack\".", "Searching"),
     Picture(T.LOCKOUT_RETURN_HOME, "Return Home (Unable to attack)", "The same white screen: the words "
             "\"Return Home\" on the portrait button at its bottom left.", "Leaving the Unable to attack screen"),
+    Picture(T.SEARCHING, "Searching for opponents", "The white clouds after Find a Match while a base is looked "
+            "for: the words \"for opponents...\" under the magnifying glass.", "Telling a slow search from the "
+            "Unable to attack screen"),
     Picture(T.ATTACK_COOLDOWN, "Attack available in", "Battle → the battle menu while a battle left midway "
             "still runs: the words \"Attack available in:\" on the grey box where the Battle card's Find a "
             "Match would be.", "Waiting out a battle left midway"),

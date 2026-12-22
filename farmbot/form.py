@@ -57,6 +57,7 @@ FIELDS = [
     Field("attack.walk_invisibility_health", "percent", 10, 95),
     Field("attack.walk_fox", "text"),
     Field("attack.walk_spear_early", "bool"),
+    Field("attack.end_when_full", "bool"),
     Field("attack.speed_up", "bool"),
     Field("attack.league_bonus", "bool"),
     Field("attack.league_bonus_damage", "percent", 40, 100),
@@ -88,6 +89,7 @@ FIELDS = [
     Field("bot.check_updates", "bool"),
     Field("bot.auto_first", "text"),
     Field("builder.corner", "text"),
+    Field("builder.drop_distance", "text"),
     Field("builder.use_hero", "bool"),
     Field("builder.troop_delay", "float", 0, 30),
     Field("builder.troop_speed", "int", 1, 9),
@@ -106,6 +108,7 @@ FIELDS = [
     Field("builder.collect_resources", "bool"),
     Field("builder.collect_minutes", "int", 0, 1440),
     Field("builder.collect_cart", "bool"),
+    Field("builder.clock_tower", "bool"),
     Field("builder.cart_every_min", "int", 1, 100),
     Field("builder.cart_every_max", "int", 1, 100),
     Field("builder.walls", "bool"),
@@ -138,6 +141,9 @@ FIELDS = [
     Field("upgrade.start_gold", "amount"),
     Field("upgrade.start_elixir", "amount"),
     Field("upgrade.start_dark", "amount"),
+    Field("upgrade.reserve_gold", "amount"),
+    Field("upgrade.reserve_elixir", "amount"),
+    Field("upgrade.reserve_dark", "amount"),
     Field("upgrade.new_buildings", "bool"),
     Field("upgrade.town_hall", "bool"),
     Field("upgrade.wait_for_town_hall", "bool"),
@@ -248,7 +254,7 @@ def _set(config: Config, path: str, value: Any) -> None:
 
 def _display(field: Field, value: Any) -> Any:
     if field.kind == "amount":
-        if field.path.startswith(("storage.", "upgrade.start_")) and not value:
+        if field.path.startswith(("storage.", "upgrade.start_", "upgrade.reserve_")) and not value:
             return ""  # not known yet; for upgrades, once full
         return f"{value:,}"
     if field.kind in ("sides", "resources", "hours", "units", "order", "buildings", "research",
