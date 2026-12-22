@@ -5,8 +5,9 @@
 
 Run it on Windows to get a Windows exe (PyInstaller can't cross-compile);
 the GitHub Actions "windows-exe" workflow does that on every push, and
-publishes the zip as a GitHub Release for every v* tag. The result is dist/COCFARM/ and
-dist/COCFARM-windows.zip.
+publishes the zip as a GitHub Release for every v* tag. The result is dist/COCFARM/,
+dist/COCFARM-windows.zip, and the same files in parts for updates
+(dist/COCFARM-part-*.zip, listed in dist/COCFARM-files.json).
 """
 
 from __future__ import annotations
@@ -126,6 +127,14 @@ def main() -> int:
         print(f"error: {APP} holds a COCFARM's own data ({', '.join(kept)}); "
               "move them somewhere safe (or delete them) first", file=sys.stderr)
         return 1
+    # Every language says what the English says: a text changed since it was translated stops the build.
+    sys.path.insert(0, str(ROOT / "packaging"))
+    import locales
+
+    problems = locales.check()
+    if problems:
+        print("error: the language files need work first:\n  " + "\n  ".join(problems), file=sys.stderr)
+        return 1
     shutil.rmtree(DIST, ignore_errors=True)
     shutil.rmtree(ROOT / "build", ignore_errors=True)
     subprocess.run([
@@ -134,6 +143,7 @@ def main() -> int:
         "--icon", str(ROOT / "packaging" / "cocfarm.ico"),
         "--add-data", f"{ROOT / 'farmbot' / 'assets'}{os.pathsep}farmbot/assets",
         "--add-data", f"{ROOT / 'farmbot' / 'profiles'}{os.pathsep}farmbot/profiles",
+        "--add-data", f"{ROOT / 'locales'}{os.pathsep}locales",  # the window's languages (farmbot/i18n.py)
         "--add-data", f"{ROOT / 'farmbot' / 'ocr.ps1'}{os.pathsep}farmbot",  # Windows' OCR: reads player names
         "--add-data", f"{ROOT / 'farmbot' / 'ocr_lines.ps1'}{os.pathsep}farmbot",  # and finds war maps' text
         # Their modules only: --collect-all also copied their source next to
@@ -156,8 +166,20 @@ def main() -> int:
     shutil.copy(ROOT / "farmbot.example.toml", APP / "farmbot.example.toml")
     add_licenses(APP)
     (APP / "START HERE.txt").write_text(START_HERE, encoding="utf-8")
+    # The tests are for developers (and their screenshots private): never in the download.
+    # (COCFARM's own files only: the libraries in _internal may carry tests of their own.)
+    ours = [APP / "tests", *APP.glob("*.py"), *(APP / "_internal" / "farmbot").rglob("*"), *(APP / "templates").rglob("*")]
+    tests = [p for p in ours if p.exists() and (p.name in ("tests", "conftest.py") or p.name.startswith("test_"))]
+    if tests:
+        print(f"error: test files in the build: {', '.join(str(p.relative_to(APP)) for p in tests[:5])}",
+              file=sys.stderr)
+        return 1
     archive = make_zip(APP, DIST / f"{NAME}-windows.zip")
-    print(f"built {APP} and {archive}")
+    # The same files in parts, with their list: an update downloads only the parts that changed.
+    from farmbot.update import write_parts
+
+    listing = write_parts(APP, DIST)
+    print(f"built {APP}, {archive} and {listing} with its parts")
     return 0
 
 

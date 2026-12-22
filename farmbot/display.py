@@ -14,8 +14,12 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import TYPE_CHECKING
 
 from farmbot import standard
+
+if TYPE_CHECKING:
+    from farmbot.platform.base import Device
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +51,7 @@ def _density(value: str) -> int | None:
 WANTED_SIZE = tuple(sorted((standard.WIDTH, standard.HEIGHT)))
 
 
-def check(device, fix: bool) -> list[str]:
+def check(device: Device, fix: bool) -> list[str]:
     """Check the display Android uses; with ``fix``, put it back to the
     standard. What was wrong (put back or not), one line each; empty if
     it's right or the device can't say."""
@@ -57,7 +61,8 @@ def check(device, fix: bool) -> list[str]:
     found: list[str] = []
     try:
         size_out, density_out = str(shell("wm", "size")), str(shell("wm", "density"))
-    except Exception:  # noqa: BLE001 - a device that can't say is left alone
+    except Exception as exc:  # noqa: BLE001 - a device that can't say is left alone
+        log.debug("Display: couldn't read the size and density: %s", exc)
         return []
     want_size = f"{standard.WIDTH}x{standard.HEIGHT}"
 

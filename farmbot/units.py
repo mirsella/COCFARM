@@ -114,6 +114,12 @@ Ice Block Spell, 1
 Angry Spell, 1
 """)
 
+# Squads live in the troop row; each squad's housing was read off BOB's picker cards.
+# One not read there has no entry, so its housing stays unknown.
+SQUADS = _units("squad", """
+Barch Squad, 15
+""")
+
 UNITS = TROOPS + SIEGE_MACHINES + SPELLS
 BY_NAME = {u.name: u for u in UNITS}
 

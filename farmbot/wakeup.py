@@ -163,8 +163,8 @@ def schedule(at: datetime, run: Runner = subprocess.run) -> bool:
     finally:
         try:
             path.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            log.debug("Wake-up: couldn't delete %s: %s", path, exc)
     if made is None or made.returncode:
         log.info("Wake-up: Windows didn't take the task: %s", (made.stderr or made.stdout).strip() if made else "")
         return False

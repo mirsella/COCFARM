@@ -10,6 +10,7 @@ then classified:
 * ``siege`` – no count, on the light cyan background every siege machine
   card has (heroes' cards are blue to purple). Its Clan Castle troops come
   out when it's destroyed.
+* ``castle`` – standalone Clan Castle troops: a solid cyan card without a level badge.
 
 A card is *spent* once it greys out.
 """
@@ -31,15 +32,17 @@ class Card:
     right: int
     top: int
     bottom: int
-    kind: str  # troop | spell | single | siege
+    kind: str  # troop | spell | single | siege | castle
     saturation: float  # mean colour saturation when first seen
 
     @property
     def center(self) -> Point:
+        """The card's middle, where a tap picks it."""
         return ((self.left + self.right) // 2, (self.top + self.bottom) // 2)
 
     @property
     def rect(self) -> Rect:
+        """The card's box on screen."""
         return Rect(self.left, self.top, self.right - self.left, self.bottom - self.top)
 
 
@@ -54,6 +57,7 @@ SQUAD_VALUE = 120
 COUNT_FROM = 0.6  # the "xN" count sits in the right part of the header (a siege picture can reach the middle)
 WIDTH_PENALTY = 20.0  # score lost per card width of size mismatch
 MAX_OVERLAP = 10  # px two cards may share (touching cards share an edge)
+CASTLE_FRAME = 0.9  # both solid sides; an empty slot has only a dashed outline
 
 
 def _edge_columns(gray: np.ndarray, cfg: BarConfig) -> list[int]:
@@ -84,13 +88,17 @@ def _background_hue(hsv: np.ndarray, rect: Rect) -> float:
     return float(np.median(coloured[:, 0])) if len(coloured) > len(pixels) // 3 else -1.0
 
 
-def _classify(hsv: np.ndarray, rect: Rect, cfg: BarConfig) -> str:
+def _classify(hsv: np.ndarray, rect: Rect, cfg: BarConfig, *, no_level: bool = False) -> str:
     header_h = max(6, int(rect.h * cfg.header_share))
     corner = hsv[rect.y:rect.y + header_h, rect.x + int(rect.w * COUNT_FROM):rect.x + rect.w - 4]
     white = ((corner[:, :, 1] < 50) & (corner[:, :, 2] > 215)).mean() if corner.size else 0.0
     if white < cfg.count_white_share:
         lo, hi = cfg.siege_hue
-        return "siege" if lo <= _background_hue(hsv, rect) <= hi else "single"
+        if lo <= _background_hue(hsv, rect) <= hi:
+            if no_level and min(_frame_sides(hsv, rect, cfg)) >= CASTLE_FRAME:
+                return "castle"  # no level badge, unlike a Siege Machine
+            return "siege"
+        return "single"
     mid = hsv[rect.y + 2:rect.y + header_h, rect.x + int(rect.w * 0.45):rect.x + int(rect.w * 0.6)]
     coloured = mid[:, :, 1] > 80
     hue = float(np.median(mid[:, :, 0][coloured])) if coloured.any() else 0.0
@@ -122,8 +130,9 @@ SLOT_WHITE = 0.002  # share of white (a level number) below which a card's botto
 
 def is_empty_slot(screen: np.ndarray, rect: Rect) -> bool:
     """An unused slot of the bar (a dashed outline over the battlefield),
-    not a card: every card has a white level number on a dark badge along
-    its bottom; an empty slot shows only the battlefield there. (Only for
+    not a card: troop, spell, hero and Siege cards have a white level number
+    on a dark badge along the bottom; standalone Castle troops don't.
+    Their solid cyan frame is checked separately by find_cards. (Only for
     cards that aren't greyed out yet: the bar is read before deploying.)"""
     gray = cv2.cvtColor(screen[rect.y + int(rect.h * 0.7):rect.y + rect.h - 2, rect.x + 6:rect.x + rect.w - 6],
                         cv2.COLOR_BGR2GRAY)
@@ -132,7 +141,17 @@ def is_empty_slot(screen: np.ndarray, rect: Rect) -> bool:
     return float((gray > 220).mean()) < SLOT_WHITE
 
 
+def _no_level_badge(screen: np.ndarray, rect: Rect) -> bool:
+    # Levels sit at bottom left. The Castle's emblem occupies the middle:
+    # white on a clan's badge must not turn the card into a Siege Machine.
+    badge = Rect(rect.x, rect.y, round(rect.w * 0.28), rect.h)
+    return is_empty_slot(screen, badge)
+
+
 def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
+    """The army bar's cards on ``screen``, left to right, each with its kind
+    (troop, spell, hero, castle...) read from its frame's colour. [] if the
+    bar's band is off the screen."""
     h, w = screen.shape[:2]
     band = Rect.from_list(cfg.band).resolve(w, h)
     area = screen[band.y:band.y + band.h, band.x:band.x + band.w]
@@ -152,7 +171,9 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
                 continue
             rect = Rect(band.x + left, band.y, right - left, band.h)
             sides = _frame_sides(hsv, rect, cfg)
-            if max(sides) < cfg.min_frame_share or is_empty_slot(screen, rect):
+            empty = is_empty_slot(screen, rect)
+            kind = _classify(hsv, rect, cfg, no_level=_no_level_badge(screen, rect))
+            if max(sides) < cfg.min_frame_share or (empty and kind != "castle"):
                 continue
             candidates.append((sum(sides) / 2 - WIDTH_PENALTY * abs(rect.w - cfg.card_width) / cfg.card_width, rect))
     picked: list[Rect] = []
@@ -166,9 +187,12 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
         space = b.x - (a.x + a.w)
         if cfg.card_width * 0.85 <= space <= cfg.card_width + 2 * GAP_FILL:
             rect = Rect(a.x + a.w + (space - cfg.card_width) // 2, a.y, cfg.card_width, a.h)
-            if not is_empty_slot(screen, rect) and max(_frame_sides(hsv, rect, cfg)) >= cfg.min_frame_share / 2:
+            empty = is_empty_slot(screen, rect)
+            kind = _classify(hsv, rect, cfg, no_level=_no_level_badge(screen, rect))
+            if (not empty or kind == "castle") and max(_frame_sides(hsv, rect, cfg)) >= cfg.min_frame_share / 2:
                 picked.append(rect)
-    cards = [Card(r.x, r.x + r.w, r.y, r.y + r.h, _classify(hsv, r, cfg), _saturation(hsv, r))
+    cards = [Card(r.x, r.x + r.w, r.y, r.y + r.h,
+                  _classify(hsv, r, cfg, no_level=_no_level_badge(screen, r)), _saturation(hsv, r))
              for r in sorted(picked, key=lambda r: r.x)]
     return cards
 
@@ -179,6 +203,7 @@ ART_SLACK = 6  # px around the picture, for cards found a little off
 
 
 def card_art(screen: np.ndarray, card: Card, pad: int = 0) -> np.ndarray:
+    """The card's picture (no count, no level), with ``pad`` px of slack around it."""
     h, w = card.bottom - card.top, card.right - card.left
     return screen[max(card.top + int(h * ART[0]) - pad, 0):card.top + int(h * ART[1]) + pad,
                   max(card.left + int(w * ART[2]) - pad, 0):card.left + int(w * ART[3]) + pad]
@@ -269,6 +294,82 @@ def hero_health(screen: np.ndarray, card: Card) -> float | None:
     return read[0] if read else None
 
 
+SELECTED_PAD = 8  # px round a card's top and sides where its white frame shows once it's selected
+SELECTED_WHITE = 0.08  # share of that strip near-white, at least (12 Dec: 0.10-0.33 selected, 0.00 not)
+
+
+def is_selected(screen: np.ndarray, card: Card) -> bool:
+    """True if ``card`` shows selected: raised, in a white frame. (The game
+    leaves a Revive Spell's card unselected while no hero has fallen.)"""
+    h, w = screen.shape[:2]
+    t, b, left, right, pad = card.top, card.bottom, card.left, card.right, SELECTED_PAD
+    strips = [screen[max(t - pad, 0):t + 4, left:right], screen[t:b, max(left - pad, 0):left + 4],
+              screen[t:b, right - 4:min(right + pad, w)]]
+    shares = []
+    for strip in strips:
+        if strip.size == 0:
+            continue
+        hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
+        shares.append(float(((hsv[..., 1] < 40) & (hsv[..., 2] > 215)).mean()))
+    return bool(shares) and sum(shares) / len(shares) >= SELECTED_WHITE
+
+
+def hero_down(screen: np.ndarray, card: Card, cfg: BarConfig) -> bool:
+    """A placed hero has fallen: the card has greyed out and shows no health
+    bar. (Its ability greys it too, but with the bar still on it.) Read off
+    one screen: no need to have seen the hero's bar before. A card not on
+    the screen isn't read as down."""
+    h, w = screen.shape[:2]
+    if card.bottom > h or card.right > w or card.left < 0 or card.top < 0:
+        return False
+    return (is_spent(screen, card, cfg) and hero_bar(screen, card) is None and not empty_bar(screen, card)
+            and art_brightness(screen, card) < FALLEN_DARK)
+
+
+FALLEN_DARK = 100  # a card's art brightness (0-255) under which it's dark: 12 Dec, fallen 51-85, grey from an ability 119-144
+
+
+def art_brightness(screen: np.ndarray, card: Card) -> float:
+    """How bright a card's picture is, on average (HSV value). A fallen
+    hero's card goes dark grey; one greyed by its ability stays light (12 Dec:
+    a Dragon Duke alive, his empty bar blinking, was read as fallen)."""
+    art = screen[card.top + 15:card.top + 95, card.left + 10:card.right - 10]
+    return float(cv2.cvtColor(art, cv2.COLOR_BGR2HSV)[:, :, 2].mean()) if art.size else 255.0
+
+
+EMPTY_BAR_RED = 0.8  # share of a row's width bright red, at least, for an empty bar's outline
+EMPTY_BAR_DEEP = (6, 16)  # px between its top and bottom edges
+
+
+def empty_bar(screen: np.ndarray, card: Card) -> bool:
+    """A health bar with next to nothing left in it: its bright red outline
+    over the card, dark inside. (12 Dec: a Dragon Duke alive with a sliver
+    of health, his card grey from his ability, was read as fallen.)"""
+    top = max(card.top - 30, 0)
+    hsv = cv2.cvtColor(screen[top:card.top + 32, card.left + 8:card.right - 8], cv2.COLOR_BGR2HSV)
+    if not hsv.size:
+        return False
+    hue = hsv[:, :, 0]
+    red = ((hue <= BAR_HUE_RED) | (hue >= 180 - BAR_HUE_RED)) & (hsv[:, :, 1] > 180) & (hsv[:, :, 2] > 150)
+    edges = [r for r in range(len(red)) if red[r].mean() >= EMPTY_BAR_RED]
+    low, high = EMPTY_BAR_DEEP
+    return any(low <= b - a <= high for a in edges for b in edges)
+
+
+def ability_state(screen: np.ndarray, card: Card, cfg: BarConfig) -> str | None:
+    """A placed hero's ability, off its card: ``"ready"`` (lit, its health
+    bar on it), ``"used"`` (greyed by the ability, the bar still on it),
+    ``"down"`` (greyed, no bar: fallen), or ``None`` (lit with no bar, or
+    not on the screen: can't tell)."""
+    h, w = screen.shape[:2]
+    if card.bottom > h or card.right > w or card.left < 0 or card.top < 0:
+        return None
+    spent = is_spent(screen, card, cfg)
+    if hero_bar(screen, card) is None:
+        return "down" if spent else None
+    return "used" if spent else "ready"
+
+
 def hero_bar(screen: np.ndarray, card: Card) -> tuple[float, int] | None:
     """A placed hero's health and its bar's colour (OpenCV hue; the bar
     over the hero's head on the field is the same), or ``None``."""
@@ -296,24 +397,7 @@ def hero_bar(screen: np.ndarray, card: Card) -> tuple[float, int] | None:
     glows = [reddish[r, :length].mean() >= 0.8 for r in range(len(green))]
     outline = [value[r].mean() < BAR_DARK or green[r, :length].mean() >= 0.9 or glows[r]
                for r in range(len(green))]
-    # (Sunny lime grass behind a card not yet out is a solid block many rows deep; her bar isn't:
-    # 18 Nov, an 18-row block read as a full bar, she was taken for out already and didn't walk.)
-    solid = [green[r].mean() >= 0.6 for r in range(len(green))]
-
-    def _deep(i: int) -> bool:
-        up = next((k for k in range(i, -1, -1) if not solid[k]), -1)
-        down = next((k for k in range(i, len(solid)) if not solid[k]), len(solid))
-        return down - up - 1 > BAR_ROWS
-
-    found = []
-    for i in sorted(range(len(runs)), key=lambda i: -runs[i]):
-        if runs[i] < BAR_SLIVER * green.shape[1]:
-            break
-        edge = glows if runs[i] < BAR_SHORTEST * green.shape[1] else outline
-        up, down = _block(runs, i)
-        if (down - up - 1 >= BAR_THICK and not _deep(i) and any(edge[up - k] for k in range(3) if up - k >= 0)
-                and any(edge[down + k] for k in range(3) if down + k < len(runs))):
-            found.append(i)
+    found = _bar_rows(green, runs, glows, outline)
     # A strip that carries on past the card's side is the village behind (18 Nov: lime grass
     # over a Champion's card read 100% while her bar, just under it, showed 28%); her bar stops at
     # the card's border (18 Nov: a full bar runs to the far side of the looked-at width, and
@@ -333,13 +417,51 @@ def hero_bar(screen: np.ndarray, card: Card) -> tuple[float, int] | None:
     at = near[0] if near else kept[0] if kept else found[0] if found else None
     if at is None:
         return None
+    return _read_bar(green, hue, runs, outline, at)
+
+
+def _bar_rows(green: np.ndarray, runs: list[int], glows: list[bool], outline: list[bool]) -> list[int]:
+    """The rows of the looked-at strip that may be the bar, longest run
+    first: a few rows deep, as long as each other, outlined above and below."""
+    # (Sunny lime grass behind a card not yet out is a solid block many rows deep; her bar isn't:
+    # 18 Nov, an 18-row block read as a full bar, she was taken for out already and didn't walk.)
+    solid = [green[r].mean() >= 0.6 for r in range(len(green))]
+
+    def _deep(i: int) -> bool:
+        up = next((k for k in range(i, -1, -1) if not solid[k]), -1)
+        down = next((k for k in range(i, len(solid)) if not solid[k]), len(solid))
+        return down - up - 1 > BAR_ROWS
+
+    found = []
+    for i in sorted(range(len(runs)), key=lambda i: -runs[i]):
+        if runs[i] < BAR_SLIVER * green.shape[1]:
+            break
+        edge = glows if runs[i] < BAR_SHORTEST * green.shape[1] else outline
+        up, down = _block(runs, i)
+        if (down - up - 1 >= BAR_THICK and not _deep(i) and any(edge[up - k] for k in range(3) if up - k >= 0)
+                and any(edge[down + k] for k in range(3) if down + k < len(runs))):
+            found.append(i)
+    return found
+
+
+def _read_bar(green: np.ndarray, hue: np.ndarray, runs: list[int], outline: list[bool],
+              at: int) -> tuple[float, int] | None:
+    """The health and hue of the bar on row ``at`` of the looked-at strip,
+    or ``None`` if that row is something deeper behind the cards."""
     row = green[at]
     start = int(np.flatnonzero(row)[0])
     # A bar is a thin strip: as wide a run of that colour many rows deep is
     # something behind the cards (the orange Next button over the bar, say).
     # (Low, the bright red outline rows over and under a sliver of fill aren't its depth.)
-    deep = sum(1 for r, share in enumerate(green[:, start:start + runs[at]].mean(axis=1))
-               if share >= 0.5 and not outline[r])
+    # Only the rows on end with the bar's own: green further down (the card's top edge lit up)
+    # isn't its depth. (30 Nov: a King at 90% read as fallen, 7 bar rows and 7 of the card's.)
+    shares = green[:, start:start + runs[at]].mean(axis=1)
+    thick = [share >= 0.5 and not outline[r] for r, share in enumerate(shares)]
+    deep = 0
+    if thick[at]:
+        up = next((k for k in range(at, -1, -1) if not thick[k]), -1)
+        down = next((k for k in range(at, len(thick)) if not thick[k]), len(thick))
+        deep = down - up - 1
     if deep > BAR_ROWS:
         return None
     # Low, the bar's outline flashes red its whole length above and below the
@@ -396,6 +518,8 @@ def unit_on_field(before: np.ndarray, after: np.ndarray, card: Card, min_gain: f
 
 
 def card_changed(before: np.ndarray, after: np.ndarray, card: Card, min_diff: float = 4.0) -> bool:
+    """Whether ``card`` looks different between ``before`` and ``after`` (a mean
+    pixel change of at least ``min_diff``): a tap on it was taken."""
     r = card.rect
     a = before[r.y:r.y + r.h, r.x:r.x + r.w].astype(np.int16)
     b = after[r.y:r.y + r.h, r.x:r.x + r.w].astype(np.int16)

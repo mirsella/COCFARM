@@ -28,13 +28,14 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from farmbot import human
+from farmbot import diag, human, result, text
 from farmbot.config import BuilderConfig
+from farmbot.geometry import Rect
 from farmbot.tasks.search import Loot
 from farmbot.game import VIEW_AREA, VIEW_NEAR, VIEW_STILL, Game, T, view_change, view_shift
 from farmbot.tasks.build_list import asks_for_gems
 from farmbot.tasks import village
-from farmbot.vision import Match
+from farmbot.vision import Match, Vision
 
 log = logging.getLogger(__name__)
 
@@ -54,13 +55,48 @@ PLACE_STEPS = 6  # how often a refused drop point is moved towards the base
 PLACE_STEP = 0.15  # share of the way to the base each move covers
 BATTLE_AREA = [0, -200, 220, 200]  # [x, y, w, h]: the Battle button, bottom left
 
+# Timings, in seconds.
+DRAG_SETTLE = 1  # after dragging the map, for the view to come to rest
+SHORT_DRAG_SETTLE = 0.8  # after a short drag
+GLIDE_SETTLE = 0.5  # a view still gliding from a drag: looked at again
+POLL = 0.5  # between looks while waiting for a screen
+WINDOW_TIMEOUT = 4  # for a window (the cart's, the Clock Tower's, the Build list) to open
+WINDOW_CLOSE_WAIT = 0.6  # after closing a window over the builder base
+COLLECT_TAP_WAIT = 1.0  # after tapping a bubble
+CART_FLY_WAIT = 3.0  # the elixir flies to the storage over the window's X
+CART_CLOSE_WAIT = 1.0  # after closing the cart's window
+BOOST_CONFIRM_WAIT = 2.0  # after confirming the Clock Tower's free boost
+COUNTERS_SETTLE = 1.5  # the resource counters run down to what's left
+BUILD_LIST_WAIT = 1.2  # the Build list scrolls into place
+BUTTONS_FADE_IN = 0.6  # a selected wall's buttons fade in
+PICKER_TIMEOUT = 3  # for the hero picker to open
+HERO_TAP_WAIT = 0.8  # after tapping in the hero picker
+SAIL_TIMEOUT = 20  # for the boat ride to the builder base
+FIND_NOW_TIMEOUT = 6  # for Find Now to show
+SEARCH_POLL = 1.0  # between looks while the opponent is searched for
+BATTLE_BUTTON_TIMEOUT = 10  # for Battle to show again after a cancelled search
+PLACE_WAIT = 0.6  # after dropping the first unit (part of the troop delay)
+STAGE_POLL = 0.5  # after a batch of troops, before the bar is read again
+SURRENDER_WAIT = 0.6  # after End Battle, for Surrender's question
+SURRENDER_TIMEOUT = 3  # for Surrender's Okay
+RESULT_TIMEOUT = 15  # for the result screen (or the village after it)
+SETTLE_POLL = 0.4  # between looks while the village loads after a battle
+BATTLE_POLL = 0.5  # between looks while a battle plays
+RESULT_GRACE = 90  # seconds past the battle's own time for its result to show
+RESULT_POLL = 2  # between looks for the result
+
 
 class BuilderError(RuntimeError):
     pass
 
 
+class DeploymentCountError(BuilderError):
+    """A deployment count is unknown: finish the battle, then stop without retry."""
+
+
 # ------------------------------------------------------------------ getting there
 def in_builder_base(game: Game, refresh: bool = True) -> bool:
+    """Whether the screen shows the builder base (``refresh``: looks again first)."""
     if not game.has(T.BB_BATTLE):
         return False
     if refresh:
@@ -149,7 +185,7 @@ def go_to_builder_base(game: Game) -> bool:
     if boat is None:
         raise BuilderError("boat to the builder base not visible; is the home village showing?")
     game.tap(*boat)
-    if not game.wait_for(T.BB_BATTLE, timeout=20):
+    if not game.wait_for(T.BB_BATTLE, timeout=SAIL_TIMEOUT):
         raise BuilderError("builder base didn't load")
     log.info("Sailed to the builder base")
     return True
@@ -168,7 +204,7 @@ def _home_boat(game: Game) -> tuple[int, int] | None:
             break
         log.info("The boat is %s; dragging the view", "behind the Battle button" if boat else "out of sight")
         game.swipe(*HOME_BOAT_DRAG)
-        game.wait(1)
+        game.wait(DRAG_SETTLE)
     return None
 
 
@@ -189,7 +225,7 @@ def _boat_at_first_base(game: Game) -> tuple[int, int] | None:
     before = game.refresh().copy()
     for _ in range(FIRST_BASE_DRAGS):
         game.swipe(*FIRST_BASE_DRAG)
-        game.wait(1)
+        game.wait(DRAG_SETTLE)
         boat = _find_scaled(game, T.BB_BUILDER_BOAT)
         if boat is not None:
             return boat
@@ -197,7 +233,7 @@ def _boat_at_first_base(game: Game) -> tuple[int, int] | None:
             break  # at the map's edge: the first base
         before = game.screen.copy()
     game.swipe(*BOAT_DRAG)
-    game.wait(1)
+    game.wait(DRAG_SETTLE)
     return _find_scaled(game, T.BB_BUILDER_BOAT)
 
 
@@ -211,7 +247,7 @@ def go_to_home_village(game: Game) -> bool:
         # Fresh from loading, the dock sits under the resource bars (top
         # right): drag the map down to bring it into view.
         game.swipe(*BOAT_DRAG)
-        game.wait(1)
+        game.wait(DRAG_SETTLE)
         boat = _find_scaled(game, T.BB_BUILDER_BOAT)
     if boat is None:
         log.info("Boat home not in view: looking for it at the first base")
@@ -220,7 +256,7 @@ def go_to_home_village(game: Game) -> bool:
         if boat is None:
             log.info("Boat to the home village not visible")
             return False
-        game.wait(0.5)  # (found while the view still glided from a drag: found again where it stopped)
+        game.wait(GLIDE_SETTLE)  # (found while the view still glided from a drag: found again where it stopped)
         boat = _find_scaled(game, T.BB_BUILDER_BOAT) or boat
         game.tap(*boat)
         if _home_loaded(game, HOME_LOADS):
@@ -249,7 +285,7 @@ def _home_loaded(game: Game, timeout: float) -> bool:
             return True
         if game.clock() >= deadline:
             return False
-        game.wait(0.5)
+        game.wait(POLL)
 
 
 # Putting the camera back where a picture of the view was taken (upgrading
@@ -288,7 +324,7 @@ def _to_first_base(game: Game) -> None:
     before = game.refresh().copy()
     for _ in range(FIRST_BASE_DRAGS):
         game.swipe(*FIRST_BASE_DRAG)
-        game.wait(1)
+        game.wait(DRAG_SETTLE)
         if view_change(before, game.refresh()) < VIEW_STILL:
             break
         before = game.screen.copy()
@@ -321,7 +357,7 @@ def _drag(game: Game, cx: int, cy: int, dx: int, dy: int) -> None:
         moves = [(dx + VIEW_LEAST_DRAG, dy), (-VIEW_LEAST_DRAG, 0)]
     for mx, my in moves:
         game.swipe(cx - mx // 2, cy - my // 2, cx + mx // 2, cy + my // 2, VIEW_MS)
-        game.wait(0.8)
+        game.wait(SHORT_DRAG_SETTLE)
 
 
 # ------------------------------------------------------------------ collecting
@@ -421,6 +457,7 @@ class Memory:
     on_second: bool = False  # the view was left on the second base (a battle, or the boat, brings it back)
 
     def remember_cart(self, screen: np.ndarray, point: tuple[int, int]) -> None:
+        """Keeps where the cart was seen, and the screen it was seen on."""
         self.cart_view, self.cart = screen.copy(), point
 
     def cart_on(self, screen: np.ndarray) -> tuple[int, int] | None:
@@ -433,6 +470,7 @@ class Memory:
 
 
 def memory(game: Game) -> Memory:
+    """The game's builder base memory (made on first use)."""
     return game.__dict__.setdefault("_bb_memory", Memory())
 
 
@@ -448,7 +486,7 @@ def _to_second_base(game: Game) -> np.ndarray:
     if mem.second_drags and mem.second_view is not None:
         for _ in range(mem.second_drags):
             game.swipe(x2, y2, x1, y1, ms)
-            game.wait(1)
+            game.wait(DRAG_SETTLE)
         drags = mem.second_drags
         shift = view_shift(mem.second_view, game.refresh())
         if shift is not None and max(map(abs, shift)) <= VIEW_NEAR:
@@ -459,7 +497,7 @@ def _to_second_base(game: Game) -> np.ndarray:
     before = before.copy()
     for _ in range(FIRST_BASE_DRAGS):
         game.swipe(x2, y2, x1, y1, ms)
-        game.wait(1)
+        game.wait(DRAG_SETTLE)
         if view_change(before, game.refresh()) < VIEW_STILL:
             mem.second_drags, mem.second_view = max(drags, 1), game.screen.copy()
             break
@@ -489,7 +527,7 @@ def _back_from_second_base(game: Game) -> None:
         return
     for _ in range(drags):
         game.swipe(*FIRST_BASE_DRAG)
-        game.wait(0.8)
+        game.wait(SHORT_DRAG_SETTLE)
     game.refresh()
 
 
@@ -593,7 +631,7 @@ def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "
         looked = screen
         for kind, x, y in fresh:
             game.tap(x, y, jitter=3)
-            game.wait(1.0)
+            game.wait(COLLECT_TAP_WAIT)
             tapped.append((x, y))
             dock = _by_the_dock(kind, x, y)
             if kind not in collected:
@@ -619,7 +657,7 @@ def _close_window(game: Game, look: bool = True) -> bool:
     if not game.click(T.CLOSE):
         return False
     log.info("Closed a window over the builder base")
-    game.wait(0.6)
+    game.wait(WINDOW_CLOSE_WAIT)
     return True
 
 
@@ -645,13 +683,13 @@ def collect_elixir_cart(game: Game, full_only: bool = False) -> bool:
     if full_only:
         log.info("Elixir cart: full; collecting it before its turn")
     game.tap(*tags[0], jitter=3)
-    button = game.wait_for(T.BB_CART_COLLECT, timeout=4)
+    button = game.wait_for(T.BB_CART_COLLECT, timeout=WINDOW_TIMEOUT)
     if button is not None:
         memory(game).remember_cart(screen, tags[0])
     collected = False
     if button is not None and _is_green(game.screen, button):
         game.tap_match(button)
-        game.wait(3.0)  # the elixir flies to the storage over the window's X
+        game.wait(CART_FLY_WAIT)
         collected = True
         log.info("Collected the elixir cart")
     for _ in range(3):  # close the window, and make sure it's closed
@@ -659,7 +697,7 @@ def collect_elixir_cart(game: Game, full_only: bool = False) -> bool:
         if not game.find(T.BB_CART_COLLECT, threshold=0.8):
             break
         game.click(T.CLOSE)
-        game.wait(1.0)
+        game.wait(CART_CLOSE_WAIT)
     return collected
 
 
@@ -715,14 +753,14 @@ def boost_clock_tower(game: Game) -> bool:
         return False
     game.tap(bubble.x, bubble.y, jitter=2)
     boosted = False
-    button = game.wait_for(T.BB_CLOCK_FREE_BOOST, timeout=4)
+    button = game.wait_for(T.BB_CLOCK_FREE_BOOST, timeout=WINDOW_TIMEOUT)
     if button is not None:
         game.tap_match(button)
-        if game.wait_for(T.BB_FREE_BOOST_WINDOW, timeout=4) is not None:
+        if game.wait_for(T.BB_FREE_BOOST_WINDOW, timeout=WINDOW_TIMEOUT) is not None:
             confirm = game.find(T.BB_FREE_BOOST_CONFIRM)
             if confirm is not None:
                 game.tap_match(confirm)
-                game.wait(2.0)
+                game.wait(BOOST_CONFIRM_WAIT)
                 boosted = True
                 log.info("Clock Tower: free boost on")
     if not boosted:
@@ -821,7 +859,7 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
             _drop(game)
     if not upgraded:
         return 0
-    game.wait(1.5)  # the resource counters run down to what's left
+    game.wait(COUNTERS_SETTLE)
     return walls_done(start, read_resources(), upgraded, "builder base wall")
 
 
@@ -862,10 +900,10 @@ def _upgrade_walls(game: Game, loot: Loot, budget: list[str], keep: dict[str, in
     # The list doesn't stay open after an upgrade, as it does at home.
     village.close_all_windows(game)
     game.refresh()
-    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=4):
+    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=WINDOW_TIMEOUT):
         log.info("Builder walls: the Build list didn't open")
         return 0, None, loot
-    game.wait(1.2)
+    game.wait(BUILD_LIST_WAIT)
     entry = _cheapest_wall(game, budget[0])
     if entry is None:
         log.info("No builder base wall to upgrade in the list")
@@ -885,7 +923,7 @@ def _upgrade_walls(game: Game, loot: Loot, budget: list[str], keep: dict[str, in
         log.info("Builder walls: no Upgrade button under the wall (%.2f alike)", alike)
         _keep_screen(WALL_SCREENS, game.screen)
         return 0, None, loot
-    game.wait(0.6)  # the buttons fade in
+    game.wait(BUTTONS_FADE_IN)
     game.refresh()
     buttons = _wall_buttons(game)
     kind = next((k for k in budget if k in buttons), None)
@@ -919,12 +957,12 @@ def _upgrade_walls(game: Game, loot: Loot, budget: list[str], keep: dict[str, in
     if not _confirm_walls(game):
         log.info("Builder walls: the upgrade window didn't open")
         return 0, None, loot
-    game.wait(1.5)
+    game.wait(COUNTERS_SETTLE)
     left = getattr(loot, kind) - count * price
     return count, price, replace(loot, **{kind: left})
 
 
-def _confirm_walls(game: Game, timeout: float = 4) -> bool:
+def _confirm_walls(game: Game, timeout: float = WINDOW_TIMEOUT) -> bool:
     """Accept the window Upgrade opened: after Upgrade More, an "Upgrade
     Walls" question with Okay; for one wall, the upgrade window's green
     price button."""
@@ -944,7 +982,7 @@ def _confirm_walls(game: Game, timeout: float = 4) -> bool:
             return True
         if game.clock() >= deadline:
             return False
-        game.wait(0.5)
+        game.wait(POLL)
 
 
 def _is_green(screen: np.ndarray, match) -> bool:
@@ -961,6 +999,7 @@ class Slot:
 
 
 def slot_x(index: int, cfg: BuilderConfig) -> int:
+    """The x of army card ``index`` (0: the hero)."""
     return cfg.hero_x if index == 0 else round(cfg.first_troop_x + (index - 1) * cfg.card_step)
 
 
@@ -985,9 +1024,32 @@ def card_state(screen: np.ndarray, x: int, cfg: BuilderConfig) -> str:
         return "out"
     if 130 <= h <= 155 and s > 100 and v > 200:
         return "ready"  # fresh troop
-    if 100 <= h <= 125 and s > 120 and 60 <= v <= 170:
-        return "ready"  # survived the first base: carried over to the second
+    if 100 <= h <= 125 and s > 120 and v >= 60:
+        return "ready"  # blue: counted ordinary troops, or carried-over troops
     return "empty"
+
+
+def without_hero(cfg: BuilderConfig) -> BuilderConfig:
+    """No unlocked hero: ordinary troops start one card further left."""
+    return replace(cfg, use_hero=False, hero_ability=False,
+                   first_troop_x=round(cfg.first_troop_x - cfg.card_step))
+
+
+def troop_count(screen: np.ndarray, slot: Slot, cfg: BuilderConfig, vision: Vision) -> int | None:
+    """Ordinary blue cards show Nx; purple/remaining single-unit cards hold one."""
+    patch = screen[cfg.card_y - 34:cfg.card_y - 18, slot.x - 30:slot.x + 30]
+    h, _, v = np.median(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV), axis=(0, 1))
+    if not (100 <= h <= 125 and v > 170):
+        return 1
+    # Selecting a card raises its header eight pixels; keep both positions in view.
+    pieces = text.segment(screen, Rect(slot.x + 5, cfg.card_y - 51, 43, 36))
+    if len(pieces) < 2:
+        return None
+    digits = [vision.font("fonts/count").classify(p) for p in pieces[:-1]]  # trailing x
+    if any(not char.isdigit() or score < 0.7 for char, score in digits):
+        return None
+    count = int("".join(char for char, _ in digits))
+    return count if 0 < count <= 400 else None
 
 
 def hero_out(screen: np.ndarray, cfg: BuilderConfig) -> bool:
@@ -1090,7 +1152,7 @@ def _open_picker(game: Game, cfg: BuilderConfig) -> list[tuple[np.ndarray, tuple
         return None
     dx, dy = SWAP_BUTTON
     game.tap(cfg.hero_x + dx, cfg.card_y + dy)
-    title = game.wait_for(T.BB_CHANGE_HEROES, timeout=3)
+    title = game.wait_for(T.BB_CHANGE_HEROES, timeout=PICKER_TIMEOUT)
     if title is None:
         log.info("The hero picker didn't open")
         return None
@@ -1128,7 +1190,7 @@ def switch_hero(game: Game, cfg: BuilderConfig) -> bool:
         return False
     _, point = min((_likeness(portrait, current), point) for portrait, point in options)
     game.tap(*point)
-    game.wait(0.8)
+    game.wait(HERO_TAP_WAIT)
     log.info("Switched hero")
     return True
 
@@ -1171,12 +1233,13 @@ def choose_hero(game: Game, cfg: BuilderConfig, want: str) -> bool:
         _close_picker(game, cfg)
         return False
     game.tap(*point)
-    game.wait(0.8)
+    game.wait(HERO_TAP_WAIT)
     log.info("Chose the %s for the first base", HERO_NAMES[want])
     return True
 
 
 def ready_troops(screen: np.ndarray, cfg: BuilderConfig) -> list[Slot]:
+    """The troop cards that can still be dropped."""
     slots = [Slot(i, slot_x(i, cfg)) for i in range(1, cfg.max_troop_cards + 1)]
     return [s for s in slots if card_state(screen, s.x, cfg) == "ready"]
 
@@ -1222,22 +1285,22 @@ def start_battle(game: Game) -> None:
     for search in range(SEARCHES):
         _find_now(game)
         if _opponent_found(game):
-            game.wait(1.0)
+            game.wait(SEARCH_POLL)
             return
         game.refresh()
         if game.find(T.BB_BATTLE_STARTS) or game.find(T.BB_BATTLE_ENDS):  # found just then
-            game.wait(1.0)
+            game.wait(SEARCH_POLL)
             return
         if search == SEARCHES - 1:
             break
         if not game.click(T.BB_SEARCH_CANCEL):
             # No Cancel: past the search, the opponent's base loading.
             if _opponent_found(game, LOADING_FOR):
-                game.wait(1.0)
+                game.wait(SEARCH_POLL)
                 return
             break
         log.info("Builder base: no opponent after %d s; cancelled the search to search again", SEARCH_FOR)
-        if not game.wait_for(T.BB_BATTLE, timeout=10):
+        if not game.wait_for(T.BB_BATTLE, timeout=BATTLE_BUTTON_TIMEOUT):
             break
     raise BuilderError("no opponent found")
 
@@ -1258,7 +1321,7 @@ def _find_now(game: Game) -> None:
         # Bottom left only: the Start Attack window has the same axes on top.
         if not game.click(T.BB_BATTLE, region=game.region(BATTLE_AREA)):
             raise BuilderError("builder base Battle button not visible")
-        if game.click_when_visible(T.BB_FIND_NOW, timeout=6):
+        if game.click_when_visible(T.BB_FIND_NOW, timeout=FIND_NOW_TIMEOUT):
             return
         game.refresh()
         if game.find(T.BB_ATTACK_COOLDOWN):
@@ -1298,7 +1361,7 @@ def _opponent_found(game: Game, seconds: float | None = None) -> bool:
             continue
         if game.clock() >= deadline:
             return False
-        game.wait(1.0)
+        game.wait(SEARCH_POLL)
 
 
 def _rhythm_wait(game: Game, seconds: float, shortest: float = 0.85) -> None:
@@ -1338,7 +1401,7 @@ def place_first(game: Game, slot: Slot, start: tuple[int, int], centre: tuple[in
         if attempt % 3 == 0:  # (re)select the card now and then; it normally stays selected
             _tap_card(game, slot, cfg)
         game.tap(*point, jitter=3)
-        game.wait(0.6)
+        game.wait(PLACE_WAIT)
         if placed(game.refresh()):
             return point
         point = _toward(point, centre, PLACE_STEP)
@@ -1378,6 +1441,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
             if switch_hero(game, cfg):
                 screen = observed(game.refresh())
     landed = game.clock()
+    sent: list[Slot] = []
     if cfg.use_hero and not hero_out(screen, cfg):
         found = place_first(game, hero, point, centre, lambda s: hero_out(observed(s), cfg), cfg)
         if found is None:
@@ -1385,29 +1449,41 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         else:
             point = found
         landed = game.clock()
-        _rhythm_wait(game, max(cfg.troop_delay - 0.6, 0))
+        _rhythm_wait(game, max(cfg.troop_delay - PLACE_WAIT, 0))
     elif troops:
         # No hero to find a good spot with: the first troop does it.
         first = troops[0]
-        found = place_first(game, first, point, centre,
-                            lambda s: card_state(observed(s), first.x, cfg) != "ready", cfg)
+        count = troop_count(screen, first, cfg, game.vision)
+        if count is None:
+            raise DeploymentCountError("Builder troop count unreadable before first deployment; deployments stopped")
+        def placed(s):
+            if card_state(observed(s), first.x, cfg) != "ready":
+                return True
+            left = troop_count(s, first, cfg, game.vision)
+            if left is None:
+                raise DeploymentCountError("Builder troop count unreadable after first deployment; effect uncertain")
+            return left < count
+        found = place_first(game, first, point, centre, placed, cfg)
         if found is not None:
             point = found
+            sent.append(first)
         troops = ready_troops(observed(game.refresh()), cfg)
-    sent: list[Slot] = []
     for _ in range(2):  # a second pass for cards whose tap was dropped
         if not troops:
             break
         # Select the first card; each tap on the map sends the selected
         # troop and the game selects the next card. The pause is the troop speed.
+        counts = [troop_count(game.screen, s, cfg, game.vision) for s in troops]
+        if any(n is None for n in counts):
+            raise DeploymentCountError("Builder troop count unreadable; remaining deployments stopped")
         _tap_card(game, troops[0], cfg)
-        taps = len(troops)
+        taps = sum(counts)
         pause = human.pauses(game.rng, taps, cfg.tap_delay, game.uses("battle_rhythm"))
         game.note("battle_rhythm", human.pauses_extra(taps, cfg.tap_delay),
                   sum(pause[:-1]) - cfg.tap_delay * (taps - 1) if isinstance(pause, list) else 0.0)
         game.tap_many([point] * taps, jitter=6, pause=pause)
         sent += troops
-        game.wait(0.5)
+        game.wait(STAGE_POLL)
         tried = len(troops)
         troops = ready_troops(observed(game.refresh()), cfg)
         if not troops:
@@ -1452,10 +1528,10 @@ def end_battle(game: Game) -> bool:
     True once the result's Return Home shows."""
     if not game.has(T.END_BATTLE) or not game.click(T.END_BATTLE):
         return False
-    game.wait(0.6)
+    game.wait(SURRENDER_WAIT)
     if game.has(T.SURRENDER_OK):
-        game.click_when_visible(T.SURRENDER_OK, timeout=3)
-    return game.wait_for(T.BB_RETURN_HOME, timeout=15) is not None
+        game.click_when_visible(T.SURRENDER_OK, timeout=SURRENDER_TIMEOUT)
+    return game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_TIMEOUT) is not None
 
 
 def _finish(game: Game, stages: int, button: Match | None = None) -> BattleResult:
@@ -1468,7 +1544,7 @@ def _finish(game: Game, stages: int, button: Match | None = None) -> BattleResul
         game.click(T.BB_RETURN_HOME)
     else:
         game.tap_match(button)
-    if game.wait_for(T.BB_BATTLE, timeout=15):
+    if game.wait_for(T.BB_BATTLE, timeout=RESULT_TIMEOUT):
         if getattr(game, "note_wanted", False):  # a Clan Games challenge's note (it shows a few seconds)
             from farmbot.tasks import clan_games
 
@@ -1488,34 +1564,92 @@ def _settle_home(game: Game) -> None:
     before = game.refresh()
     deadline = game.clock() + HOME_SETTLE
     while game.clock() < deadline:
-        game.wait(0.4, exact=True)
+        game.wait(SETTLE_POLL, exact=True)
         after = game.refresh()
         if view_change(before, after) < VIEW_STILL:
             return
         before = after
 
 
-def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None = None) -> BattleResult:
+END_READS = 2  # readings in a row at the damage or stars set before the battle is ended (one misread doesn't)
+
+
+def end_reached(screen: np.ndarray, cfg: BuilderConfig, font: text.Font | None) -> str | None:
+    """Why the battle should end now, by ``end_at_damage`` or ``end_at_stars``
+    (the Overall Damage, both bases together, and the stars so far, bottom
+    right); None while neither is reached or can be read."""
+    wanted = round(cfg.end_at_damage * 100)
+    if wanted and font is not None:
+        damage = result.overall_damage(screen, font, most=200)
+        if damage is not None and damage >= wanted:
+            return "%d%% damage reached (Builder base → Attacking → Battle → End at this damage: %d%%; 0 turns it " \
+                   "off)" % (damage, wanted)
+    if cfg.end_at_stars:
+        lit = result.battle_stars(screen)
+        stars = None if lit is None else result.stars_earned(lit, builder=True)
+        if stars is not None and stars >= cfg.end_at_stars:
+            return "%d star%s earned (Builder base → Attacking → Battle → End at this many stars: %d; 0 turns it " \
+                   "off)" % (stars, "" if stars == 1 else "s", cfg.end_at_stars)
+    return None
+
+
+def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None = None,
+           on_deployment_error: Callable[[], None] | None = None) -> BattleResult:
     """One builder battle, every stage, back to the builder base.
     ``on_stage`` hears each base as it begins (1, 2)."""
     start_battle(game)
-    return fight(game, cfg, on_stage)
+    return fight(game, cfg, on_stage, on_deployment_error)
 
 
 def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None = None,
-          *, deploy: Callable[..., tuple[float, list[Slot]]] = deploy_stage,
+          on_deployment_error: Callable[[], None] | None = None, *,
+          deploy: Callable[..., tuple[float, list[Slot]]] | None = None,
           stage_started: Callable[[Game], bool] | None = None,
           return_button: Callable[[Game], Match | None] | None = None) -> BattleResult:
     """Play a matched Builder Battle through to the result and tap Return Home."""
     def result_button() -> Match | None:
         return game.find(T.BB_RETURN_HOME) if return_button is None else return_button(game)
 
+    def finish(button: Match | None, stages: int) -> BattleResult:
+        return _finish(game, stages) if return_button is None else _finish(game, stages, button)
+
+    def await_result(timeout: float, stages: int) -> BattleResult | None:
+        if return_button is None:
+            button = game.wait_for(T.BB_RETURN_HOME, timeout=timeout, interval=RESULT_POLL)
+            return finish(button, stages) if button else None
+        deadline = game.clock() + timeout
+        while True:
+            game.refresh()
+            if button := result_button():
+                return finish(button, stages)
+            if game.clock() >= deadline:
+                return None
+            game.wait(RESULT_POLL, exact=True)
+
     stages = 0
     started = game.clock()
+    font = None
+    if cfg.end_at_damage:
+        from farmbot.tasks.attack import DAMAGE_FONT, damage_font
+
+        font = damage_font(game)
+        if font is None:
+            log.warning("End at this damage: the Overall Damage can't be read (no %s font)", DAMAGE_FONT,
+                        extra=diag.links(("End at this damage", "builder.end_at_damage")))
+    at_end = 0  # readings in a row at the damage or stars set
     while stages < MAX_STAGES:
         if on_stage:
             on_stage(stages + 1)
-        landed, troops = deploy(game, cfg, first=stages == 0)
+        try:
+            landed, troops = (deploy or deploy_stage)(game, cfg, first=stages == 0)
+        except DeploymentCountError:
+            # Preserve this phase before waiting changes the screen. No further
+            # deployments or abilities after an uncertain input effect.
+            log.exception("Builder deployment stopped; waiting for the natural battle result")
+            if on_deployment_error:
+                on_deployment_error()
+            await_result(cfg.battle_timeout + RESULT_GRACE, stages + 1)
+            raise
         stages += 1
         batches = [troops[i:i + cfg.ability_batch] for i in range(0, len(troops), max(cfg.ability_batch, 1))]
         next_batch = game.clock() + _later(game, cfg.ability_delay)
@@ -1540,34 +1674,38 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
                     game.tap(cfg.hero_x, cfg.card_y)
                     hero_uses += 1
                     hero_next = now + HERO_ABILITY_GAP
-                    log.info("Hero ability (%s)", f"{charges} bars charged" if charges_seen else "after the time set")
+                    log.info("Hero ability (%s)", f"{charges} bars charged" if charges_seen else "after the time set",
+                             extra=diag.links(("Hero ability", "builder.hero_ability")))
             if cfg.speed_up and game.has(T.BB_SPEED) and game.click(T.BB_SPEED):
                 log.info("Battle speed: 4x")
-            if (button := result_button()) is not None:
+            if button := result_button():
                 log.info("Builder battle over after %d stage(s)", stages)
-                return _finish(game, stages, button if return_button is not None else None)
+                return finish(button, stages)
+            if cfg.end_at_damage or cfg.end_at_stars:
+                why = end_reached(screen, cfg, font)
+                at_end = at_end + 1 if why else 0
+                if at_end >= END_READS and end_battle(game):
+                    log.info("Ending the builder battle: %s", why, extra=diag.links(
+                        ("End at this damage", "builder.end_at_damage"), ("End at this many stars", "builder.end_at_stars")))
+                    return _finish(game, stages)
             # The desktop matcher needs a time gate. A custom phase tracker
             # must see every poll, including combat immediately after landing.
             next_stage = (stage_started(game) if stage_started is not None
                           else now - landed > 5 and stage_reset(game))
             if next_stage:
                 if not cfg.second_base and end_battle(game):
-                    log.info("First base down: ending the battle there (Attack the second base too is off)")
+                    log.info("First base down: ending the battle there (Builder base → Attacking → Battle → Attack the "
+                             "second base too is off)",
+                             extra=diag.links(("Attack the second base too", "builder.second_base")))
                     return _finish(game, stages)
                 log.info("First base down: on to the next one")
                 _rhythm_wait(game, cfg.stage_delay)
                 new_stage = True
                 break
-            game.wait(0.5, exact=True)  # a poll while the battle plays
+            game.wait(BATTLE_POLL, exact=True)
         if not new_stage:
             break
     # Time's up (or something unexpected): wait for the result, then go home.
-    deadline = game.clock() + 90
-    while True:
-        game.refresh()
-        if (button := result_button()) is not None:
-            return _finish(game, stages, button if return_button is not None else None)
-        if game.clock() >= deadline:
-            break
-        game.wait(2, exact=True)
+    if result := await_result(RESULT_GRACE, stages):
+        return result
     raise BuilderError("builder battle result never showed")

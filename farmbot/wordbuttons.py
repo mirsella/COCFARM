@@ -14,8 +14,13 @@ from __future__ import annotations
 import difflib
 import logging
 import re
+from typing import TYPE_CHECKING
 
 from farmbot.geometry import Rect
+
+if TYPE_CHECKING:
+    import numpy as np
+    from farmbot.game import Game
 
 log = logging.getLogger(__name__)
 
@@ -50,13 +55,14 @@ def find(lines: list[tuple[Rect, str]]) -> tuple[str, Rect] | None:
     return min(found, key=lambda f: SAFE_WORDS.index(f[0]))
 
 
-def read(image) -> list[tuple[Rect, str]]:
+def read(image: np.ndarray) -> list[tuple[Rect, str]]:
+    """The text lines in ``image`` and where each is ([] if nothing can be read)."""
     from farmbot import redact
 
     return redact.read_text(image, OCR_ZOOM) or []
 
 
-def tap_safe_word(game) -> str | None:
+def tap_safe_word(game: Game) -> str | None:
     """On a screen no picture knows: tap the button saying a safe word, if
     one shows. Returns the word tapped."""
     from farmbot import gameupdate

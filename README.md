@@ -9,9 +9,9 @@
 Android emulator (BlueStacks, LDPlayer or MuMu Player): it attacks, collects your loot and
 looks after your village, in **both the home village and the builder base**.
 
-[![windows-exe](https://github.com/BilinP/COCFARM/actions/workflows/windows-exe.yml/badge.svg)](https://github.com/BilinP/COCFARM/actions/workflows/windows-exe.yml)
+[![windows-exe](https://github.com/BilinP/COCFARM/actions/workflows/windows-exe.yml/badge.svg)](https://github.com/BilinP/COCFARM/actions/workflows/windows-exe.yml) [![Discord](https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/sfnU8dwEvR)
 
-**[⬇ Download the latest release](https://github.com/BilinP/COCFARM/releases/latest)** · [All releases](https://github.com/BilinP/COCFARM/releases)
+**[⬇ Download the latest release](https://github.com/BilinP/COCFARM/releases/latest)** · [All releases](https://github.com/BilinP/COCFARM/releases) · **[💬 Join the Discord](https://discord.gg/sfnU8dwEvR)**
 
 > [!WARNING]
 > **Using this bot can get your Clash of Clans account banned.** Botting breaks
@@ -151,6 +151,38 @@ needs about 2 CPU cores and 4 GB of memory.
 - **Check what the bot sees:** scout a base in the game, then press
   **What the bot sees** under **Advanced**.
 - **Keyboard shortcuts:** F5 starts, Esc pauses, and Ctrl+1 to Ctrl+8 switch pages.
+
+### Removing Home village obstacles
+
+Start with **Remove obstacles** off under **Home village → Village → Collecting**.
+The current detector needs English game titles and the standard 860 × 672
+emulator view that COCFARM normalizes to 1177 × 920.
+
+1. With the bot stopped, zoom out on the Home map. In **Advanced → Pictures**,
+   select the map entry for an ordinary obstacle, press **Take screenshot**,
+   draw a tight crop around the object, enter a variant name, and press **Save picture**.
+   Add a variant for each appearance you want the bot to recognize.
+2. Select an ordinary obstacle in the game without pressing Remove. Save its
+   full selected title in the matching title entry. Also save the shared
+   **Remove button**, **Gold removal cost icon**, and **Elixir removal cost icon**
+   from their selected panels. Use just the button or icon in each crop.
+3. Expand **Remove obstacles**, choose the types you want, and turn it on.
+   A type with missing pictures is skipped. The bot removes at most one per
+   Home round, keeping the configured matchmaking gold and wall elixir reserves.
+   The detector is designed for ordinary obstacles. Seasonal decorations can
+   look similar and are outside the supported set.
+
+Obstacle pictures go in `templates/obstacles/`. Templates in that folder can
+be tracked in Git and are included in Windows builds when present. Use
+**Advanced → Pictures** to add any missing pictures.
+
+### The Craft Event
+
+While the Crafting Station is in the village (the event, each December), the
+bot opens its Orders board every few hours. Once a material shows it's full
+(the red "!" by its count), it crafts every free order the materials allow in
+that one visit. It never taps Refresh (gems), Trade, the Craft Pass or the
+paid order. Turn it off with **Craft Event orders** (Home village).
 
 ## Something went wrong?
 

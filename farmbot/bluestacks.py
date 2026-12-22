@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -42,6 +43,8 @@ _LINE = re.compile(r'^\s*([\w.\-]+)\s*=\s*"(.*)"\s*$')
 # BlueStacks keeps the port written in its settings, so it's the one moved
 # off theirs (farmbot.portmap). None: nothing's checked.
 other_ports: Callable[[DeviceConfig], set[int]] | None = None
+# Retain handles because Windows can hide command lines or reuse PIDs.
+_owned_players: dict[str, subprocess.Popen] = {}
 
 
 @dataclass
@@ -144,19 +147,26 @@ def find_install(registry: Callable[[str], tuple[Path, Path] | None] = _registry
     return None
 
 
-def players(listing: str | None = None) -> list[tuple[int, str]]:
-    """The BlueStacks windows open: (process id, the instance it shows).
-    Each is an HD-Player.exe started with ``--instance <name>``; one
-    without (an old shortcut) shows the main instance, given as ""."""
+def players(listing: str | None = None, *, strict: bool = False) -> list[tuple[int, str]]:
+    """Open players as (PID, instance). Strict queries reject an unreadable inventory."""
     if listing is None:
         if sys.platform != "win32":
             return []
-        command = (f"Get-CimInstance Win32_Process -Filter \"Name='{PLAYER_EXE}'\" | "
+        command = (f"Get-CimInstance Win32_Process -Filter \"Name='{PLAYER_EXE}'\" -ErrorAction Stop | "
                    "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
         try:
-            listing = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True,
-                                     text=True, **CONSOLE_TEXT, timeout=30, check=False, creationflags=NO_WINDOW).stdout
+            result = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True,
+                                    text=True, **CONSOLE_TEXT, timeout=30, check=False, creationflags=NO_WINDOW)
         except (OSError, subprocess.SubprocessError):
+            result = None
+        if result is None or result.returncode:
+            if strict:
+                raise DeviceError("Could not read the BlueStacks player inventory")
+            return []
+        listing = result.stdout
+        if any(not line.partition("\t")[0].strip().isdigit() for line in listing.splitlines() if line.strip()):
+            if strict:
+                raise DeviceError("Could not read the BlueStacks player inventory")
             return []
     found = []
     for line in listing.splitlines():
@@ -171,6 +181,40 @@ def _shows(shown: str, instance: str, main: str) -> bool:
     return (shown or main).lower() == (instance or main).lower()
 
 
+def no_unowned_players() -> bool:
+    """A restarted controller has no handles for players that survived it."""
+    try:
+        live = players(strict=True)
+    except DeviceError:
+        return False
+    owned = {p.pid for p in _owned_players.copy().values() if p.poll() is None}
+    return all(pid in owned for pid, _ in live)
+
+
+def _player_closed(instance: str) -> bool:
+    name = instance.lower()
+    owned = _owned_players.copy()
+    if name in owned and owned[name].poll() is None:
+        return False
+    try:
+        live = players(strict=True)
+    except DeviceError:
+        return False
+    other_owned = {process.pid for key, process in owned.items() if key != name and process.poll() is None}
+    # An unidentified, unowned player may still be this instance or its replacement.
+    return all(shown.lower() != name and (shown or pid in other_owned) for pid, shown in live)
+
+
+def emulator_closed(cfg: DeviceConfig) -> bool:
+    """Can a capped worker release its slot without leaving a BlueStacks player behind?"""
+    try:
+        install = find_install()
+        instance = install.instance(cfg.bluestacks_instance) if install else None
+        return instance is not None and _player_closed(instance.name)
+    except (OSError, ValueError):
+        return False
+
+
 def is_running(instance: str = "", main: str = "") -> bool:
     """Is BlueStacks open? With ``instance`` (an internal name; ``main``,
     the main instance's), is that instance's window open: with several
@@ -178,6 +222,9 @@ def is_running(instance: str = "", main: str = "") -> bool:
     if sys.platform != "win32":
         return False
     if instance:
+        owned = _owned_players.get(instance.lower())
+        if owned is not None and owned.poll() is None:
+            return True
         found = players()
         if found:
             return any(_shows(shown, instance, main) for _, shown in found)
@@ -187,9 +234,20 @@ def is_running(instance: str = "", main: str = "") -> bool:
 
 
 def stop_player(sleep: Callable[[float], None] = time.sleep, running: Callable[[], bool] | None = None,
-                instance: str = "", main: str = "") -> None:
-    """Close every BlueStacks window, or just ``instance``'s, and wait for it to exit."""
-    if instance:
+                instance: str = "", main: str = "", *, only_owned: bool = False) -> None:
+    """Close and wait for BlueStacks. With ``only_owned``, signal only a retained process handle."""
+    owned = _owned_players.get(instance.lower())
+    if owned is not None and owned.poll() is None:
+        try:
+            owned.terminate()
+        except OSError as exc:
+            if owned.poll() is None:
+                raise DeviceError(f"Could not close BlueStacks instance {instance!r}: {exc}") from exc
+        instance_running = running
+        running = lambda: owned.poll() is None or (instance_running is not None and instance_running())
+    elif only_owned:
+        return  # close_emulator verifies the instance after the shutdown has settled
+    elif instance:
         for pid, shown in players():
             if _shows(shown, instance, main):
                 subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False,
@@ -349,15 +407,33 @@ def _write_conf(install: Install, instance: Instance, wanted: dict[str, int]) ->
 
 def launch(install: Install, instance: Instance) -> None:
     log.info("Starting BlueStacks (%s)", instance.display_name)
-    subprocess.Popen([str(install.player_exe), "--instance", instance.name],
-                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    args = [str(install.player_exe), "--instance", instance.name]
+    _owned_players[instance.name.lower()] = subprocess.Popen(args, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
 
 
-def adb_program(cfg: DeviceConfig, install: Install | None) -> str:
-    """The configured adb, or BlueStacks' own when left at plain 'adb'."""
-    if cfg.adb_path not in ("", "adb") or install is None or not install.adb_exe.is_file():
-        return cfg.adb_path or "adb"
-    return str(install.adb_exe)
+def _other_adbs() -> list[Path]:
+    """The adb that comes with MuMu Player or LDPlayer, where installed."""
+    from farmbot import ldplayer, mumu
+
+    found = [i.adb for i in ([mumu.find_install()] + ldplayer.find_installs()) if i is not None]
+    return [adb for adb in found if adb.is_file()]
+
+
+def adb_program(cfg: DeviceConfig, install: Install | None,
+                on_path: Callable[[str], str | None] = shutil.which,
+                others: Callable[[], list[Path]] = _other_adbs) -> str:
+    """The configured adb, or, left at plain 'adb': BlueStacks' own, else the
+    one on PATH, else MuMu's or LDPlayer's own (an "Other" emulator on a PC
+    with no BlueStacks and no platform-tools)."""
+    if cfg.adb_path not in ("", "adb"):
+        return cfg.adb_path
+    if install is not None and install.adb_exe.is_file():
+        return str(install.adb_exe)
+    if on_path("adb") is None:
+        for adb in others():
+            log.info("No adb on PATH: using %s", adb)
+            return str(adb)
+    return "adb"
 
 
 def open_device(cfg: DeviceConfig, sleep: Callable[[float], None] = time.sleep,
@@ -496,8 +572,10 @@ def mute(device: Device) -> None:
         log.info("Couldn't mute the emulator: %s", exc)
 
 
-def close_emulator(cfg: DeviceConfig, sleep: Callable[[float], None] = time.sleep) -> None:
-    """Close the configured emulator (it is started again by ``open_device``)."""
+def close_emulator(cfg: DeviceConfig, sleep: Callable[[float], None] = time.sleep, only_instance: bool = False) -> None:
+    """Close the configured emulator (it is started again by ``open_device``).
+    ``only_instance``: close only an owned BlueStacks player and verify that its instance is gone."""
+    verify_instance = None
     if cfg.mode == "ldplayer":
         from farmbot import ldplayer
 
@@ -510,13 +588,19 @@ def close_emulator(cfg: DeviceConfig, sleep: Callable[[float], None] = time.slee
         install = find_install()
         instance = install.instance(cfg.bluestacks_instance) if install else None
         log.warning("Closing BlueStacks to start it again")
+        if instance is None and only_instance:
+            raise DeviceError(f"Couldn't find the BlueStacks instance {cfg.bluestacks_instance!r} to close")
         if instance is None:
             stop_player(sleep)
         else:  # just this instance: other COCFARM windows may be playing the others
-            stop_player(sleep, instance=instance.name, main=install.instances[0].name)
+            stop_player(sleep, instance=instance.name, main=install.instances[0].name, only_owned=only_instance)
+            if only_instance:
+                verify_instance = instance.name
     else:
         raise DeviceError("can't restart a device given by its ADB address")
     sleep(5)
+    if verify_instance is not None and not _player_closed(verify_instance):
+        raise DeviceError(f"Could not confirm BlueStacks instance {verify_instance!r} closed")
 
 
 def open_device_retrying(cfg: DeviceConfig, sleep: Callable[[float], None] = time.sleep,

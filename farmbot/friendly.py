@@ -33,10 +33,12 @@ class Status:
 
     @property
     def word(self) -> str:
+        """The state's word, for the status line."""
         return STATES[self.state][0]
 
     @property
     def symbol(self) -> str:
+        """The state's symbol, shown beside its word."""
         return STATES[self.state][1]
 
 
@@ -60,6 +62,8 @@ RUNNING_LINES = {  # status line -> (headline, what comes next)
 def describe_status(text: str, now: datetime | None = None) -> Status:
     """A bot status line as a :class:`Status`."""
     now = now or datetime.now()
+    if text.startswith("Queued:"):
+        return Status("waiting", "Queued", text.partition(":")[2].strip())
     if text.startswith("Attacking (builder base)"):
         stage = re.search(r"base (\d)", text)
         return Status("attacking", "Builder battle" + (f": base {stage.group(1)} of 2" if stage else ""),
@@ -70,6 +74,12 @@ def describe_status(text: str, now: datetime | None = None) -> Status:
         back = now + timedelta(minutes=int(m.group(1)))
         return Status("waiting", f"Starting again at {back:%H:%M}",
                       f"It stopped: {m.group(2)}. The emulator is restarted then; press Stop to cancel.")
+    if text.startswith("Paused: you're playing on another device"):
+        return Status("paused", "Paused: you're playing elsewhere", "This account was opened on another device. "
+                      "Press Resume when you're done, and it takes the account back.")
+    if m := re.match(r"You're playing on another device: farming again at (\d\d:\d\d)", text):
+        return Status("waiting", f"Farming again at {m.group(1)}", "This account was opened on another device, "
+                      "so it's left to you till then (When to play).")
     if text.startswith("Paused by you"):
         return Status("paused", "Paused by you", "Press Resume to carry on, or Stop now to end.")
     if text.startswith("Pausing"):

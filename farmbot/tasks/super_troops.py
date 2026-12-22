@@ -19,6 +19,12 @@ BOOST_PRICE = 25_000  # dark elixir to boost a super troop for 3 days (events ca
 MAX_BOOSTS = 2  # super troops boosted at a time
 NEEDED = (T.SUPER_ACTIVATE, T.SUPER_BOOST_TITLE, T.SUPER_BOOST_DARK, T.CLOSE)
 
+# Timings, in seconds.
+BOOST_TIMEOUT = 3  # for the Boost window to open
+GROW_WAIT = 0.5  # the window grows in
+PAY_WAIT = 2  # after paying
+CLOSE_WAIT = 1  # after closing the window
+
 
 def activate_super_troops(game: Game, dark: int | None) -> int:
     """Boost each super troop showing Activate on the army screen with dark
@@ -37,7 +43,7 @@ def activate_super_troops(game: Game, dark: int | None) -> int:
                      f"{dark:,} dark elixir isn't enough")
             break
         game.tap_match(activate)
-        if not game.wait_for(T.SUPER_BOOST_TITLE, timeout=3):
+        if not game.wait_for(T.SUPER_BOOST_TITLE, timeout=BOOST_TIMEOUT):
             log.info("Super troops: the Boost window didn't open")
             break
         if not _pay(game):
@@ -50,7 +56,7 @@ def activate_super_troops(game: Game, dark: int | None) -> int:
 
 def _pay(game: Game) -> bool:
     """Press the Boost window's dark elixir button. True if it boosted."""
-    game.wait(0.5)  # the window grows in
+    game.wait(GROW_WAIT)
     game.refresh()
     pay = game.find(T.SUPER_BOOST_DARK)
     if pay is None:
@@ -60,7 +66,7 @@ def _pay(game: Game) -> bool:
         log.warning("Super troops: the boost asks for gems; leaving it alone")
         return False
     game.tap_match(pay)
-    game.wait(2)
+    game.wait(PAY_WAIT)
     game.refresh()
     if game.find(T.SUPER_BOOST_TITLE) is not None or asks_for_gems(game, pay.y):
         # Still open, or offering gems for missing dark elixir: never paid.
@@ -82,4 +88,4 @@ def _close(game: Game) -> None:
             return
         # The window on top is the middle one; the army screen's X is further right.
         game.tap_match(min(close, key=lambda m: abs(m.x - game.screen.shape[1] // 2)))
-        game.wait(1)
+        game.wait(CLOSE_WAIT)

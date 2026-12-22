@@ -35,8 +35,10 @@ class Screen(enum.Enum):
 VILLAGES = (Screen.HOME, Screen.BUILDER)
 
 # Buttons that only show on a window over the village (tried in this order
-# when clearing them). Continue sits under a chest's reward.
-POPUP_BUTTONS = (T.TRY_AGAIN, T.RELOAD, T.BB_OKAY, T.CONTINUE, T.STAR_BONUS_CLAIM, T.OKAY, T.CLOSE, T.REMOVE_ADS)
+# when clearing them). Continue sits under a chest's reward. The Daily
+# Reward is claimed before Close: closed, it opens again on the next load.
+POPUP_BUTTONS = (T.TRY_AGAIN, T.RELOAD, T.BB_OKAY, T.CONTINUE, T.STAR_BONUS_CLAIM, T.DAILY_REWARD_CLAIM, T.OKAY,
+                 T.CLOSE, T.REMOVE_ADS, T.SWITCH_CLOSE)  # (the Switch ID list, left open by a round that failed)
 
 
 # The Clan Capital's ways home: its Return Home, the raid map's airship Map,
@@ -44,8 +46,8 @@ POPUP_BUTTONS = (T.TRY_AGAIN, T.RELOAD, T.BB_OKAY, T.CONTINUE, T.STAR_BONUS_CLAI
 CAPITAL_EXITS = (T.CAPITAL_RETURN_HOME, T.CAPITAL_LEAVE_RAID, T.CAPITAL_RESULT_MAP)
 
 # What covers a village, looked for first: anything over the village wins.
-COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.PICK_REWARD, T.EVENT_CHEST, T.CHEST_SKIP, T.CHEST_TAP, T.RETURN_HOME,
-          T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
+COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.PICK_REWARD, T.EVENT_CHEST, T.CHEST_SKIP,
+          T.CHEST_TAP, T.RETURN_HOME, T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
 
 
 def _seen(game: Game, name: str) -> bool:
@@ -74,6 +76,10 @@ def _identify(game: Game, refresh: bool) -> Screen:
     if _seen(game, T.MAINTENANCE):  # over everything
         return Screen.MAINTENANCE
     if _seen(game, T.RATE_TITLE):  # Google Play's, over the game
+        return Screen.POPUP
+    if any(_seen(game, name) for name in village.DISCONNECTS):  # over a chest room too: its Reload first
+        return Screen.POPUP
+    if village.another_device(game):  # (its "Reload" too short for the picture: read)
         return Screen.POPUP
     if _seen(game, T.PICK_REWARD):
         return Screen.REWARD
@@ -167,6 +173,12 @@ def settle(game: Game, steps: int | None = None) -> Screen:
             log.info("On the war map: going home")
             game.click(T.WAR_RETURN_HOME)
             game.wait(3)
+        elif _seen(game, T.CLOSE_CHAT):
+            # The clan chat, left open over the village (a step stopped part-way, or a person).
+            log.info("Closing the clan chat")
+            game.click(T.CLOSE_CHAT)
+            game.screen = None
+            game.wait(1)
         elif _seen(game, T.FIND_MATCH) and getattr(game.device, "back", None):
             # The battle menu, left open by a round that failed: Back closes it.
             log.info("Closing the battle menu")

@@ -19,7 +19,8 @@ log = logging.getLogger(__name__)
 
 SETTINGS = "farmbot.toml"
 # Copied whole (only when this folder has none of its own).
-DATA = (SETTINGS, "profiles", "instances", "attacks.csv", "onboarding.json")
+DATA = (SETTINGS, "profiles", "instances", "attacks.csv", "onboarding.json", "attack_setups.json", "armies.json",
+        "settings_history.json")
 PICTURES = "templates"  # pictures you added: copied where this folder has none by that name
 
 FOUND: Path | None = None  # the other folder, looked up at start (before this one is registered)
@@ -42,6 +43,7 @@ def registered_folder() -> Path | None:
 
 
 def has_data(folder: Path) -> bool:
+    """Whether ``folder`` holds COCFARM's settings and profiles."""
     return (folder / SETTINGS).is_file() and (folder / "profiles").is_dir()
 
 

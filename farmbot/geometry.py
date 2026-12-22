@@ -16,14 +16,17 @@ class Rect:
 
     @classmethod
     def from_list(cls, values: list[int] | tuple[int, ...]) -> Rect:
+        """A Rect from ``[x, y, w, h]`` (as config files keep them)."""
         x, y, w, h = values
         return cls(int(x), int(y), int(w), int(h))
 
     @property
     def center(self) -> Point:
+        """The middle point."""
         return (self.x + self.w // 2, self.y + self.h // 2)
 
     def contains(self, point: Point) -> bool:
+        """Whether ``point`` is inside (the right and bottom edges are outside)."""
         px, py = point
         return self.x <= px < self.x + self.w and self.y <= py < self.y + self.h
 
@@ -68,6 +71,13 @@ def split_evenly(total: int, parts: int) -> list[int]:
 
 
 STANDARD_WIDTH = 860  # the display px settings are given for (scaled to the screen's width)
+
+
+def middle(points: list[Point]) -> tuple[float, float]:
+    """The middle of ``points``' extent (not their average: a side of a
+    base found with more points than another would pull that towards it)."""
+    xs, ys = [x for x, _ in points], [y for _, y in points]
+    return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
 
 
 def scaled(px: float, width: int) -> float:

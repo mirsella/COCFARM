@@ -87,6 +87,7 @@ def instance_name(cfg: DeviceConfig) -> str:
 
 
 def account_name(account: str) -> str:
+    """The claim's name for ``account`` (so two farms never play it at once)."""
     return f"account {account}".lower()
 
 
@@ -127,8 +128,8 @@ def release(name: str, folder: Path | None = None, pid: int | None = None) -> No
     if int(_read(path).get("pid", 0) or 0) == pid:
         try:
             path.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            log.debug("Couldn't let go of %s (%s): %s", name, path, exc)
 
 
 def played_elsewhere(mode: str, folder: Path | None = None, pid: int | None = None) -> int | None:

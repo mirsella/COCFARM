@@ -74,6 +74,7 @@ class Ledger:
         self.village, self.phase, self._started = village, phase, self.clock()
 
     def end(self) -> None:
+        """Stops timing the phase under way (nothing if none is)."""
         if self.phase is not None:
             self._part()["seconds"] += self.clock() - self._started
             self.phase = None

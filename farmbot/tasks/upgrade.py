@@ -41,7 +41,7 @@ import logging
 from dataclasses import replace
 from typing import Callable
 
-from farmbot.config import BuilderConfig, Config
+from farmbot.config import BuilderConfig, Config, UpgradeConfig
 from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
 from farmbot.tasks.build_list import (BUILDER, FAILED, HOME, HUD_SHIFT_PX, LOCKED, PLACED, BuildList, Row, busy,
@@ -83,6 +83,10 @@ BUILDER_SPEND = {"hero": ("elixir",), "research": ("elixir",), "building": ("gol
 
 Reader = Callable[..., Loot | None]
 
+# Timings, in seconds.
+LIST_OPEN_TIMEOUT = 4  # for the Build list to open
+LIST_OPEN_WAIT = 1.2  # after it opens
+
 
 def building_kinds(first: str, heroes: bool) -> list[str | None]:
     """The kinds of building in the order they get builders; ``None``: any
@@ -113,15 +117,17 @@ def around_walls(order: list[str], enabled: dict[str, bool], walls: bool) -> tup
     return [k for k in kinds if order.index(k) < place], [k for k in kinds if order.index(k) > place]
 
 
-def home_kinds(ucfg) -> dict[str, bool]:
+def home_kinds(ucfg: UpgradeConfig) -> dict[str, bool]:
     """The home village's kinds of upgrade, each on or off (``upgrade.*``)."""
     return {"pets": ucfg.pets, "hero": ucfg.heroes, "research": ucfg.lab, "equipment": ucfg.equipment,
             "building": ucfg.buildings}
 
 
-def builder_kinds(bcfg) -> dict[str, bool]:
-    """The builder base's, the same (``builder.upgrade_*``)."""
-    return {"hero": bcfg.upgrade_heroes, "research": bcfg.upgrade_lab, "building": bcfg.upgrade_buildings}
+def builder_kinds(bcfg: BuilderConfig, toward: "bob.Picks | None" = None) -> dict[str, bool]:
+    """The builder base's, the same (``builder.upgrade_*``); with B.O.B's
+    ``toward`` wanting heroes, heroes are on."""
+    return {"hero": bcfg.upgrade_heroes or bool(toward and toward.heroes), "research": bcfg.upgrade_lab,
+            "building": bcfg.upgrade_buildings}
 
 
 def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], last: bool = False,
@@ -172,23 +178,12 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         return 0
     # No dark elixir before Town Hall 7: nothing is looked for in it (the research filter's dark button).
     budget = {k: getattr(loot, k) for k in full if not (k == "dark" and "dark" in (locked or {}))}
-    for kind, feature in (("pets", "pets"), ("hero", "heroes"), ("research", "research"),
-                          ("equipment", "equipment")):
-        if kind in kinds and feature in (locked or {}):
-            log.info("Upgrades: no %s: %s", "heroes" if kind == "hero" else kind, locked[feature])
-            kinds.remove(kind)
+    _drop_locked(kinds, locked)
     lab_busy = "research" in kinds and "lab" in goblins(game)
     if lab_busy:
         log.info("Upgrades: the laboratory is busy (only the Goblin Researcher, for gems)")
         kinds = [k for k in kinds if k != "research"]
-    uses_builders = bool({"hero", "building"} & set(kinds))
-    free = free_builders(game) if uses_builders or hand_over is not None else None
-    if not uses_builders:
-        builders = 0
-    elif total:
-        builders = _within(free, total, ucfg.builders)
-    else:
-        builders = _spare(free, cfg.walls.enabled if walls_after is None else walls_after)
+    uses_builders, free, builders = _home_builders(game, cfg, kinds, hand_over is not None, total, walls_after)
     done, handed = 0, False
     lst = HOME if ucfg.town_hall else leaving_town_hall(HOME)
     try:
@@ -235,6 +230,31 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
     return done
 
 
+def _drop_locked(kinds: list[str], locked: dict[str, str] | None) -> None:
+    """Takes the kinds this account hasn't unlocked yet out of ``kinds`` (in place), saying why."""
+    for kind, feature in (("pets", "pets"), ("hero", "heroes"), ("research", "research"),
+                          ("equipment", "equipment")):
+        if kind in kinds and feature in (locked or {}):
+            log.info("Upgrades: no %s: %s", "heroes" if kind == "hero" else kind, locked[feature])
+            kinds.remove(kind)
+
+
+def _home_builders(game: Game, cfg: Config, kinds: list[str], handing_over: bool, total: int,
+                   walls_after: bool | None) -> tuple[bool, int | None, int]:
+    """(whether ``kinds`` use builders, the free builders read (None: not read), how many of
+    them the upgrades may use). The free ones are read for the walls too when ``handing_over``."""
+    ucfg = cfg.upgrade
+    uses_builders = bool({"hero", "building"} & set(kinds))
+    free = free_builders(game) if uses_builders or handing_over else None
+    if not uses_builders:
+        builders = 0
+    elif total:
+        builders = _within(free, total, ucfg.builders)
+    else:
+        builders = _spare(free, cfg.walls.enabled if walls_after is None else walls_after)
+    return uses_builders, free, builders
+
+
 def _put_helpers_to_work(game: Game, ucfg, lst: BuildList, buildings: bool, research: bool,
                          report: dict | None) -> None:
     """The idle helpers, onto what's under way with the most time left: the
@@ -251,7 +271,8 @@ def _put_helpers_to_work(game: Game, ucfg, lst: BuildList, buildings: bool, rese
 
 def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader, full: set[str],
                          last: bool = False, total: int = 0, report: dict | None = None,
-                         kinds: list[str] | None = None, walls_after: bool | None = None) -> int:
+                         kinds: list[str] | None = None, walls_after: bool | None = None,
+                         toward: "bob.Picks | None" = None) -> int:
     """The same in the builder base, for its ``full`` gold or elixir
     storages. Unless ``last`` (a battle comes next, which zooms out by
     itself), what was upgraded is dropped and the view zoomed out. Returns
@@ -261,7 +282,9 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
     once the list was looked through: "builders_left" (builders it could
     still have used; None: not read, or no buildings or heroes), and
     "lab_free" (0: the Star Laboratory is busy; None: not read). ``kinds``
-    and ``walls_after``: as for the home village's (:func:`upgrade`)."""
+    and ``walls_after``: as for the home village's (:func:`upgrade`).
+    ``toward``: B.O.B's picks (``builder.toward_bob``), upgraded first;
+    heroes then come first even with ``builder.upgrade_heroes`` off."""
     full = {k for k in full if k in BUILDER.resources}
     if not bcfg.upgrade or not full or not all(game.has(n) for n in BUILDER_NEEDED):
         return 0
@@ -273,7 +296,10 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
     try:
         forget_filters(game)  # a new round: its filters as the game has them, not known
         only_kinds = kinds
-        kinds = [k for k in plan(bcfg.upgrade_order, builder_kinds(bcfg)) if only_kinds is None or k in only_kinds]
+        kinds = [k for k in plan(bcfg.upgrade_order, builder_kinds(bcfg, toward))
+                 if only_kinds is None or k in only_kinds]
+        if toward is not None and toward.heroes and "hero" in kinds:
+            kinds = ["hero", *(k for k in kinds if k != "hero")]
         uses_builders = bool({"hero", "building"} & set(kinds))
 
         def usable(free_: int | None) -> int:
@@ -309,10 +335,28 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
                 free = tab_free(game, "buildings", BUILDER)
                 builders = usable(free)
         left: dict = {}
-        done = _in_order(game, kinds, BUILDER_SPEND, bcfg.upgrade_first, bcfg.upgrade_heroes, budget, builders,
-                         read_resources, BUILDER, left=left)
+        done = 0
+        used_builders = bool({"hero", "building"} & set(kinds))  # (before B.O.B's picks may take them all)
+        if toward is not None:
+            # B.O.B first: its picks (B.O.B Control, the defenses and troops nearest their
+            # levels, the heroes), then the usual order with what's left.
+            log.info("Upgrades: toward B.O.B first: %s", ", ".join(toward.buildings + toward.research
+                                                                   + (("heroes",) if toward.heroes else ())))
+            first = [k for k in kinds if (k == "hero" and toward.heroes) or (k == "research" and toward.research)
+                     or k == "building"]
+            done = _in_order(game, first, BUILDER_SPEND, bcfg.upgrade_first, bcfg.upgrade_heroes, budget, builders,
+                             read_resources, BUILDER, left=left, only=toward.buildings, research=toward.research or None)
+            builders = left.get("builders", builders)
+            researched = left.get("research", 0)
+            kinds = [k for k in kinds if not (k == "research" and researched) and not (k == "hero" and toward.heroes)]
+            if builders <= 0:
+                kinds = [k for k in kinds if k not in ("hero", "building")]
+        done += _in_order(game, kinds, BUILDER_SPEND, bcfg.upgrade_first, bcfg.upgrade_heroes, budget, builders,
+                          read_resources, BUILDER, left=left) if kinds else 0
+        if toward is not None and researched:
+            left["research"] = researched
         if report is not None:
-            if {"hero", "building"} & set(kinds):
+            if used_builders:
                 report["builders_left"] = left.get("builders", builders) if free is not None else None
             if left.get("research"):
                 report["lab_free"] = 0
@@ -424,10 +468,10 @@ def _spare(builders: int | None, walls: bool) -> int:
 
 def _open_list(game: Game) -> bool:
     game.refresh()
-    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=4):
+    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=LIST_OPEN_TIMEOUT):
         log.info("Upgrades: the Build list didn't open")
         return False
-    game.wait(1.2)
+    game.wait(LIST_OPEN_WAIT)
     return True
 
 
@@ -799,7 +843,7 @@ def _research(game: Game, money: list[str], budget: dict[str, int], read_resourc
         # way has a green bar rather than a grey one.
         log.info("Upgrades: the laboratory is busy")
         return 0
-    if picks and not lst.builder_base:
+    if picks:
         return _picked_research(game, money, budget, read_resources, lst, picks)
     for resource in money:
         # The Star Laboratory's research is all elixir: its filter only sorts.
@@ -816,13 +860,18 @@ def _research(game: Game, money: list[str], budget: dict[str, int], read_resourc
 def _picked_research(game: Game, money: list[str], budget: dict[str, int], read_resources: Reader,
                      lst: BuildList, picks: tuple[str, ...]) -> int:
     """The one researcher, on the first of the research picked that what's
-    in ``budget`` covers (of one, the dearest). 1 if it was started."""
+    in ``budget`` covers (of one, the dearest). 1 if it was started. (The
+    Star Laboratory's research is all elixir: its filter only sorts.)"""
+
+    def button(resource: str) -> str | None:
+        return None if lst.builder_base else lst.resource_filter[resource]
+
     found: list[tuple[int, Row, str]] = []
     for resource in money:
         looked_for = ("research", (resource,))
         if _none_picked_lately(game, looked_for, budget):
             continue
-        if not set_filter(game, lst.resource_filter[resource], None, T.SORT_COST_MAX, lst):
+        if not set_filter(game, button(resource), None, T.SORT_COST_MAX, lst):
             continue
         rows_ = picked_rows(game, {resource: budget[resource]}, lst, picks, which="research")
         if rows_ is None:
@@ -837,7 +886,7 @@ def _picked_research(game: Game, money: list[str], budget: dict[str, int], read_
         log.info("Upgrades: no research of that picked is covered by %s", " or ".join(money))
         return 0
     for _, row, name in found:
-        if not set_filter(game, lst.resource_filter[row.kind], None, T.SORT_COST_MAX, lst):
+        if not set_filter(game, button(row.kind), None, T.SORT_COST_MAX, lst):
             continue
         here = find_row(game, row.kind, row.price, name, lst, "research")
         if here is not None:

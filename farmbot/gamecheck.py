@@ -20,6 +20,7 @@ LOGIN_TIMEOUT = 90.0  # seconds to wait for a village after starting the game
 
 
 def installed(device: Device, package: str) -> bool:
+    """Whether ``package`` is installed on ``device`` (False if it can't be asked)."""
     try:
         return f"package:{package}" in device.shell("pm", "list", "packages", package).split()
     except DeviceError:
@@ -27,6 +28,7 @@ def installed(device: Device, package: str) -> bool:
 
 
 def in_a_village(game: Game) -> bool:
+    """Whether the screen shows a village (home or builder base)."""
     game.refresh()
     return any(game.has(n) and game.find(n) is not None for n in (T.BATTLE, T.BB_BATTLE))
 

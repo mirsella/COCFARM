@@ -1,7 +1,8 @@
 # Reads the text in a picture with Windows' own OCR (Windows 10 and later).
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File ocr.ps1 <picture>
-# Prints the text it read (nothing when it read none).
-param([string]$Path)
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File ocr.ps1 <picture> [-Lines]
+# Prints the text it read (nothing when it read none); with -Lines, one line
+# of the picture per line: "x y width height<TAB>text" (in the picture's pixels).
+param([string]$Path, [switch]$Lines)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -23,4 +24,15 @@ $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.S
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
 $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 $stream.Dispose()
-$result.Text
+if (-not $Lines) {
+    $result.Text
+    exit
+}
+foreach ($line in $result.Lines) {
+    $boxes = $line.Words | ForEach-Object { $_.BoundingRect }
+    $left = ($boxes | ForEach-Object { $_.X } | Measure-Object -Minimum).Minimum
+    $top = ($boxes | ForEach-Object { $_.Y } | Measure-Object -Minimum).Minimum
+    $right = ($boxes | ForEach-Object { $_.X + $_.Width } | Measure-Object -Maximum).Maximum
+    $bottom = ($boxes | ForEach-Object { $_.Y + $_.Height } | Measure-Object -Maximum).Maximum
+    "{0} {1} {2} {3}`t{4}" -f [int]$left, [int]$top, [int]($right - $left), [int]($bottom - $top), $line.Text
+}

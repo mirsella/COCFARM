@@ -19,6 +19,22 @@ from farmbot.vision import Rect
 
 log = logging.getLogger(__name__)
 
+# Timings, in seconds (more beside what they're for, below).
+CHAT_TIMEOUT = 4  # for the chat to open
+CHAT_SLIDE = 0.8  # the chat panel slides in or out
+TIMER_POLL = 0.6  # between looks at the request's new timer
+ARMY_CARDS_SETTLE = 0.4  # the army window's cards settle
+REMOVE_TIMEOUT = 3  # for Remove Troops' question
+OKAY_TIMEOUT = 2  # for an Okay
+REMOVED_WAIT = 0.8  # after removing troops
+SEND_TIMEOUT = 4  # for the request's Send
+WINDOW_CLOSE_TIMEOUT = 3  # for a window to close (and what's behind it to show)
+SHORT_CLOSE_TIMEOUT = 2  # for the army window's battle menu to show
+CLOSE_POLL = 0.3  # between looks while a window closes
+DONATE_CLOSE_POLL = 0.15  # between looks while the donate window closes
+DONATE_TIMEOUT = 3  # for the donate window to open
+DONATE_POLL = 0.2  # between looks for it
+
 
 def _missing(game: Game, names: tuple[str, ...]) -> list[str]:
     return [n for n in names if not game.has(n)]
@@ -51,9 +67,9 @@ def _open_chat(game: Game) -> bool:
     game.refresh()
     if game.find(T.CLOSE_CHAT):
         return True  # already open
-    if not game.click(T.OPEN_CHAT) or not game.wait_for(T.CLOSE_CHAT, timeout=4):
+    if not game.click(T.OPEN_CHAT) or not game.wait_for(T.CLOSE_CHAT, timeout=CHAT_TIMEOUT):
         return False
-    game.wait(0.8)  # the panel slides in
+    game.wait(CHAT_SLIDE)
     game.refresh()
     return True
 
@@ -66,7 +82,7 @@ def close_chat(game: Game) -> None:
 def _close_chat(game: Game) -> None:
     game.refresh()
     if game.click(T.CLOSE_CHAT):
-        game.wait(0.8)
+        game.wait(CHAT_SLIDE)
 
 
 def read_timer(game: Game) -> tuple[int, str] | None:
@@ -152,7 +168,7 @@ def request_troops(game: Game, cfg: ClanConfig, close: bool = True) -> tuple[boo
         # "request sent" banner can make the first look wrong).
         last = None
         for _ in range(6):
-            game.wait(0.6, exact=True)
+            game.wait(TIMER_POLL, exact=True)
             game.refresh()
             wait = request_cooldown(game)
             if wait is not None and wait == last:
@@ -201,7 +217,7 @@ def _open_army(game: Game) -> Rect | None:
         log.info("Clan Castle: the army window didn't open")
         _close_army(game)
         return None
-    game.wait(0.4)  # the window's cards settle
+    game.wait(ARMY_CARDS_SETTLE)
     game.refresh()
     row = game.find(T.CASTLE_ROW) or row
     return Rect(row.x, row.y - ROW_SLACK - row.h, game.size[0] - row.x, 2 * (ROW_SLACK + row.h))
@@ -212,22 +228,31 @@ def _bins(game: Game, band: Rect) -> list:
     return [m for m in game.find_all(T.CASTLE_TRASH, region=band) if abs(m.y - middle) <= ROW_SLACK]
 
 
-def _remove(game: Game, band: Rect) -> bool | None:
+REQUEST_OPEN = "open"  # _remove: a request of ours is open, so the game won't empty the castle
+CHAT_PANEL = [0, 60, 500, 780]  # [x, y, w, h]: the chat's messages
+
+
+def _remove(game: Game, band: Rect) -> bool | str | None:
     """In the open army window: the castle row's bin, then "Remove troops?"
-    Okay. True once removed, False if it held nothing, ``None`` if it
+    Okay. True once removed, False if it held nothing, :data:`REQUEST_OPEN`
+    while a request of ours is open (the row shows what it asks for, faded,
+    and the bin is greyed: the game won't empty it then), ``None`` if it
     couldn't be done."""
     bins = _bins(game, band)
     if not bins:
+        if game.has(T.CASTLE_EMPTY) and game.find(T.CASTLE_EMPTY) is None:
+            log.info("Clan Castle: a request of ours is open (the game won't empty the castle then)")
+            return REQUEST_OPEN
         log.info("Clan Castle: already empty")
         return False
     game.tap_match(max(bins, key=lambda m: m.x))
-    if game.wait_for(T.REMOVE_TROOPS, timeout=3) is None:
+    if game.wait_for(T.REMOVE_TROOPS, timeout=REMOVE_TIMEOUT) is None:
         log.info("Clan Castle: the bin didn't ask to remove the troops")
         return None
-    if not game.click_when_visible(T.OKAY, timeout=2):
+    if not game.click_when_visible(T.OKAY, timeout=OKAY_TIMEOUT):
         log.info("Clan Castle: no Okay under \"Remove troops?\"")
         return None
-    game.wait(0.8)
+    game.wait(REMOVED_WAIT)
     game.refresh()
     gone = game.find(T.REMOVE_TROOPS) is None and not _bins(game, band)
     log.info("Emptied the Clan Castle" if gone else "Clan Castle: its troops still show after Okay")
@@ -246,7 +271,8 @@ def empty_castle(game: Game) -> bool | None:
     if band is None:
         return None
     try:
-        return _remove(game, band)
+        removed = _remove(game, band)
+        return None if removed == REQUEST_OPEN else removed
     finally:
         _close_army(game)
 
@@ -272,19 +298,40 @@ def request_from_army(game: Game, cfg: ClanConfig) -> bool | None:
             log.info("Request is on cooldown (the army window's request button isn't free)")
             return False
         if cfg.empty_castle:
-            _remove(game, band)
+            if _remove(game, band) == REQUEST_OPEN:
+                band = _drop_open_request(game)
+                if band is None:
+                    return None
             game.refresh()
         if not game.click(T.CASTLE_REQUEST):
             log.info("The army window's request button went")
             return None
-        if not game.click_when_visible(T.REQUEST_SEND, timeout=4):
+        if not game.click_when_visible(T.REQUEST_SEND, timeout=SEND_TIMEOUT):
             log.info("The request window didn't show its Send button")
             return None
         log.info("Requested Clan Castle troops (from the army window)")
-        game.wait_for(T.CASTLE_ROW, timeout=3, interval=0.3)  # (the request window closing)
+        game.wait_for(T.CASTLE_ROW, timeout=WINDOW_CLOSE_TIMEOUT, interval=CLOSE_POLL)  # (the request window closing)
         return True
     finally:
         _close_army(game)
+
+
+def _drop_open_request(game: Game) -> Rect | None:
+    """Our request still open (the castle can't be emptied then): out of
+    the army window, its bubble's bin in the chat (a new request replaces
+    it anyway: the request button is free), and back to empty the castle.
+    The army window's castle row band, or ``None`` if it didn't open again."""
+    _close_army(game)
+    if game.has(T.REQUEST_TRASH) and _open_chat(game):
+        if game.click(T.REQUEST_TRASH, region=game.region(CHAT_PANEL)):
+            log.info("Deleted our open request, so the Clan Castle can be emptied")
+        else:
+            log.info("Clan Castle: our open request's bubble isn't in sight in the chat: it's left as it is")
+        _close_chat(game)
+    band = _open_army(game)
+    if band is not None and game.find(T.CASTLE_REQUEST) is not None:
+        _remove(game, band)
+    return band
 
 
 def _close_army(game: Game) -> None:
@@ -295,12 +342,12 @@ def _close_army(game: Game) -> None:
 
     game.refresh()
     if game.find(T.REMOVE_TROOPS) is None and game.find(T.CASTLE_ROW) is not None and game.click(T.CLOSE):
-        game.wait_for(T.FIND_MATCH, timeout=2, interval=0.3)
+        game.wait_for(T.FIND_MATCH, timeout=SHORT_CLOSE_TIMEOUT, interval=CLOSE_POLL)
     back = getattr(game.device, "back", None)
     if back and game.find(T.FIND_MATCH) is not None:
         back()
         game.screen = None
-        if game.wait_for(T.BATTLE, timeout=3, interval=0.3) is not None:
+        if game.wait_for(T.BATTLE, timeout=WINDOW_CLOSE_TIMEOUT, interval=CLOSE_POLL) is not None:
             return
     screens.settle(game)
 
@@ -310,7 +357,7 @@ def _send_request(game: Game) -> bool:
     button's picture) → Send."""
     if not game.click(T.REQUEST, region=game.region(REQUEST_AREA)):
         return False
-    if game.click_when_visible(T.REQUEST_SEND, timeout=4):
+    if game.click_when_visible(T.REQUEST_SEND, timeout=SEND_TIMEOUT):
         log.info("Requested Clan Castle troops")
         return True
     log.info("The request window didn't show its Send button")
@@ -331,12 +378,14 @@ SAME_PLACE = 12  # px: a Donate button this close to where it was is the same on
 
 
 def bubble(screen: np.ndarray, point: tuple[int, int]) -> np.ndarray:
+    """The chat bubble beside the button at ``point``, in grey."""
     x, y, w, h = BUBBLE
     x0, y0 = max(0, point[0] + x), max(0, point[1] + y)
     return cv2.cvtColor(screen[y0:point[1] + y + h, x0:point[0] + x + w], cv2.COLOR_BGR2GRAY)
 
 
 def same_bubble(a: np.ndarray, b: np.ndarray) -> bool:
+    """Whether two bubbles are the same request (next to no pixel changed)."""
     if a.shape != b.shape or not a.size:
         return False
     return float((np.abs(a.astype(np.int16) - b.astype(np.int16)) >= SAME_GREY).mean()) < SAME_BUBBLE
@@ -346,7 +395,7 @@ def _close_window(game: Game) -> None:
     """Close the donate window (a tap on the chat), looking until it's gone."""
     game.tap(*CHAT_CLOSE_SPOT)
     for _ in range(8):
-        game.wait(0.15, exact=True)
+        game.wait(DONATE_CLOSE_POLL, exact=True)
         game.refresh()
         if game.find(T.DONATE_WINDOW) is None:
             return
@@ -362,8 +411,10 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True) -> int:
     if missing:
         log.warning("Cannot donate; missing pictures: %s", ", ".join(missing))
         return 0
-    if (not cfg.donate_main and not cfg.donate_siege and not cfg.donate_spells and not cfg.donate_fill
-            and not any(cfg.donate_presets.values())):
+    lists = {"same": [cfg.donate_army], "level": []}.get(cfg.donate_by, [cfg.donate_main, cfg.donate_siege,
+                                                                       cfg.donate_spells])
+    presets = cfg.donate_by != "same" and any(cfg.donate_presets.values())
+    if not any(lists) and not cfg.donate_fill and not presets:
         return 0
     if not _open_chat(game):
         return 0
@@ -379,7 +430,7 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True) -> int:
         handled.append(bubble(chat, request.point))
         game.tap_match(request)
         game.screen = None
-        if not game.wait_for(T.DONATE_WINDOW, timeout=3, interval=0.2):
+        if not game.wait_for(T.DONATE_WINDOW, timeout=DONATE_TIMEOUT, interval=DONATE_POLL):
             continue
         given = donate_open_window(game, cfg, chat, request.point)
         donated += given

@@ -9,6 +9,12 @@ potion while what it fills is full). A tap on a green one opens its window
 it the strip goes back to its start. A second tap on the box closes the
 strip. A snack not used works by itself when it expires.
 
+A Star Bonus Snack used while a Star Bonus waits to be collected has the
+game ask again ("Use Magic Snack?": claim the bonus, and the snack makes
+it available again), with Cancel and Use: its Use is pressed. Any window
+still open after Use is closed and the rest left for another round: the
+strip is never swiped under a window (a user's, 4 Dec 2026, looped so).
+
 Only the green "Use" ribbons are tapped (``buttons/snack_use``), and only the
 window's own Use button (``buttons/snack_use_window``) is pressed: the blue
 and grey ones, and anything else that opens, are left alone. Looked for in
@@ -18,12 +24,16 @@ the strip's band right above the box, wherever the box is.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
+
+if TYPE_CHECKING:
+    from farmbot.vision import Match
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +58,13 @@ BADGE_RED = 120  # pixels of strong red at least
 SAME_DIGITS = 0.75  # overlap of two badges' white digits, at least, for the same number
 STRIP_BRIGHT = 0.2  # share of the band bright with the strip open
 
+# Timings, in seconds.
+SWIPE_WAIT = 1.0  # after swiping the strip
+SETTLE_POLL = 0.4  # between looks while the strip slides
+STRIP_OPEN_WAIT = 1.5  # the strip opens, or goes back to its start
+CLOSE_WAIT = 0.8  # after closing an item's window
+STRIP_CLOSE_WAIT = 1.0  # after closing the strip
+
 
 def _box(game: Game):
     if not game.has(T.SNACK_BOX):
@@ -65,7 +82,7 @@ def _band(game: Game, box) -> Rect:
     return Rect(0, top, min(box.x + box.w, game.size[0]), round(box.y - BAND_BOTTOM * box.h) - top)
 
 
-def badge(game: Game, box) -> np.ndarray | None:
+def badge(game: Game, box: Match) -> np.ndarray | None:
     """The red number on the box, or None without one: the badge alone,
     red and the white digits on it (the village behind it moves, and
     isn't part of it), to tell a new count from the last."""
@@ -119,7 +136,7 @@ def _find_green(game: Game, box, band: Rect):
             break
         x, y = start
         game.swipe(x, y, max(x - round(SWIPE_LENGTH * box.w), 0), y, 500)
-        game.wait(1.0)
+        game.wait(SWIPE_WAIT)
         game.refresh()
         if _moved(game, band, before) < SAME_STRIP:
             break  # the strip's end
@@ -158,7 +175,7 @@ def _settle(game: Game, band: Rect) -> None:
     """Wait for the strip to stop sliding, so a ribbon found is where it stays."""
     for _ in range(SETTLE):
         before = _strip(game, band)
-        game.wait(0.4)
+        game.wait(SETTLE_POLL)
         game.refresh()
         if _moved(game, band, before) < SAME_STRIP:
             return
@@ -174,7 +191,7 @@ def use_snacks(game: Game) -> int:
         return -1
     used = 0
     game.tap(box.x, box.y)  # the strip opens
-    game.wait(1.5)
+    game.wait(STRIP_OPEN_WAIT)
     game.refresh()
     band = _band(game, box)
     try:
@@ -188,20 +205,46 @@ def use_snacks(game: Game) -> int:
                 game.refresh()
                 if game.has(T.CLOSE):
                     game.click(T.CLOSE)
-                    game.wait(0.8)
+                    game.wait(CLOSE_WAIT)
+                return used
+            game.wait(STRIP_OPEN_WAIT)
+            game.refresh()
+            if _asked_again(game):
+                game.wait(STRIP_OPEN_WAIT)
+                game.refresh()
+            if _window_left_open(game):
+                log.info("Snacks: a window stayed open after Use; closed it and left the rest")
                 return used
             used += 1
-            game.wait(1.5)  # the strip goes back to its start
-            game.refresh()
     finally:
         game.refresh()
         again = _box(game)
         if again is not None and _strip_open(game, again):  # a second tap on the box closes it
             game.tap(again.x, again.y)
-            game.wait(1.0)
+            game.wait(STRIP_CLOSE_WAIT)
     if used:
         log.info("Snacks: used %d", used)
     return used
+
+
+def _asked_again(game: Game) -> bool:
+    """Press Use on "Use Magic Snack?", the game asking again after a snack's
+    Use (a Star Bonus waiting to be collected). True if it was pressed."""
+    if not (game.has(T.SNACK_CONFIRM_TITLE) and game.has(T.SNACK_CONFIRM_USE)):
+        return False
+    if game.find(T.SNACK_CONFIRM_TITLE) is None or not game.click(T.SNACK_CONFIRM_USE):
+        return False
+    log.info("Snacks: the game asked again (\"Use Magic Snack?\"): pressed Use")
+    return True
+
+
+def _window_left_open(game: Game) -> bool:
+    """Close a window still open over the strip (its red X). True if one was."""
+    if not game.has(T.CLOSE) or game.find(T.CLOSE) is None:
+        return False
+    game.click(T.CLOSE)
+    game.wait(CLOSE_WAIT)
+    return True
 
 
 def _strip_open(game: Game, box) -> bool:

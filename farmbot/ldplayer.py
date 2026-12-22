@@ -396,7 +396,8 @@ def start_ad_watch(installs: list[Install]) -> None:
 def _running(install: Install, index: int, run: Runner) -> bool:
     try:
         return any(i.index == index and i.running for i in instances(install, run))
-    except Exception:  # noqa: BLE001 - a console that can't list: not known to be running
+    except Exception as exc:  # noqa: BLE001 - a console that can't list: not known to be running
+        log.debug("LDPlayer: couldn't list the instances: %s", exc)
         return False
 
 
@@ -693,7 +694,8 @@ def _gone(install: Install, index: int, run: Runner) -> bool:
     """The instance has neither a player nor a virtual machine process."""
     try:
         current = next((i for i in instances(install, run) if i.index == index), None)
-    except Exception:  # noqa: BLE001 - a console that can't list: not known to be gone
+    except Exception as exc:  # noqa: BLE001 - a console that can't list: not known to be gone
+        log.debug("LDPlayer: couldn't list the instances: %s", exc)
         return False
     return current is not None and current.pid <= 0 and current.vm_pid <= 0
 

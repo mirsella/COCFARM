@@ -1,0 +1,2553 @@
+{
+ "builder": {
+  "around": [
+   [
+    319,
+    5,
+    319,
+    5
+   ],
+   [
+    1136,
+    255,
+    1156,
+    275
+   ],
+   [
+    1020,
+    655,
+    1100,
+    735
+   ],
+   [
+    863,
+    383,
+    1063,
+    583
+   ],
+   [
+    371,
+    626,
+    377,
+    632
+   ]
+  ],
+  "near": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true,
+   false
+  ],
+  "slot_x": [
+   68,
+   185,
+   289,
+   392,
+   496,
+   599,
+   703,
+   807,
+   910,
+   1014,
+   1117,
+   1221
+  ],
+  "slot_x_without_hero": [
+   68,
+   81,
+   185,
+   288,
+   392,
+   495,
+   599,
+   703,
+   806,
+   910,
+   1013,
+   1117
+  ],
+  "tap_order": [
+   [
+    "gold",
+    425,
+    55
+   ],
+   [
+    "gold",
+    774,
+    84
+   ],
+   [
+    "elixir",
+    871,
+    506
+   ],
+   [
+    "gems",
+    617,
+    836
+   ],
+   [
+    "elixir",
+    406,
+    879
+   ],
+   [
+    "elixir",
+    15,
+    901
+   ],
+   [
+    "gems",
+    1921,
+    492
+   ],
+   [
+    "elixir",
+    1945,
+    424
+   ],
+   [
+    "gems",
+    1912,
+    392
+   ]
+  ],
+  "toward": [
+   [
+    1407,
+    727
+   ],
+   [
+    483,
+    169
+   ],
+   [
+    1330,
+    460
+   ],
+   [
+    523,
+    222
+   ],
+   [
+    -868,
+    677
+   ],
+   [
+    1085,
+    388
+   ],
+   [
+    1542,
+    682
+   ],
+   [
+    879,
+    80
+   ]
+  ]
+ },
+ "capital": {
+  "heading": [
+   null,
+   [
+    29.94,
+    32.17
+   ],
+   [
+    5.72,
+    11.25
+   ],
+   null,
+   [
+    17.82,
+    -21.72
+   ],
+   [
+    -15.05,
+    22.87
+   ],
+   [
+    2.69,
+    -8.13
+   ],
+   [
+    0.64,
+    7.48
+   ],
+   [
+    -11.33,
+    -8.93
+   ],
+   [
+    -21.46,
+    -2.97
+   ]
+  ],
+  "raid_weekend": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "slot_x": [
+   88,
+   188,
+   288,
+   388,
+   488,
+   588,
+   688,
+   788,
+   888,
+   988
+  ],
+  "weekend_end": [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   "datetime.datetime(2026, 11, 30, 7, 0, tzinfo=datetime.timezone.utc)",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "castle": {
+  "castle_for": [
+   null,
+   {
+    "lab_cap": 9,
+    "level": 5,
+    "siege": 0,
+    "spells": 1,
+    "troops": 30
+   },
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   {
+    "lab_cap": 10,
+    "level": 6,
+    "siege": 1,
+    "spells": 1,
+    "troops": 35
+   },
+   null
+  ],
+  "parse_entry": [
+   [
+    "Barbarian",
+    null
+   ],
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   [
+    "Wall Wrecker",
+    null
+   ],
+   null
+  ],
+  "preset": {
+   "Barbarian": null,
+   "Wall Wrecker": null
+  },
+  "slug": [
+   "barbarian",
+   "electro_dragon",
+   "pekka",
+   "baby_dragon",
+   "lightning_spell"
+  ]
+ },
+ "geometry": {
+  "middle": [
+   [
+    1709.0,
+    625.0
+   ],
+   [
+    952.0,
+    366.5
+   ],
+   [
+    1096.0,
+    443.5
+   ],
+   [
+    1159.0,
+    341.5
+   ],
+   [
+    1002.5,
+    796.5
+   ],
+   [
+    1845.5,
+    701.0
+   ],
+   [
+    1478.0,
+    17.0
+   ],
+   [
+    432.0,
+    122.5
+   ],
+   [
+    727.0,
+    480.0
+   ],
+   [
+    770.0,
+    467.0
+   ]
+  ],
+  "points_along": [
+   [],
+   [
+    [
+     1936,
+     904
+    ],
+    [
+     1818,
+     722
+    ],
+    [
+     1700,
+     541
+    ],
+    [
+     1581,
+     360
+    ],
+    [
+     1463,
+     178
+    ]
+   ],
+   [
+    [
+     1258,
+     195
+    ]
+   ],
+   [
+    [
+     1537,
+     596
+    ],
+    [
+     1563,
+     642
+    ],
+    [
+     1589,
+     689
+    ],
+    [
+     1616,
+     735
+    ],
+    [
+     1642,
+     782
+    ],
+    [
+     1668,
+     828
+    ]
+   ],
+   [
+    [
+     102,
+     502
+    ],
+    [
+     127,
+     468
+    ],
+    [
+     151,
+     433
+    ],
+    [
+     176,
+     399
+    ],
+    [
+     201,
+     365
+    ],
+    [
+     226,
+     331
+    ],
+    [
+     250,
+     296
+    ],
+    [
+     275,
+     262
+    ]
+   ],
+   [
+    [
+     1937,
+     689
+    ]
+   ],
+   [
+    [
+     1710,
+     423
+    ]
+   ],
+   [
+    [
+     613,
+     384
+    ]
+   ],
+   [
+    [
+     1896,
+     399
+    ],
+    [
+     1581,
+     340
+    ],
+    [
+     1266,
+     280
+    ],
+    [
+     952,
+     220
+    ],
+    [
+     637,
+     161
+    ]
+   ],
+   [],
+   [
+    [
+     1978,
+     587
+    ],
+    [
+     1834,
+     567
+    ],
+    [
+     1689,
+     546
+    ],
+    [
+     1544,
+     526
+    ],
+    [
+     1400,
+     506
+    ],
+    [
+     1256,
+     485
+    ],
+    [
+     1111,
+     465
+    ]
+   ],
+   [
+    [
+     934,
+     766
+    ],
+    [
+     1133,
+     667
+    ],
+    [
+     1331,
+     569
+    ],
+    [
+     1530,
+     470
+    ]
+   ]
+  ],
+  "rect_around": [
+   {
+    "h": -146,
+    "w": 278,
+    "x": 1652,
+    "y": 367
+   },
+   {
+    "h": -67,
+    "w": -28,
+    "x": 589,
+    "y": 634
+   },
+   {
+    "h": -115,
+    "w": -67,
+    "x": 450,
+    "y": 85
+   },
+   {
+    "h": -110,
+    "w": 202,
+    "x": 250,
+    "y": 199
+   },
+   {
+    "h": -200,
+    "w": 247,
+    "x": -6,
+    "y": 154
+   },
+   {
+    "h": 205,
+    "w": 70,
+    "x": 1602,
+    "y": 124
+   },
+   {
+    "h": 131,
+    "w": 358,
+    "x": 263,
+    "y": 415
+   },
+   {
+    "h": 212,
+    "w": 222,
+    "x": 690,
+    "y": 186
+   },
+   {
+    "h": -96,
+    "w": 349,
+    "x": 1019,
+    "y": 618
+   },
+   {
+    "h": 342,
+    "w": -155,
+    "x": 1527,
+    "y": 507
+   },
+   {
+    "h": -119,
+    "w": -14,
+    "x": 1842,
+    "y": 412
+   },
+   {
+    "h": -63,
+    "w": -71,
+    "x": 1284,
+    "y": 579
+   }
+  ],
+  "rect_center": [
+   [
+    -43,
+    183
+   ],
+   [
+    73,
+    173
+   ],
+   [
+    -236,
+    -177
+   ],
+   [
+    226,
+    -46
+   ],
+   [
+    317,
+    -125
+   ],
+   [
+    232,
+    -163
+   ],
+   [
+    143,
+    166
+   ],
+   [
+    30,
+    -158
+   ],
+   [
+    399,
+    -317
+   ],
+   [
+    -8,
+    418
+   ],
+   [
+    179,
+    -38
+   ],
+   [
+    64,
+    -256
+   ]
+  ],
+  "rect_contains": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true,
+   false
+  ],
+  "rect_resolve": [
+   {
+    "h": 518,
+    "w": 278,
+    "x": 1818,
+    "y": 256
+   },
+   {
+    "h": 646,
+    "w": 1885,
+    "x": 87,
+    "y": 207
+   },
+   {
+    "h": 4,
+    "w": 135,
+    "x": 1798,
+    "y": 801
+   },
+   {
+    "h": 801,
+    "w": 202,
+    "x": 125,
+    "y": 9
+   },
+   {
+    "h": -175,
+    "w": 247,
+    "x": 194,
+    "y": 895
+   },
+   {
+    "h": 205,
+    "w": 70,
+    "x": 197,
+    "y": 655
+   },
+   {
+    "h": 131,
+    "w": 358,
+    "x": 1964,
+    "y": 101
+   },
+   {
+    "h": 212,
+    "w": 222,
+    "x": 1919,
+    "y": 656
+   },
+   {
+    "h": 173,
+    "w": 349,
+    "x": 225,
+    "y": 651
+   },
+   {
+    "h": 342,
+    "w": 1775,
+    "x": 70,
+    "y": 247
+   },
+   {
+    "h": 779,
+    "w": 1800,
+    "x": 186,
+    "y": 22
+   },
+   {
+    "h": 161,
+    "w": 1829,
+    "x": 100,
+    "y": 696
+   }
+  ],
+  "scaled": [
+   34.08372,
+   802.89811,
+   1348.22803,
+   522.37241
+  ],
+  "split_evenly": [
+   [
+    4,
+    4,
+    4,
+    3,
+    3,
+    3,
+    3
+   ],
+   [],
+   [
+    8,
+    8,
+    8,
+    8,
+    8,
+    8,
+    7
+   ],
+   [
+    13,
+    13,
+    12,
+    12
+   ],
+   [
+    7,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6
+   ],
+   [
+    4,
+    4,
+    3,
+    3,
+    3,
+    3
+   ],
+   [],
+   [
+    8,
+    7,
+    7,
+    7,
+    7
+   ],
+   [
+    8,
+    7,
+    7,
+    7,
+    7,
+    7,
+    7
+   ],
+   [
+    7,
+    7,
+    7,
+    7,
+    7
+   ],
+   [
+    2,
+    2,
+    2,
+    1,
+    1,
+    1,
+    1
+   ],
+   [
+    11,
+    11,
+    11
+   ],
+   [],
+   [
+    5,
+    5,
+    5,
+    5
+   ],
+   []
+  ]
+ },
+ "lootspots": {
+  "by_layout": [
+   {
+    "second": null,
+    "spread": false,
+    "why": "the loot is toward the edge (100% of the way out)"
+   },
+   {
+    "second": null,
+    "spread": true,
+    "why": "the loot is all round the base (by 3 sides)"
+   },
+   {
+    "second": null,
+    "spread": false,
+    "why": "the loot is toward the edge (91% of the way out)"
+   },
+   {
+    "second": null,
+    "spread": false,
+    "why": "the loot is toward the edge (76% of the way out)"
+   },
+   {
+    "second": null,
+    "spread": true,
+    "why": "the loot is all round the base (by 3 sides)"
+   },
+   {
+    "second": null,
+    "spread": false,
+    "why": "the loot is toward the edge (100% of the way out)"
+   },
+   {
+    "second": null,
+    "spread": false,
+    "why": "the loot is toward the edge (100% of the way out)"
+   },
+   {
+    "second": null,
+    "spread": true,
+    "why": "the loot is all round the base (by 3 sides)"
+   },
+   {
+    "second": null,
+    "spread": true,
+    "why": "the loot is all round the base (by 3 sides)"
+   },
+   {
+    "second": null,
+    "spread": true,
+    "why": "the loot is all round the base (by 3 sides)"
+   }
+  ],
+  "depth": [
+   0.6792,
+   0.96467,
+   0.90265,
+   1.0,
+   1.0,
+   0.50181,
+   0.24439,
+   1.0,
+   1.0,
+   1.0
+  ],
+  "front": [
+   [
+    [
+     706,
+     228
+    ]
+   ],
+   [
+    [
+     1238,
+     541
+    ]
+   ],
+   [
+    [
+     190,
+     0
+    ]
+   ],
+   [
+    [
+     1356,
+     392
+    ],
+    [
+     1390,
+     570
+    ],
+    [
+     1214,
+     506
+    ]
+   ],
+   [
+    [
+     1148,
+     278
+    ],
+    [
+     1036,
+     174
+    ]
+   ],
+   [
+    [
+     705,
+     872
+    ]
+   ],
+   [
+    [
+     913,
+     436
+    ]
+   ],
+   [
+    [
+     470,
+     697
+    ]
+   ],
+   [
+    [
+     259,
+     154
+    ]
+   ],
+   [
+    [
+     926,
+     114
+    ]
+   ]
+  ],
+  "heaps": [
+   [
+    [
+     [
+      1717,
+      873
+     ],
+     816.69059
+    ],
+    [
+     [
+      545,
+      244
+     ],
+     287.37667
+    ]
+   ],
+   [
+    [
+     [
+      760,
+      645
+     ],
+     508.44998
+    ],
+    [
+     [
+      363,
+      837
+     ],
+     260.482
+    ],
+    [
+     [
+      1900,
+      749
+     ],
+     236.745
+    ]
+   ],
+   [
+    [
+     [
+      1523,
+      106
+     ],
+     728.3888
+    ],
+    [
+     [
+      631,
+      896
+     ],
+     590.77946
+    ],
+    [
+     [
+      9,
+      782
+     ],
+     453.7318
+    ]
+   ],
+   [
+    [
+     [
+      1629,
+      785
+     ],
+     433.126
+    ],
+    [
+     [
+      1525,
+      138
+     ],
+     362.858
+    ],
+    [
+     [
+      141,
+      105
+     ],
+     246.658
+    ]
+   ],
+   [
+    [
+     [
+      1569,
+      654
+     ],
+     326.252
+    ],
+    [
+     [
+      563,
+      121
+     ],
+     318.321
+    ],
+    [
+     [
+      779,
+      50
+     ],
+     179.648
+    ]
+   ],
+   [
+    [
+     [
+      136,
+      283
+     ],
+     174.06112
+    ]
+   ],
+   [
+    [
+     [
+      401,
+      657
+     ],
+     905.686
+    ],
+    [
+     [
+      1291,
+      564
+     ],
+     395.861
+    ]
+   ],
+   [
+    [
+     [
+      660,
+      526
+     ],
+     444.11588
+    ],
+    [
+     [
+      1039,
+      332
+     ],
+     298.29672
+    ],
+    [
+     [
+      1473,
+      16
+     ],
+     191.327
+    ],
+    [
+     [
+      1116,
+      839
+     ],
+     187.268
+    ]
+   ],
+   [
+    [
+     [
+      1234,
+      837
+     ],
+     587.94773
+    ],
+    [
+     [
+      1122,
+      317
+     ],
+     392.453
+    ],
+    [
+     [
+      394,
+      625
+     ],
+     373.325
+    ],
+    [
+     [
+      101,
+      169
+     ],
+     321.392
+    ]
+   ],
+   [
+    [
+     [
+      1409,
+      804
+     ],
+     383.673
+    ],
+    [
+     [
+      1093,
+      148
+     ],
+     356.027
+    ],
+    [
+     [
+      1947,
+      106
+     ],
+     253.526
+    ],
+    [
+     [
+      1632,
+      363
+     ],
+     196.671
+    ]
+   ]
+  ],
+  "heart": [
+   [
+    [
+     1717,
+     873
+    ],
+    816.69059
+   ],
+   [
+    [
+     760,
+     645
+    ],
+    508.44998
+   ],
+   [
+    [
+     1523,
+     106
+    ],
+    728.3888
+   ],
+   [
+    [
+     1629,
+     785
+    ],
+    433.126
+   ],
+   [
+    [
+     1569,
+     654
+    ],
+    326.252
+   ],
+   [
+    [
+     136,
+     283
+    ],
+    174.06112
+   ],
+   [
+    [
+     401,
+     657
+    ],
+    905.686
+   ],
+   [
+    [
+     660,
+     526
+    ],
+    444.11588
+   ],
+   [
+    [
+     1234,
+     837
+    ],
+    587.94773
+   ],
+   [
+    [
+     1409,
+     804
+    ],
+    383.673
+   ]
+  ]
+ },
+ "redline": {
+  "spread": [
+   [
+    [
+     805,
+     331
+    ]
+   ],
+   [
+    [
+     155,
+     597
+    ],
+    [
+     289,
+     908
+    ],
+    [
+     289,
+     908
+    ],
+    [
+     935,
+     408
+    ]
+   ],
+   [
+    [
+     642,
+     228
+    ],
+    [
+     941,
+     341
+    ],
+    [
+     1815,
+     553
+    ],
+    [
+     110,
+     363
+    ],
+    [
+     1062,
+     582
+    ],
+    [
+     761,
+     83
+    ],
+    [
+     522,
+     371
+    ],
+    [
+     607,
+     200
+    ]
+   ],
+   [
+    [
+     69,
+     129
+    ],
+    [
+     434,
+     705
+    ],
+    [
+     1192,
+     573
+    ],
+    [
+     1889,
+     376
+    ],
+    [
+     1889,
+     376
+    ],
+    [
+     1229,
+     554
+    ],
+    [
+     1412,
+     805
+    ]
+   ],
+   [
+    [
+     956,
+     753
+    ],
+    [
+     1788,
+     310
+    ],
+    [
+     607,
+     756
+    ],
+    [
+     607,
+     756
+    ],
+    [
+     1737,
+     402
+    ],
+    [
+     684,
+     792
+    ],
+    [
+     280,
+     473
+    ],
+    [
+     280,
+     473
+    ],
+    [
+     142,
+     627
+    ],
+    [
+     571,
+     604
+    ]
+   ],
+   [],
+   [
+    [
+     757,
+     253
+    ],
+    [
+     413,
+     418
+    ],
+    [
+     413,
+     418
+    ],
+    [
+     1750,
+     393
+    ],
+    [
+     853,
+     453
+    ],
+    [
+     853,
+     453
+    ],
+    [
+     209,
+     138
+    ]
+   ],
+   [
+    [
+     154,
+     834
+    ],
+    [
+     755,
+     667
+    ],
+    [
+     1525,
+     523
+    ]
+   ],
+   [
+    [
+     1600,
+     661
+    ],
+    [
+     1600,
+     661
+    ],
+    [
+     1567,
+     690
+    ],
+    [
+     1567,
+     690
+    ],
+    [
+     913,
+     398
+    ],
+    [
+     913,
+     398
+    ],
+    [
+     913,
+     398
+    ],
+    [
+     528,
+     744
+    ],
+    [
+     528,
+     744
+    ]
+   ],
+   [
+    [
+     263,
+     568
+    ],
+    [
+     494,
+     81
+    ],
+    [
+     1313,
+     107
+    ],
+    [
+     1364,
+     561
+    ],
+    [
+     822,
+     341
+    ],
+    [
+     1385,
+     768
+    ],
+    [
+     814,
+     121
+    ],
+    [
+     814,
+     121
+    ],
+    [
+     1344,
+     295
+    ],
+    [
+     192,
+     585
+    ],
+    [
+     1720,
+     39
+    ],
+    [
+     957,
+     499
+    ],
+    [
+     1902,
+     674
+    ]
+   ],
+   [
+    [
+     307,
+     589
+    ],
+    [
+     307,
+     589
+    ],
+    [
+     307,
+     589
+    ],
+    [
+     1238,
+     295
+    ],
+    [
+     1238,
+     295
+    ],
+    [
+     1238,
+     295
+    ],
+    [
+     1238,
+     295
+    ],
+    [
+     355,
+     875
+    ],
+    [
+     355,
+     875
+    ],
+    [
+     355,
+     875
+    ]
+   ],
+   [],
+   [],
+   [
+    [
+     235,
+     262
+    ],
+    [
+     235,
+     262
+    ],
+    [
+     235,
+     262
+    ],
+    [
+     235,
+     262
+    ],
+    [
+     235,
+     262
+    ],
+    [
+     235,
+     262
+    ],
+    [
+     15,
+     892
+    ],
+    [
+     15,
+     892
+    ],
+    [
+     15,
+     892
+    ],
+    [
+     15,
+     892
+    ],
+    [
+     15,
+     892
+    ],
+    [
+     15,
+     892
+    ],
+    [
+     15,
+     892
+    ]
+   ],
+   [
+    [
+     509,
+     469
+    ],
+    [
+     1504,
+     217
+    ]
+   ],
+   [
+    [
+     1363,
+     237
+    ],
+    [
+     1074,
+     277
+    ],
+    [
+     1110,
+     29
+    ],
+    [
+     1024,
+     364
+    ],
+    [
+     1987,
+     430
+    ],
+    [
+     1382,
+     866
+    ],
+    [
+     1382,
+     866
+    ],
+    [
+     1438,
+     343
+    ],
+    [
+     1111,
+     845
+    ],
+    [
+     1761,
+     645
+    ],
+    [
+     115,
+     432
+    ]
+   ],
+   [
+    [
+     1023,
+     531
+    ],
+    [
+     349,
+     609
+    ],
+    [
+     1791,
+     554
+    ],
+    [
+     656,
+     581
+    ]
+   ],
+   [
+    [
+     619,
+     616
+    ],
+    [
+     875,
+     77
+    ],
+    [
+     1365,
+     10
+    ],
+    [
+     85,
+     343
+    ]
+   ],
+   [
+    [
+     1516,
+     734
+    ],
+    [
+     1516,
+     734
+    ],
+    [
+     1434,
+     282
+    ],
+    [
+     1434,
+     282
+    ],
+    [
+     1434,
+     282
+    ],
+    [
+     436,
+     797
+    ],
+    [
+     436,
+     797
+    ],
+    [
+     436,
+     797
+    ],
+    [
+     91,
+     227
+    ],
+    [
+     91,
+     227
+    ]
+   ],
+   [
+    [
+     1322,
+     800
+    ],
+    [
+     415,
+     128
+    ]
+   ]
+  ]
+ },
+ "roles": {
+  "grouped": [
+   [
+    1,
+    2
+   ],
+   [
+    1,
+    2
+   ],
+   [
+    1,
+    2
+   ],
+   [
+    3,
+    4
+   ],
+   [
+    3,
+    4
+   ],
+   [
+    3,
+    4
+   ]
+  ],
+  "is_breaker": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "label": [
+   "troop heroic spell",
+   "troop rage spell",
+   "troop root rider",
+   "spell heroic spell",
+   "single witch",
+   "troop jump spell",
+   "troop minion",
+   "spell yeti",
+   "spell super barbarian",
+   "spell archer",
+   "spell root rider",
+   "spell giant wizard squad"
+  ],
+  "spell_role": [
+   "heroic",
+   "push",
+   null,
+   "heroic",
+   null,
+   "jump",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null
+  ],
+  "troop_order": [
+   700,
+   1100,
+   0,
+   100,
+   200,
+   300,
+   500,
+   800,
+   1000,
+   400,
+   600,
+   900
+  ],
+  "troop_rank": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   2,
+   2,
+   2,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "search": {
+  "closeness": [
+   1.53032,
+   0.81258,
+   0.80215,
+   1.45659,
+   3.85367,
+   3.13474,
+   1.83391,
+   3.00377,
+   0.48464,
+   1.19361,
+   2.60181,
+   1.77001,
+   1.76551,
+   3.13935,
+   2.16213,
+   2.409,
+   2.89915,
+   0.83383,
+   1.35004,
+   0.96242,
+   2.29549,
+   1.21887,
+   1.20322,
+   2.18488,
+   5.7805,
+   4.70212,
+   2.75087,
+   1.969,
+   0.72696,
+   1.79042,
+   3.90272,
+   2.65502,
+   2.64827,
+   4.70902,
+   3.2432,
+   0.955,
+   4.34872,
+   1.25075,
+   2.02506,
+   1.44363
+  ],
+  "eased": [
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 0,
+    "min_elixir": 300000,
+    "min_gold": 300000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 0,
+    "min_elixir": 300000,
+    "min_gold": 300000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 0,
+    "min_elixir": 300000,
+    "min_gold": 300000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 0,
+    "min_elixir": 300000,
+    "min_gold": 300000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 0,
+    "min_elixir": 300000,
+    "min_gold": 300000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 0,
+    "min_elixir": 300000,
+    "min_gold": 300000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 1000,
+    "min_elixir": 200000,
+    "min_gold": 200000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 1000,
+    "min_elixir": 200000,
+    "min_gold": 200000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 1000,
+    "min_elixir": 200000,
+    "min_gold": 200000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 1000,
+    "min_elixir": 200000,
+    "min_gold": 200000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 1000,
+    "min_elixir": 200000,
+    "min_gold": 200000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   },
+   {
+    "lower_after": 0,
+    "lower_by": 0.1,
+    "maintain_only": false,
+    "match_any": false,
+    "max_searches": 150,
+    "min_dark": 1000,
+    "min_elixir": 200000,
+    "min_gold": 200000,
+    "min_loot_reach": 0.0,
+    "min_own_gold_share": 0.01,
+    "minimums_by_hand": false,
+    "next_delay": 2.5,
+    "settle_reads": 4,
+    "sound_on_match": false
+   }
+  ],
+  "full_by_amount": [
+   [
+    "elixir"
+   ],
+   [
+    "dark"
+   ],
+   [
+    "elixir"
+   ],
+   [],
+   [
+    "elixir",
+    "gold"
+   ],
+   [
+    "dark",
+    "elixir"
+   ],
+   [
+    "dark",
+    "elixir"
+   ],
+   [
+    "elixir"
+   ],
+   [],
+   [
+    "dark"
+   ],
+   [
+    "elixir"
+   ],
+   [
+    "dark"
+   ],
+   [
+    "dark",
+    "gold"
+   ],
+   [
+    "elixir"
+   ],
+   [],
+   [
+    "gold"
+   ],
+   [
+    "elixir"
+   ],
+   [],
+   [
+    "dark"
+   ],
+   []
+  ],
+  "is_worth_attacking": [
+   true,
+   false,
+   false,
+   true,
+   true,
+   true,
+   true,
+   true,
+   false,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   false,
+   true,
+   false,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   false,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   false,
+   true,
+   true,
+   true,
+   true
+  ],
+  "loot_value": [
+   2378257,
+   1748782,
+   2303051,
+   1595513,
+   3475423,
+   3493714,
+   3079500,
+   2554768,
+   1386597,
+   2036533,
+   2897882,
+   2406555,
+   3066347,
+   3050304,
+   1742801,
+   1877546,
+   2712640,
+   1434380,
+   2823213,
+   1524048,
+   2378257,
+   1748782,
+   2303051,
+   1595513,
+   3475423,
+   3493714,
+   3079500,
+   2554768,
+   1386597,
+   2036533,
+   2897882,
+   2406555,
+   3066347,
+   3050304,
+   1742801,
+   1877546,
+   2712640,
+   1434380,
+   2823213,
+   1524048,
+   2378257,
+   1748782,
+   2303051,
+   1595513,
+   3475423,
+   3493714,
+   3079500,
+   2554768,
+   1386597,
+   2036533,
+   2897882,
+   2406555,
+   3066347,
+   3050304,
+   1742801,
+   1877546,
+   2712640,
+   1434380,
+   2823213,
+   1524048
+  ],
+  "unboosted": [
+   {
+    "dark": 8575,
+    "elixir": 1061660,
+    "gold": 459097
+   },
+   {
+    "dark": 12554,
+    "elixir": 249609,
+    "gold": 243773
+   },
+   {
+    "dark": 3344,
+    "elixir": 696753,
+    "gold": 120322
+   },
+   {
+    "dark": 860,
+    "elixir": 145658,
+    "gold": 300112
+   },
+   {
+    "dark": 1874,
+    "elixir": 231220,
+    "gold": 276384
+   },
+   {
+    "dark": 11270,
+    "elixir": 1426291,
+    "gold": 940423
+   },
+   {
+    "dark": 13379,
+    "elixir": 1191426,
+    "gold": 550174
+   },
+   {
+    "dark": 984,
+    "elixir": 728368,
+    "gold": 450565
+   },
+   {
+    "dark": 3125,
+    "elixir": 101168,
+    "gold": 48464
+   },
+   {
+    "dark": 2538,
+    "elixir": 81830,
+    "gold": 71616
+   },
+   {
+    "dark": 9397,
+    "elixir": 1177638,
+    "gold": 780544
+   },
+   {
+    "dark": 10363,
+    "elixir": 839252,
+    "gold": 531003
+   },
+   {
+    "dark": 5314,
+    "elixir": 264827,
+    "gold": 736896
+   },
+   {
+    "dark": 2680,
+    "elixir": 434800,
+    "gold": 313934
+   },
+   {
+    "dark": 859,
+    "elixir": 132872,
+    "gold": 129728
+   },
+   {
+    "dark": 955,
+    "elixir": 722700,
+    "gold": 1059346
+   },
+   {
+    "dark": 6287,
+    "elixir": 1214195,
+    "gold": 869745
+   },
+   {
+    "dark": 4089,
+    "elixir": 183165,
+    "gold": 125075
+   },
+   {
+    "dark": 4868,
+    "elixir": 135003,
+    "gold": 319267
+   },
+   {
+    "dark": 753,
+    "elixir": 57745,
+    "gold": 171764
+   }
+  ]
+ },
+ "text": {
+  "digit_groups": [
+   null,
+   null,
+   null,
+   null,
+   [
+    5
+   ],
+   [
+    2,
+    3
+   ],
+   [
+    2
+   ],
+   [
+    1
+   ],
+   [
+    1
+   ],
+   null,
+   [
+    1
+   ],
+   [
+    1
+   ],
+   null,
+   [
+    5
+   ],
+   null,
+   [
+    2
+   ],
+   [
+    1
+   ],
+   [
+    2,
+    3,
+    3
+   ],
+   [
+    1
+   ],
+   [
+    2
+   ],
+   [
+    6
+   ],
+   null,
+   null,
+   null,
+   [
+    3
+   ]
+  ]
+ },
+ "timings": {
+  "cost": [
+   "no time",
+   "+400 ms",
+   "+1.0 s",
+   "+59 s",
+   "+1 min",
+   "+1 min 1 s",
+   "+59 min 59 s",
+   "+60 min",
+   "+122 min 2 s",
+   "+1440 min",
+   "+1022 min 29 s"
+  ],
+  "duration": [
+   "0.0 s",
+   "0.4 s",
+   "1.0 s",
+   "59 s",
+   "1 min",
+   "1 min 1 s",
+   "59 min 59 s",
+   "60 min",
+   "122 min 2 s",
+   "1440 min",
+   "1022 min 29 s"
+  ]
+ }
+}

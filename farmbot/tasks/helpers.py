@@ -16,11 +16,21 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
 
+if TYPE_CHECKING:
+    from farmbot.vision import Match
+
 log = logging.getLogger(__name__)
+
+# Timings, in seconds.
+WINDOW_TIMEOUT = 4  # for the helper's window, then the assign window, to open
+TICK_WAIT = 0.6  # after ticking the keep-assigned box
+CONFIRM_WAIT = 1.5  # after Confirm
+CLOSE_WAIT = 0.8  # after closing a window
 
 
 @dataclass(frozen=True)
@@ -42,10 +52,11 @@ WINDOW_CLOSE = Rect(880, 90, 297, 130)  # the helper and confirm windows' Xs (no
 
 
 def needed(helper: Helper = APPRENTICE) -> tuple[str, ...]:
+    """The pictures ``helper`` needs taught."""
     return (helper.face, helper.title) + SHARED
 
 
-def idle_bubble(game: Game, helper: Helper = APPRENTICE):
+def idle_bubble(game: Game, helper: Helper = APPRENTICE) -> Match | None:
     """The helper's "Available" bubble (a match to tap), if he's idle."""
     faces = game.find_all(helper.face)
     for word in game.find_all(T.HELPER_AVAILABLE):
@@ -66,7 +77,7 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
     if bubble is None:
         return False
     game.tap_match(bubble)
-    if game.wait_for(helper.title, 4) is None:
+    if game.wait_for(helper.title, WINDOW_TIMEOUT) is None:
         log.info("%s: his window didn't open", helper.name)
         return False
     done = False
@@ -77,16 +88,16 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
             log.info("%s: idle, but nothing under way to put him on", helper.name)
             return False
         game.tap_match(min(rows, key=lambda m: m.y))  # the top row: the most time left
-        confirm = game.wait_for(T.HELPER_CONFIRM, 4)
+        confirm = game.wait_for(T.HELPER_CONFIRM, WINDOW_TIMEOUT)
         if confirm is None:
             log.info("%s: the assign window didn't open", helper.name)
             return False
         box = game.find(T.HELPER_KEEP)
         if box is not None:  # (unticked: ticked, so he stays on it each time he's ready)
             game.tap_match(box)
-            game.wait(0.6)
+            game.wait(TICK_WAIT)
         game.tap_match(confirm)
-        game.wait(1.5)
+        game.wait(CONFIRM_WAIT)
         game.refresh()
         done = game.find(T.HELPER_CONFIRM) is None and idle_bubble(game, helper) is None
         if done:
@@ -99,12 +110,15 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
             game.refresh()
             if not game.click(T.CLOSE, region=WINDOW_CLOSE):
                 break
-            game.wait(0.8)
+            game.wait(CLOSE_WAIT)
 
 
-def idle_apprentice(game: Game):
+def idle_apprentice(game: Game) -> Match | None:
+    """The apprentice builder's "Available" bubble, if he's idle."""
     return idle_bubble(game, APPRENTICE)
 
 
 def assign_apprentice(game: Game) -> bool:
+    """Puts an idle apprentice builder to work (see
+    ``assign_helper``). True if he was."""
     return assign_helper(game, APPRENTICE)

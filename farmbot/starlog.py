@@ -22,8 +22,13 @@ import logging
 import math
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from farmbot.config import Config
+
+if TYPE_CHECKING:
+    from farmbot.game import Game
+    from farmbot.geometry import Point
 
 log = logging.getLogger(__name__)
 
@@ -35,18 +40,23 @@ CORE = 0.4  # of the base's half-width: Air Defenses nearer the centre than this
 
 
 def path(cfg: Config) -> Path | None:
+    """The star battles' CSV, beside the attack history (None without one)."""
     history = cfg.bot.history
     return Path(history).with_name(NAME) if history else None
 
 
 def footprint(outline: list, width: int) -> str:
+    """"wide" or "compact": how much of the screen's ``width`` the base's
+    ``outline`` spans ("" if unknown)."""
     if not outline or not width:
         return ""
     xs = [p[0] for p in outline]
     return "wide" if (max(xs) - min(xs)) / width > WIDE else "compact"
 
 
-def ad_layout(air_defenses: list, center, outline: list) -> str:
+def ad_layout(air_defenses: list, center: Point | None, outline: list) -> str:
+    """"core" or "spread": how near the base's ``center`` its Air Defenses
+    sit on average ("" if unknown)."""
     if not air_defenses or center is None or not outline:
         return ""
     xs = [p[0] for p in outline]
@@ -55,7 +65,7 @@ def ad_layout(air_defenses: list, center, outline: list) -> str:
     return "core" if mean / half < CORE else "spread"
 
 
-def row(game, mode: str, note: str = "") -> dict:
+def row(game: Game, mode: str, note: str = "") -> dict:
     """What's known of the battle just fought (see ``attack.attack``)."""
     plan = dict(getattr(game, "star_plan", None) or {})
     found = getattr(game, "last_result", None)
@@ -82,7 +92,7 @@ def row(game, mode: str, note: str = "") -> dict:
     }
 
 
-def record(game, cfg: Config, mode: str, note: str = "") -> dict | None:
+def record(game: Game, cfg: Config, mode: str, note: str = "") -> dict | None:
     """Append the battle just fought to star_battles.csv. Never fails the
     battle: a file that can't be written is only logged."""
     try:

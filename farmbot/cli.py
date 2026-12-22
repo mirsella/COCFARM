@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from farmbot import bluestacks, catalog, imagefile, text
+from farmbot import bluestacks, catalog, imagefile, platform, text
 from farmbot.accounts import load_active
 from farmbot.bot import Bot
 from farmbot.config import EMULATORS, Config, ensure_config
@@ -36,7 +36,7 @@ def _device(args: argparse.Namespace, cfg: Config, retry: bool = False) -> AdbDe
     """The device; with ``retry``, an emulator that doesn't answer is restarted (see open_device_retrying)."""
     if args.serial:  # an explicit address always wins
         cfg.device.mode, cfg.device.serial = "manual", args.serial
-    return (bluestacks.open_device_retrying if retry else bluestacks.open_device)(cfg.device)
+    return platform.open_device(cfg.device, retry=retry)
 
 
 def _screen(args: argparse.Namespace, cfg: Config) -> np.ndarray:
@@ -186,14 +186,20 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_gui(args: argparse.Namespace) -> int:
-    if args.start:
-        from farmbot.gui_wake import hand_over_start
+    from farmbot.gui_wake import bring_up_open, hand_over_start
 
+    if args.start:
         if hand_over_start():  # a COCFARM is open: it starts instead
             return 0
-    from farmbot import splash  # Qt is only needed here
+    elif bring_up_open(Path(args.config or "farmbot.toml").resolve().parent):
+        return 0  # COCFARM is open on these settings already: shown instead of a second one
+    from farmbot import recovery, splash  # Qt is only needed here
 
     splash.show()  # while the rest loads
+    if recovery.begin():  # this version's last start never reached the window (a crash or a hang)
+        code = recovery.offer("COCFARM didn't finish starting last time.", stale=True)
+        if code is not None:
+            return code
     from farmbot import installed
     from farmbot.gui import run_gui
 
@@ -300,7 +306,7 @@ class _DailyLog(TimedRotatingFileHandler):
         try:
             super().rotate(source, dest)
         except OSError:
-            pass
+            pass  # (not logged: this runs inside the log's own handler, and a line here would come back to it)
 
 
 def _farm_tag(record: logging.LogRecord) -> bool:

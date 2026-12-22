@@ -160,6 +160,8 @@ def base_outline(screen: np.ndarray, cfg: ZoneConfig) -> tuple[np.ndarray, float
 
 
 def detect(screen: np.ndarray, cfg: ZoneConfig) -> RedLine | None:
+    """The red line around the base on ``screen``: the ring troops can be
+    dropped outside of. None when the base's buildings can't be found."""
     blocked = open_ground(screen, cfg)
     outline = base_outline(screen, cfg)
     if unknown_ground(blocked):
@@ -242,6 +244,9 @@ def detect_busy(screen: np.ndarray, cfg: ZoneConfig) -> RedLine | None:
     return _ring(screen, hull, cfg.offset_px * BUSY_OFFSET, cfg, None, 0.0)
 
 
+EDGE = 3  # px: ring points this near the screen's edge are where the screen cut the ring off
+
+
 def _ring(screen: np.ndarray, hull: np.ndarray, offset: float, cfg: ZoneConfig, blocked: np.ndarray | None,
           most: float) -> RedLine:
     """Points on ``hull`` pushed ``offset`` out (px on a screen 860 wide),
@@ -262,8 +267,8 @@ def _ring(screen: np.ndarray, hull: np.ndarray, offset: float, cfg: ZoneConfig, 
 
     sides: dict[str, list[tuple[float, Point]]] = {s: [] for s in SIDE_ANGLES}
     for x, y in outline[::cfg.step_px]:
-        if not (0 <= x < w and 0 <= y < h) or not allowed[y, x]:
-            continue
+        if not (EDGE <= x < w - EDGE and EDGE <= y < h - EDGE) or not allowed[y, x]:
+            continue  # (on the screen's edge: where the ring runs off the screen, not a point of it)
         if blocked is not None and blocked[y, x] > most:
             continue
         angle = float(np.degrees(np.arctan2(y - cy, x - cx)))

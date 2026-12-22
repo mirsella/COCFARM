@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from farmbot import imagefile
+from farmbot import imagefile, roles
 from farmbot.game import T
 from farmbot.vision import TemplateLibrary
 
@@ -28,6 +28,8 @@ class Picture:
     folder: bool = False  # a directory of several pictures (one per variant)
 
     def file_for(self, root: Path, variant: str = "") -> Path:
+        """Where this picture's file is under ``root`` (one of its looks,
+        ``variant``, for a folder of looks)."""
         if self.folder:
             return root / self.name / f"{variant or 'picture'}.png"
         return root / f"{self.name}.png"
@@ -37,16 +39,31 @@ QUICK_EXIT = "Leaving battles without restarting the game"
 SNACKS = "Using snacks and potions"
 BAT_SPELLS = "Casting only Bat Spells"
 QUAKES = "Casting Earthquake Spells"
+TOTEMS = "Casting Totem Spells with the troops"
 WARDEN_SIDE = "Putting the Grand Warden with the most troops"
 HERO_WALK = "Queen and Champion walks"
+REVIVE = "Reviving the heroes you pick"
 SUPER_TROOPS = "Activating super troops"
 CAPITAL = "Clan Capital raids"
 CLAN_GAMES = "Clan Games"
 STAR_PLANS = "War and ranked attacks planned by army and base"
+UNIT_ROLES = "Troops and spells by role"
 WAR = "Clan war attacks"
 APPRENTICE = "Putting the Builder's Apprentice to work"
 LAB_ASSISTANT = "Putting the Lab Assistant to work"
 TREASURY = "Collecting the Clan Castle treasury"
+ARMY_SHARING = "Sharing and building armies"
+
+
+def _ordinary_obstacle_pictures(kind: str, label: str, plural: str) -> tuple[Picture, Picture]:
+    feature = f"Removing ordinary {plural}"
+    return (
+        Picture(f"obstacles/map/{kind}", f"Ordinary Home {label}",
+                f"On the Home map, crop an ordinary {label}.", feature, folder=True),
+        Picture(f"obstacles/title/{kind}", f"Selected {label} title",
+                f"Select an ordinary {label} and crop its full title.", feature),
+    )
+
 
 PICTURES: list[Picture] = [
     # Attacking: without these the bot cannot get into or out of a battle.
@@ -58,13 +75,23 @@ PICTURES: list[Picture] = [
             "Bat Spell card (not its count or level).", BAT_SPELLS),
     Picture(T.EARTHQUAKE_SPELL_CARD, "Earthquake Spell card", "Troop bar during a battle: the cracked ground "
             "on the Earthquake Spell card (not its count or level).", QUAKES),
+    Picture(T.TOTEM_SPELL_CARD, "Totem Spell card", "Troop bar during a battle: the bottle with the orange "
+            "lid on the Totem Spell card (not its count or level).", TOTEMS),
     Picture(T.WARDEN_CARD, "Grand Warden card", "Troop bar during a battle: the Grand Warden's face on his "
             "card: just his mouth and beard (not his level, the equipment icon in the corner or the green "
             "button).", WARDEN_SIDE),
+    Picture(T.WARDEN_GROUND, "Grand Warden walks", "During a battle, the green button on the Grand Warden's "
+            "card opens a picker of two Wardens: the boot at the bottom right of the one who walks.", WARDEN_SIDE),
+    Picture(T.WARDEN_AIR, "Grand Warden flies", "The same picker: the cloud at the bottom right of the "
+            "Warden who flies.", WARDEN_SIDE),
     Picture(T.QUEEN_CARD, "Archer Queen card", "Troop bar during a battle: the Archer Queen's face on her "
             "card, eyes to chin (not her level or the pet in the corner).", HERO_WALK),
     Picture(T.CHAMPION_CARD, "Royal Champion card", "Troop bar during a battle: the Royal Champion's face on "
             "her card, eyes to chin (not her level or the pet in the corner).", HERO_WALK),
+    *(Picture(f"{roles.HERO_DIR}/{hero}", f"{title} card (Revive)", f"Troop bar during a battle: the {title}'s "
+              "card, the picture only (not the level, the health bar above it or the icons in its corners).", REVIVE)
+      for hero, title in (("king", "Barbarian King"), ("queen", "Archer Queen"), ("warden", "Grand Warden"),
+                          ("champion", "Royal Champion"), ("prince", "Minion Prince"), ("duke", "Dragon Duke"))),
     Picture(T.HEALER_CARD, "Healer card", "Troop bar during a battle: the Healer on her card: its lower half, "
             "below the \"xN\" count (the count changes) and above the level.", HERO_WALK),
     Picture(T.INVISIBILITY_SPELL_CARD, "Invisibility Spell card", "Troop bar during a battle: the bottle on the "
@@ -79,6 +106,11 @@ PICTURES: list[Picture] = [
             "card: its lower half, below the \"xN\" count and above the level; one picture per troop. "
             "With a ground army, the heroes and siege go in first in war and ranked attacks, to open the "
             "way.", STAR_PLANS, folder=True),
+    Picture(T.UNIT_CARDS, "Troop and spell cards", "Troop bar during a battle: the picture on a troop's or "
+            "spell's card, below the \"xN\" count and above the level (the whole card's picture), saved under the "
+            "unit's name (giant, wall_breaker, rage_spell, healing_spell...). Tanks go first, Wall Breakers in "
+            "groups, ranged troops last; Rage goes with the troops, a Heal, Freeze or Poison later.",
+            UNIT_ROLES, folder=True),
     Picture(T.LURE_CARDS, "Lure troop card", "Troop bar during a battle: the picture of a cheap troop's card "
             "(a Barbarian, say). In war and ranked attacks one goes in first, by the Clan Castle, to pull out "
             "its troops.", STAR_PLANS, folder=True),
@@ -123,12 +155,24 @@ PICTURES: list[Picture] = [
             "Collecting the loot cart"),
     Picture(T.LOOT_CART_COLLECT, "Loot cart Collect", "After tapping the loot cart: the word \"Collect\" on "
             "the button under it.", "Collecting the loot cart", folder=True),
+    Picture(T.CRAFT_STATION, "Crafting Station", "Home village, zoomed out: the anvil without its floating label "
+            "or the grass around it.", "Craft Event", folder=True),
+    Picture(T.CRAFT_EVENT, "Craft Event title", "Orders board: the words \"Craft Event\" in its upper left.",
+            "Craft Event"),
+    Picture(T.CRAFT_ORDER, "Free Craft button", "Orders board: the word \"Craft\" and its arrow on a free order's "
+            "green button (not the gold one with a lock).", "Craft Event"),
+    Picture(T.CRAFT_FULL, "Full material", "Orders board: the red \"!\" by a material's count once it's full.",
+            "Craft Event"),
     Picture(T.SNACK_BOX, "Snack box", "Home village: the box left of Build (snacks and potions), without "
             "the red number on its corner.", SNACKS, folder=True),
     Picture(T.SNACK_USE, "Snack Use ribbon", "After tapping the snack box: the green \"Use\" ribbon over a "
             "snack that can be used.", SNACKS, folder=True),
     Picture(T.SNACK_USE_WINDOW, "Snack window Use", "After tapping a snack with a green ribbon: the word "
             "\"Use\" on the big green button in its window.", SNACKS, folder=True),
+    Picture(T.SNACK_CONFIRM_TITLE, "Use Magic Snack?", "After a snack window's Use, when the game asks again "
+            "(a Star Bonus Snack with a Star Bonus to collect): the title \"Use Magic Snack?\".", SNACKS, folder=True),
+    Picture(T.SNACK_CONFIRM_USE, "Use Magic Snack? Use", "The \"Use Magic Snack?\" question: the word \"Use\" "
+            "on its green button, beside Cancel.", SNACKS, folder=True),
     Picture(T.CASTLE_LABEL, "Clan Castle label", "Home village, nothing selected: the white word \"Full!\" or "
             "\"Request\" over your Clan Castle, tight around the word. The castle is found by it, in any clan.",
             TREASURY, folder=True),
@@ -171,6 +215,8 @@ PICTURES: list[Picture] = [
             "Storage size"),
     Picture(T.STAR_BONUS_CLAIM, "Claim (Star Bonus)", "The \"Star Bonus received!\" window after the day's "
             "fifth star: the word \"Claim\" on its green button.", "Earning the Star Bonus"),
+    Picture(T.DAILY_REWARD_CLAIM, "Claim (Daily Reward)", "The \"Daily Reward!\" window when the game loads: "
+            "the word \"Claim\" on today's green button.", "Closing notices"),
     Picture(T.STAR_BONUS_DONE, "Star Bonus received", "The home village once the day's Star Bonus is received: "
             "the green check on the Battle button.", "Earning the Star Bonus"),
     Picture(T.STAR_BONUS, "Star Bonus star", "The home village: one star of the five in the strip above the "
@@ -194,6 +240,10 @@ PICTURES: list[Picture] = [
             "in JSON format\".", "Reading the village data"),
     Picture(T.EXPORT_COPY, "Copy (Data Export)", "The same row: the word \"Copy\" on its green button.",
             "Reading the village data"),
+    Picture(T.SWITCH_ACCOUNT, "Switch account", "The Settings tab: the blue button with two round arrows, "
+            "beside Supercell ID's \"Open\".", "Switching accounts when full"),
+    Picture(T.SWITCH_CLOSE, "Close (Switch ID)", "The list of accounts that button opens: the white X at its "
+            "top left.", "Switching accounts when full"),
     Picture(T.BB_BATTLE_STARTS, "Battle starts in", "Builder battle, top: \"Battle starts in:\".", "Builder base"),
     Picture(T.BB_BATTLE_ENDS, "Battle ends in", "Builder battle, top: \"Battle ends in:\".", "Builder base"),
     Picture(T.BB_RETURN_HOME, "Return Home (builder)", "Builder battle result: the words \"Return Home\".",
@@ -216,6 +266,9 @@ PICTURES: list[Picture] = [
             "elixir collector (the elixir cart shows the same).", "Builder base"),
     Picture(T.BB_COLLECT_GEMS, "Builder gem bubble", "Builder base: the green gem bubble over a full gem mine.",
             "Builder base"),
+    Picture(T.BB_CART_WORLD, "Elixir Cart", "Builder base on a phone: the Elixir Cart by the dock.", "Builder base",
+            folder=True),
+    Picture(T.BB_CART_TITLE, "Elixir Cart window", "Elixir Cart window: its title, \"Elixir Cart\".", "Builder base"),
     Picture(T.BB_CART_COLLECT, "Elixir Cart Collect", "Elixir Cart window: the word \"Collect\".", "Builder base"),
     Picture(T.BB_CLOCK_READY, "Clock Tower ready", "Builder base: the clock bubble over the Clock Tower.",
             "Builder base"),
@@ -316,6 +369,18 @@ PICTURES: list[Picture] = [
             "castle with the \"+\" bubble on the green button.", "Emptying the Clan Castle"),
     Picture(T.REMOVE_TROOPS, "Remove troops?", "After tapping that bin: the title \"Remove troops?\".",
             "Emptying the Clan Castle"),
+    Picture(T.CASTLE_EMPTY, "Castle row: Tap to edit", "Edit Army window, with the Clan Castle empty and no "
+            "request open: the faint \"Tap to edit\" in the middle of its row. (With a request open the row "
+            "shows what it asks for instead, and the castle can't be emptied.)", "Emptying the Clan Castle"),
+    Picture(T.REQUEST_TRASH, "Own request's bin", "Clan chat, on a request of your own that's still open: the "
+            "small white bin at the bubble's top right (it deletes the request).", "Emptying the Clan Castle"),
+    Picture(T.ARMY_CARDS, "Army cards", "Edit Army window: a unit's card in the troop, spell or siege picker "
+            "(tap a row's empty part), or a hero's card at the top of its Select Hero window (tap the hero): "
+            "the middle of the card's picture, without the count, level, housing space or \"i\". Save it under "
+            "the unit's name, e.g. barch_squad or totem_spell.", ARMY_SHARING, folder=True),
+    Picture(T.ARMY_BIN, "Army row bin", "Edit Army window, with troops, spells or siege machines in the army: the "
+            "bin at the right end of that row's \"n/m\" line (not the Clan Castle's, under them).", ARMY_SHARING,
+            folder=True),
     Picture(T.CAPITAL_BADGE, "Raid badge", "Home village, over the capital airship: the sword on the red badge "
             "(raids left; a gold sword for the bonus raid).", CAPITAL, folder=True),
     Picture(T.CAPITAL_COLLAPSE, "Fold event buttons", "Home village, bottom: the \"<\" at the end of the event "
@@ -344,6 +409,11 @@ PICTURES: list[Picture] = [
             "(the count changes).",
             CAPITAL),
     Picture(T.CAPITAL_RESULT_MAP, "Raid result: Map", "Raid result screen: the word \"Map\".", CAPITAL),
+    Picture(T.CAPITAL_EDIT_ARMY, "Edit army", "Attack Now window of a raid district: the \"Edit army\" button.", CAPITAL),
+    Picture(T.CAPITAL_ARMY_EDITOR, "Change Capital Army", "Army editor (Attack Now, Edit army): its title.", CAPITAL),
+    Picture(T.CAPITAL_ARMY_TRASH, "Empty the army", "Army editor: the bin that empties the army.", CAPITAL),
+    Picture(T.CAPITAL_ARMY_SAVE, "Save the army", "Army editor: the \"Save\" button.", CAPITAL),
+    Picture(T.CAPITAL_ARMY_CANCEL, "Cancel the army", "Army editor: the \"Cancel\" button.", CAPITAL),
     Picture(T.CG_ICON, "Clan Games button", "Home village, bottom: the bearded builder among the event buttons.",
             CLAN_GAMES),
     Picture(T.CG_UNFOLD, "Unfold event buttons", "Home village, bottom (event buttons folded): the \">\" after "
@@ -400,11 +470,38 @@ PICTURES: list[Picture] = [
             "dialog.", "Closing the rate-the-game dialog"),
     Picture(T.MAINTENANCE, "Maintenance break", "The yellow \"Maintenance break\" banner at the top of the "
             "news screen the game shows during a maintenance break.", "Stopping during a maintenance break"),
+    # Removing Home obstacles (each kind turned on in its setting).
+    Picture("obstacles/map/gem_box", "Home Gem Box", "On the Home map, crop the Gem Box.", "Removing Gem Boxes",
+            folder=True),
+    Picture("obstacles/title/gem_box", "Selected Gem Box title", "Select a Gem Box and crop its title.",
+            "Removing Gem Boxes"),
+    *_ordinary_obstacle_pictures("stone", "Stone", "Stones"),
+    *_ordinary_obstacle_pictures("tree", "Tree", "Trees"),
+    *_ordinary_obstacle_pictures("bush", "Bush", "Bushes"),
+    *_ordinary_obstacle_pictures("trunk", "Trunk", "Trunks"),
+    *_ordinary_obstacle_pictures("mushroom", "Mushroom", "Mushrooms"),
+    Picture("obstacles/remove", "Remove button", "Crop the Remove button on the selected obstacle panel.",
+            "Removing obstacles"),
+    Picture("obstacles/elixir", "Elixir removal cost icon", "Crop the elixir icon beneath the removal price.",
+            "Removing obstacles"),
+    Picture("obstacles/gold", "Gold removal cost icon", "Crop the gold icon beneath an obstacle removal price.",
+            "Removing obstacles"),
+    # Removing builder base obstacles.
+    Picture("builder/obstacles/map", "Builder base obstacles",
+            "On either builder base (camera at the map's edge), crop a tree, Grove, Trunk, Tree Stump, root or pond.",
+            "Removing builder base obstacles", folder=True),
+    Picture("builder/obstacles/elixir", "Builder base elixir removal icon",
+            "Builder base: select an obstacle and crop the elixir icon beneath its price.",
+            "Removing builder base obstacles"),
+    Picture("builder/obstacles/gold", "Builder base gold removal icon",
+            "Builder base: select a pond and crop the gold icon beneath its price.",
+            "Removing builder base obstacles"),
 ]
 BY_NAME = {p.name: p for p in PICTURES}
 
 
 def present(library: TemplateLibrary, picture: Picture) -> bool:
+    """Whether the library has ``picture``."""
     return library.has(picture.name)
 
 
@@ -414,6 +511,8 @@ def slow_exit(library: TemplateLibrary) -> bool:
 
 
 def missing(library: TemplateLibrary, required_only: bool = False) -> list[Picture]:
+    """The pictures the library lacks (only the required ones with
+    ``required_only``)."""
     return [p for p in PICTURES if (p.required or not required_only) and not present(library, p)]
 
 
@@ -429,6 +528,8 @@ def lookalike_score(screen: np.ndarray, crop: np.ndarray) -> float:
 
 
 def save_crop(root: Path, picture: Picture, crop: np.ndarray, variant: str = "") -> Path:
+    """Saves ``crop`` as ``picture`` (its look ``variant``) under ``root``.
+    Its path; raises OSError if it couldn't be written."""
     path = picture.file_for(root, variant)
     path.parent.mkdir(parents=True, exist_ok=True)
     if not imagefile.write(str(path), crop):

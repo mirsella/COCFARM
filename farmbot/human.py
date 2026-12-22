@@ -329,10 +329,13 @@ def look_centre(closeness: float, picked: bool) -> float:
 
 
 def look(rng: random.Random, centre: float) -> float:
+    """How long to look at a base this time: about ``centre`` seconds
+    (:func:`look_centre`), varied."""
     return pause(rng, centre, spread=LOOK_SPREAD, shortest=LOOK_SHORTEST)
 
 
 def look_extra(centre: float) -> float:
+    """How long a :func:`look` round ``centre`` lasts, on average."""
     return centre * _factor(LOOK_SPREAD, LOOK_SHORTEST)
 
 
@@ -341,10 +344,13 @@ RESULT_SPREAD, RESULT_SHORTEST = 0.35, 0.5
 
 
 def result_look(rng: random.Random) -> float:
+    """How long to look at the result screen this time: about RESULT_LOOK
+    seconds, varied."""
     return pause(rng, RESULT_LOOK, spread=RESULT_SPREAD, shortest=RESULT_SHORTEST)
 
 
 def result_extra() -> float:
+    """How long a :func:`result_look` lasts, on average."""
     return RESULT_LOOK * _factor(RESULT_SPREAD, RESULT_SHORTEST)
 
 
@@ -353,14 +359,19 @@ END_SHARE = 0.04  # the loot share that ends a battle, give or take
 
 
 def end_wait(rng: random.Random, seconds: float, on: bool = True) -> float:
+    """The no-loot wait before a battle ends: ``seconds`` (as set), varied
+    when ``on``."""
     return seconds * rng.uniform(*END_WAIT) if on else seconds
 
 
 def end_wait_extra(seconds: float) -> float:
+    """What :func:`end_wait` adds to ``seconds``, on average."""
     return seconds * (sum(END_WAIT) / 2 - 1.0)
 
 
 def end_share(rng: random.Random, share: float, on: bool = True) -> float:
+    """The loot share that ends a battle: ``share`` (as set), give or take
+    END_SHARE when ``on``."""
     if not on or share <= 0:
         return share
     return min(1.0, max(0.05, share + rng.uniform(-END_SHARE, END_SHARE)))
@@ -456,6 +467,7 @@ BROWSE_EXTRA = 9.0 / (sum(BROWSE_EVERY) / 2)  # what it adds to a round, on aver
 
 
 def browse_gap(rng: random.Random) -> int:
+    """Rounds until the next look around the game."""
     return rng.randint(*BROWSE_EVERY)
 
 

@@ -1,1 +1,3 @@
 *.bat text eol=crlf
+# Tests are for developers: left out of GitHub's "Source code" downloads (git archive)
+tests/ export-ignore

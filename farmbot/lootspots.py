@@ -26,11 +26,15 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
-from farmbot.geometry import STANDARD_WIDTH, Point, Rect, scaled
+from farmbot.geometry import STANDARD_WIDTH, Point, Rect, middle, scaled
+
+if TYPE_CHECKING:
+    from farmbot.tasks.search import Loot
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +111,7 @@ def find(screen: np.ndarray, outline: list[Point], exclude: list[list[int]] = ()
     return spots
 
 
-def shares(loot) -> dict[str, float]:
+def shares(loot: Loot | None) -> dict[str, float]:
     """How much each kind of spot counts: elixir patches by the base's
     elixir against its gold, buildings taught by picture as they are
     (``loot``: its Available Loot, or None: even)."""
@@ -116,7 +120,7 @@ def shares(loot) -> dict[str, float]:
     return {"elixir": 2 * elixir / total if total > 0 else 1.0, "taught": 1.0}
 
 
-def heart(spots: list[Spot], width: int, loot=None) -> tuple[Point, float] | None:
+def heart(spots: list[Spot], width: int, loot: Loot | None = None) -> tuple[Point, float] | None:
     """Where most loot sits together: the spot with the most weight within
     HEART_REACH of it (each kind weighed by ``shares``), and that weight.
     None when there is no spot."""
@@ -140,7 +144,7 @@ MOST_HEAPS = 4  # troops split between at most this many heaps
 MIN_HEAP = 100.0
 
 
-def heaps(spots: list[Spot], width: int, loot=None) -> list[tuple[Point, float]]:
+def heaps(spots: list[Spot], width: int, loot: Loot | None = None) -> list[tuple[Point, float]]:
     """Where the loot sits, heap by heap, biggest first: the heart, then
     the heart of the spots more than HEART_REACH from it, and so on. Kept:
     those with at least HEAP_SHARE of the biggest one's weight, at most
@@ -161,6 +165,10 @@ def heaps(spots: list[Spot], width: int, loot=None) -> list[tuple[Point, float]]
 
 FRONT_REACH = 80.0  # px on a screen 860 wide: the stretch of a side either way of its point nearest the loot
 
+# "By the base" placement (see :func:`by_layout`).
+ALL_ROUND = 3  # heaps of loot nearest this many sides or more: the loot is all round the base
+CORE = 0.35  # a heap this share of the way out from the base's middle to its edge, or less, is in its core
+
 
 def front(points: list[Point], at: Point, width: int) -> list[Point]:
     """The stretch of a side's deploy ``points`` (in their order) nearest
@@ -179,3 +187,60 @@ def draw(screen: np.ndarray, spots: list[Spot], at: Point | None = None) -> np.n
     if at is not None:
         cv2.drawMarker(out, at, (0, 0, 255), cv2.MARKER_TILTED_CROSS, 30, 3)
     return out
+
+
+@dataclass
+class Layout:
+    """How "By the base" takes this base (see :func:`by_layout`)."""
+    spread: bool  # troops spread round every side, not toward the loot
+    second: str | None  # toward the loot, a second side in on a heap in the core
+    why: str  # for the log
+
+
+def depth(at: Point, center: Point, edge: list[Point]) -> float:
+    """How far out ``at`` sits: 0 in the base's middle, 1 on its edge (the
+    deploy points ``edge``): its distance from the middle over the edge's
+    in that direction, so on any screen and any shape of base."""
+    inward = math.dist(at, center)
+    if not inward:
+        return 0.0
+    bearing = math.atan2(at[1] - center[1], at[0] - center[0])
+
+    def off(p: Point) -> float:
+        turn = math.atan2(p[1] - center[1], p[0] - center[0]) - bearing
+        return abs(math.atan2(math.sin(turn), math.cos(turn)))
+
+    rim = min(edge, key=off)
+    return min(1.0, inward / max(math.dist(rim, center), 1.0))
+
+
+def by_layout(heaps: list[Point], edges: dict[str, list[Point]], sides: list[str]) -> Layout:
+    """How the loot seen sits on the base (``heaps``, biggest first, from
+    :func:`heaps`), and so how troops go in, for the "By the base" placement:
+
+    - heaps nearest ALL_ROUND sides or more (collectors and storages all
+      round it): spread round every side, on all of each, rather than on
+      narrow stretches toward each heap;
+    - the biggest heap in the base's core (CORE): toward it from its two
+      nearest sides, so the troops close in on it rather than cut through
+      the whole base from one;
+    - else (the loot near the edge): toward it, from the side nearest.
+
+    ``sides``: the usable ones (with points); the base's middle is the
+    middle of their points' extent. What's seen is the elixir by
+    its colour and buildings taught by picture, so a base with its gold
+    where no picture finds it is judged by its elixir."""
+    near = {min(sides, key=lambda s: min(math.dist(at, p) for p in edges[s])) for at in heaps}
+    if len(near) >= ALL_ROUND:
+        return Layout(True, None, f"the loot is all round the base (by {len(near)} sides)")
+    biggest = heaps[0]
+    if len(sides) < 2:
+        return Layout(False, None, "only one side to go in from")
+    outline = [p for s in sides for p in edges[s]]  # (not the search outline: a stray point there pulls the middle)
+    center = middle(outline)
+    how_far = depth(biggest, center, outline)
+    if how_far <= CORE:
+        ranked = sorted(sides, key=lambda s: min(math.dist(biggest, p) for p in edges[s]))
+        return Layout(False, ranked[1], f"the biggest heap of loot is in the base's core ({how_far:.0%} of the "
+                                        f"way out)")
+    return Layout(False, None, f"the loot is toward the edge ({how_far:.0%} of the way out)")

@@ -34,6 +34,7 @@ REFERENCE_HEIGHT = 920
 # of the templates; the UI is anchored to the screen edges, so edge-relative
 # coordinates still line up.
 UI_SCALES = [round(0.6 + 0.05 * i, 2) for i in range(19)]  # 0.6 .. 1.5
+WATCH_EVERY = 0.5  # s: in battle, how often a longer wait looks for a reward popup
 CALIBRATE_RETRY = 5.0  # seconds before an anchor that didn't give the UI scale is measured again
 COARSE_MARGIN = 0.1  # how far below the threshold the half-size search may score and still be worth refining
 
@@ -206,9 +207,15 @@ class T:
     BB_COST_ELIXIR = "builder/cost/elixir"
     LOOT_CART = "buttons/loot_cart"  # the "Collect" label over the loot cart
     LOOT_CART_COLLECT = "buttons/loot_cart_collect"  # the Collect button once it is selected
+    CRAFT_STATION = "craft/station"  # directory: the Craft Event's anvil in the village (grass left out)
+    CRAFT_EVENT = "craft/event"  # the Orders board's title, "Craft Event"
+    CRAFT_ORDER = "craft/order"  # a free order's green Craft button: its word and arrow
+    CRAFT_FULL = "craft/full"  # the red "!" by a full material's count on the board
     SNACK_BOX = "buttons/snack_box"  # the box left of Build: snacks and potions (a red number: some waiting)
     SNACK_USE = "buttons/snack_use"  # the green "Use" ribbon over a snack that can be used, in the box's strip
     SNACK_USE_WINDOW = "buttons/snack_use_window"  # the big green Use in a snack's window
+    SNACK_CONFIRM_TITLE = "buttons/snack_confirm_title"  # "Use Magic Snack?": the game asking again after Use
+    SNACK_CONFIRM_USE = "buttons/snack_confirm_use"  # the green Use beside Cancel under that question
     CASTLE_BADGE = "redact/castle_badge"  # your own Clan Castle's clan badge, village zoomed out (personal: kept out of git)
     CASTLE_LABEL = "buttons/castle_label"  # "Full!" or "Request" over the Clan Castle (the same in every clan)
     TREASURY = "buttons/treasury"  # under the selected Clan Castle
@@ -233,6 +240,7 @@ class T:
     MAINTENANCE = "buttons/maintenance"  # the "Maintenance break" banner: the game can't be played meanwhile
     OKAY = "buttons/okay"
     STAR_BONUS_CLAIM = "buttons/star_bonus_claim"  # "Claim" on "Star Bonus received!" (Nov 2026; Okay before)
+    DAILY_REWARD_CLAIM = "buttons/daily_reward_claim"  # "Claim" on "Daily Reward!" (Dec 2026: its X brings it back)
     REMOVE_ADS = "buttons/remove_ads"  # an ad's window, top right: its Okay opens the ad, its small X closes it
     # Clan (optional)
     REQUEST = "buttons/request"
@@ -245,6 +253,8 @@ class T:
     CASTLE_TRASH = "buttons/castle_remove/trash"  # the bin at that row's right (only while the castle holds something)
     CASTLE_REQUEST = "buttons/castle_remove/request"  # the army window's request button, free (a castle, a "+" bubble)
     REMOVE_TROOPS = "buttons/castle_remove/title"  # the bin's question: "Remove troops?" (its Okay removes them)
+    CASTLE_EMPTY = "buttons/castle_remove/tap_to_edit"  # that row's "Tap to edit": the castle holds nothing, none asked for
+    REQUEST_TRASH = "buttons/request_trash"  # the chat: the bin on a request of our own (deletes it, no question)
     DONATE = "buttons/donate"
     CONFIRM = "buttons/confirm"  # "Confirm" on notices such as "The Event has ended"
     GEM = "icons/gem"  # a gem: a Confirm window showing one is never pressed
@@ -266,6 +276,10 @@ class T:
     # The village export (tasks/export.py): profile → Settings → More Settings → Data Export
     SETTINGS_TAB = "buttons/settings_tab"  # directory: the tab picked, or not
     MORE_SETTINGS = "buttons/more_settings"
+    # Switching accounts (tasks/switch_account.py): that Settings tab's round arrows beside Supercell
+    # ID's "Open", and the X at the top left of the Switch ID list it opens
+    SWITCH_ACCOUNT = "buttons/switch_account"
+    SWITCH_CLOSE = "buttons/switch_close"
     DATA_EXPORT = "buttons/data_export"  # "Export Village data in JSON format"
     EXPORT_COPY = "buttons/export_copy"  # its "Copy" (looked for in that row only)
     # Clan Capital raids (Raid Weekends)
@@ -285,6 +299,11 @@ class T:
     CAPITAL_CARD_DIR = "capital/cards"  # capital/cards/<name>.png: the army editor's units, found in the troop bar too
     CAPITAL_BATTLE_HEAL = "capital/battle_heal"  # the heal spell's card in the raid's troop bar
     CAPITAL_RESULT_MAP = "capital/result_map"  # "Map" under a raid's result
+    CAPITAL_EDIT_ARMY = "capital/edit_army"  # "Edit army" in the Attack Now window
+    CAPITAL_ARMY_EDITOR = "capital/army_editor"  # "Change Capital Army", the army editor's title
+    CAPITAL_ARMY_TRASH = "capital/army_trash"  # the editor's bin: empties the army
+    CAPITAL_ARMY_SAVE = "capital/army_save"  # the editor's Save
+    CAPITAL_ARMY_CANCEL = "capital/army_cancel"  # the editor's Cancel: the army as it was
     # Clan Games (tasks/clan_games.py)
     CG_ICON = "clan_games/icon"  # the bearded builder among the event buttons, bottom of the village
     CG_UNFOLD = "clan_games/unfold"  # ">" after the event buttons when they're folded away
@@ -313,7 +332,10 @@ class T:
     WAR_CONFIRM_ATTACK = "war/confirm_attack"  # its green "Attack!"
     BAT_SPELL_CARD = "cards/bat_spell"  # the Bat Spell card's picture in the troop bar
     EARTHQUAKE_SPELL_CARD = "cards/earthquake_spell"  # the Earthquake Spell card's
+    TOTEM_SPELL_CARD = "cards/totem_spell"  # the Totem Spell card's: cast with the troops, to tank for them
     WARDEN_CARD = "cards/grand_warden"  # the Grand Warden card's picture in the troop bar
+    WARDEN_GROUND = "cards/warden_ground"  # his walk/fly picker: the boot on the Warden who walks
+    WARDEN_AIR = "cards/warden_air"  # ...the cloud on the one who flies
     QUEEN_CARD = "cards/archer_queen"  # the Archer Queen card's (her face): she walks first
     CHAMPION_CARD = "cards/royal_champion"  # the Royal Champion card's (her face)
     HEALER_CARD = "cards/healer"  # the Healer card's: they follow the Queen on her walk
@@ -321,12 +343,15 @@ class T:
     ROCKET_SPEAR = "cards/rocket_spear"  # the Rocket Spear over the Royal Champion's card, once she's down
     AIR_CARDS = "cards/air"  # air troops' card pictures (one per troop): the army is an air army
     GROUND_CARDS = "cards/ground"  # ground troops' card pictures: the army is a ground army
+    UNIT_CARDS = "cards/units"  # each troop's and spell's card picture, by name: troops and spells by role
     LURE_CARDS = "cards/lure"  # a cheap troop's card picture: one goes in first to pull out the Clan Castle
     AIR_DEFENSE = "buildings/air_defense"  # an enemy Air Defense, battle view zoomed out (a few turns per level)
     CLAN_CASTLE = "buildings/clan_castle"  # an enemy Clan Castle, battle view zoomed out (one per level)
     LOOT_BUILDINGS = "buildings/loot"  # enemy storages, collectors, drills (any): troops go toward the loot
     DONATE_ITEM_DIR = "donate"  # donate/<unit slug>.png: units in the donate window
     DONATE_WINDOW = "buttons/donate_window"  # the donate window's "Donation Resource" title
+    ARMY_CARDS = "army"  # army/<unit slug>.png: each unit's card art in the army window (My Army, its pickers, heroes' Select Hero)
+    ARMY_BIN = "buttons/army_bin"  # My Army: the bin right of a troop, spell or siege row's label (lit while the row holds something)
     # Digit glyphs (directory, made with ``farmbot learn-digits``)
     LOOT_FONT = "fonts/loot"
 
@@ -378,6 +403,11 @@ SELECTED_TOP = 0.6  # a selected building's buttons show below this share of the
 PAN_LEAST = 0.04
 PAN_SURE = 0.42
 PAN_BACK_MS = 900  # the drag back: slow, so the map doesn't fling on past where it's let go
+ZOOM_SETTLE = 0.5  # after a pinch out, before looking whether the view still moves
+PAN_BACK_SETTLE = 0.6  # after each drag that undoes a pinch that slid the map
+DESELECT_LIST_OPEN = 4  # seconds for the Build list to open, to drop a selected building
+DESELECT_LIST_SETTLE = 0.5  # the Build list open, before closing it
+DESELECT_CLOSE_SETTLE = 0.8  # after each Close, before looking for another window to close
 
 
 def pinch_slid(before: np.ndarray, after: np.ndarray) -> tuple[int, int] | None:
@@ -418,6 +448,7 @@ _find_pool_lock = threading.Lock()
 
 
 def find_pool() -> ThreadPoolExecutor:
+    """The thread pool picture searches share (made on first use)."""
     global _find_pool
     with _find_pool_lock:
         if _find_pool is None:
@@ -435,6 +466,11 @@ class GameNotInFront(RuntimeError):
 
 
 FRONT_CHECK = 3.0  # seconds between checks that the game is still the app in front, before tapping
+PLAY_STORE = "com.android.vending"
+# Google Play's "Update available" screen (the game asks for its update) says one of these, in the
+# languages Play shows: what makes the bot say so, rather than "crashed or closed"
+UPDATE_WORDS = ("update", "actualiz", "atualiz", "mettre à jour", "mise à jour", "aktualisier", "aggiorn",
+                "güncelle", "обнов", "оновл", "aktualiz", "bijwerk", "perbarui", "cập nhật", "更新", "업데이트")
 
 
 # Matching two pictures of the map by features (they only need to overlap
@@ -606,6 +642,11 @@ class Game:
         # The village all the way out (the bot's, from when the game loaded): a
         # zoom-out that leaves the village well bigger than it didn't work.
         self.zoom_reference: np.ndarray | None = None
+        # Reward cards come into the bar in battle: (from x, by px) moves of its cards, in order; see _rescale.
+        self.bar_shift: tuple[tuple[int, int], ...] = ()
+        self.bar_top: int | None = None
+        # In a battle: a look for a reward popup, made every WATCH_EVERY s of a longer wait (see wait).
+        self.during_wait: Callable[[], None] | None = None
         self.star_plan: dict = {}  # the last battle fought for stars: its plan and times (see farmbot/starlog.py)
         # This round's parts and what the habits add to them (farmbot/timings.py).
         self.ledger = Ledger(clock)
@@ -618,6 +659,7 @@ class Game:
 
     # -- timing ---------------------------------------------------------
     def uses(self, habit: str) -> bool:
+        """Whether the person-like ``habit`` (a :class:`human.Habit` key) is on."""
         return habit in self.habits
 
     def note(self, habit: str, expected: float, added: float = 0.0) -> None:
@@ -638,6 +680,18 @@ class Game:
             slower = human.tired(seconds, self.tiredness)
             self.note("fatigue", human.tired_extra(seconds), slower)
             seconds = longer + slower
+        look = self.during_wait
+        if look is not None and seconds > WATCH_EVERY:
+            # (a popup in battle taken as it shows, not once the wait is over: a reward's at 30% damage
+            # came up during the heroes' ability wait and sat there 10 s)
+            steps = int(seconds // WATCH_EVERY)
+            for _ in range(steps):
+                self._pause(WATCH_EVERY)
+                look()
+            seconds -= steps * WATCH_EVERY
+        self._pause(seconds)
+
+    def _pause(self, seconds: float) -> None:
         if self._sleep is time.sleep:
             self.stop_event.wait(seconds)  # "Stop now" cuts the wait short
         else:
@@ -647,6 +701,8 @@ class Game:
 
     # -- screen ---------------------------------------------------------
     def refresh(self) -> np.ndarray:
+        """A new screenshot, scaled to the reference frame; earlier looks are
+        forgotten."""
         self.raw = self.device.screenshot()
         self._has = {}
         return self._rescale()
@@ -657,7 +713,28 @@ class Game:
         self.vision.window_scale = self.window_scale or round(1 / ui, 2)
         self.scale = h * ui / self.reference_height if self.reference_height else 1.0
         self.screen = normalize(self.raw, self.reference_height, ui)
+        if self.bar_shift and self.bar_top is not None:
+            # A reward's card came into the bar and pushed the cards right of it along:
+            # the bar is drawn back where the battle found its cards (taps follow: bar_x).
+            w = self.screen.shape[1]
+            cols = np.arange(w)
+            for start, by in self.bar_shift:
+                cols = np.where(cols >= start, cols + by, cols)
+            shifted = self.screen.copy()
+            band = np.zeros_like(shifted[self.bar_top:])
+            inside = cols < w
+            band[:, inside] = self.screen[self.bar_top:, cols[inside]]
+            shifted[self.bar_top:] = band
+            self.screen = shifted
         return self.screen
+
+    def bar_x(self, x: float, y: float) -> float:
+        """``x`` on the bar where it is now (see bar_shift); elsewhere as it is."""
+        if self.bar_shift and self.bar_top is not None and y >= self.bar_top:
+            for start, by in self.bar_shift:
+                if x >= start:
+                    x += by
+        return x
 
     def _calibrate(self, name: str) -> bool:
         """Work out the UI scale from ``name`` when it isn't known yet."""
@@ -738,6 +815,7 @@ class Game:
 
     @property
     def size(self) -> tuple[int, int]:
+        """The current screenshot's size (width, height), in reference pixels."""
         h, w = self._current().shape[:2]
         return w, h
 
@@ -747,6 +825,7 @@ class Game:
         return rect.resolve(*self.size)
 
     def has(self, name: str) -> bool:
+        """Whether the picture ``name`` is in the library (some are optional)."""
         # Asked before nearly every look, and each ask reads the pictures'
         # folder: answered once a screenshot (a picture added since shows on the next).
         known = self.__dict__.setdefault("_has", {})
@@ -755,10 +834,15 @@ class Game:
         return known[name]
 
     def find(self, name: str, threshold: float | None = None, region: Rect | None = None) -> Match | None:
+        """The best match of the picture ``name`` on the current screenshot, or
+        None."""
         matches = self.find_all(name, threshold, region)
         return matches[0] if matches else None
 
     def find_all(self, name: str, threshold: float | None = None, region: Rect | None = None) -> list[Match]:
+        """Every match of the picture ``name`` on the current screenshot, best
+        first (within ``region`` when given). The first look at an anchor
+        measures the UI scale."""
         screen = self._current()
         if not self.ui_scale and name in ANCHORS and self._calibrate(name):
             screen = self.screen
@@ -842,6 +926,8 @@ class Game:
                    for _, image in self.vision.library.get(name))
 
     def read_number(self, region: Rect, font: str, style: TextStyle = TextStyle()) -> int | None:
+        """The number in ``region`` of the current screenshot, read in ``font``,
+        or None."""
         return self.vision.read_number(self._current(), region, font, style)
 
     # -- input ----------------------------------------------------------
@@ -854,8 +940,24 @@ class Game:
         front = self.device.foreground_package()
         if front and front != self.package:
             self._front_checked = -FRONT_CHECK  # look again before the next tap
+            if front == PLAY_STORE and self._play_asks_update():
+                raise GameNotInFront("Google Play is asking to update Clash of Clans: update it in Google Play on "
+                                     "this emulator (the bot never does); not tapping")
             raise GameNotInFront(f"{front} is in front instead of the game (it crashed or closed); not tapping")
         self._front_checked = self.clock()
+
+    def _play_asks_update(self) -> bool:
+        """Whether Google Play, in front of the game, shows its "Update
+        available" screen (read by its words; False if they can't be read)."""
+        from farmbot import wordbuttons
+
+        try:
+            lines = wordbuttons.read(self.device.screenshot())
+        except Exception as exc:  # noqa: BLE001 - (no OCR here): said as an app in front
+            log.debug("Google Play's screen can't be read: %s", exc)
+            return False
+        text = " ".join(str(t).lower() for _, t in lines)
+        return any(word in text for word in UPDATE_WORDS)
 
     def tap(self, x: int, y: int, jitter: int = 0) -> None:
         """Tap (x, y); ``jitter``: up to that many pixels off it, mostly
@@ -864,6 +966,7 @@ class Game:
         spread = self.uses("tap_spread")
         if not jitter and spread:
             jitter = human.TAP_JITTER  # a finger never lands on the same pixel twice
+        x = self.bar_x(x, y)
         if jitter:
             dx, dy = self._offset(jitter, spread)
             x, y = x + dx, y + dy
@@ -925,6 +1028,7 @@ class Game:
         scaled = []
         spread = self.uses("tap_spread")
         for x, y in points:
+            x = self.bar_x(x, y)
             if jitter:
                 dx, dy = self._offset(jitter, spread)
                 x, y = x + dx, y + dy
@@ -990,7 +1094,7 @@ class Game:
                 # whether the view still moves (a second costs ~1 s a battle).
                 if not (pinch() if i == 0 else _pinch_once(pinch)):
                     return False
-                self.wait(0.5)
+                self.wait(ZOOM_SETTLE)
                 after = self.refresh()
                 moved = pinch_slid(before, after)
                 if moved is not None:
@@ -1031,7 +1135,7 @@ class Game:
         # Back by as much, in two drags if it's far (one drag stops at the screen's edge).
         for part in (0.5, 0.5) if abs(dx) > w // 3 or abs(dy) > h // 3 else (1.0,):
             self.swipe(x, y, x - round(dx * part), y - round(dy * part), duration_ms=PAN_BACK_MS)
-            self.wait(0.6)
+            self.wait(PAN_BACK_SETTLE)
         self.pinch_pans = True
         self._zoomed_view = None
         self.refresh()
@@ -1101,16 +1205,18 @@ class Game:
         if not (always or self.selected()):
             return False
         self.refresh()
-        if self.click(T.BUILD) and self.wait_for(T.CLOSE, timeout=4):
-            self.wait(0.5)
+        if self.click(T.BUILD) and self.wait_for(T.CLOSE, timeout=DESELECT_LIST_OPEN):
+            self.wait(DESELECT_LIST_SETTLE)
             for _ in range(2):
                 self.refresh()
                 if not self.click(T.CLOSE):
                     break
-                self.wait(0.8)
+                self.wait(DESELECT_CLOSE_SETTLE)
         return True
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 500) -> None:
+        """A swipe from (x1, y1) to (x2, y2), in reference pixels, over
+        ``duration_ms``: varied and curved when those habits are on."""
         self.check_in_front()
         plain = duration_ms
         x1, y1, x2, y2, duration_ms = human.swipe(self.rng, x1, y1, x2, y2, duration_ms, self.uses("swipes"))
@@ -1187,10 +1293,20 @@ class Game:
         self.screen = None
 
     def tap_match(self, match: Match) -> None:
+        """A tap near the middle of a matched picture."""
         # Tap somewhere inside the middle of the matched button.
         self.tap(match.x, match.y, jitter=max(0, min(match.w, match.h) // 5))
 
+    def tap_once(self, x: int, y: int) -> None:
+        """Send a verified payment input without a transport retry."""
+        if self.stop_event.is_set():
+            raise Stopped
+        self.check_in_front()
+        self.device.tap_once(round(x * self.scale), round(y * self.scale))
+
     def click(self, name: str, threshold: float | None = None, region: Rect | None = None, leftmost: bool = False) -> bool:
+        """Taps the picture ``name`` if it shows (the leftmost of several with
+        ``leftmost``). True if it was tapped."""
         matches = self.find_all(name, threshold, region)
         if not matches:
             return False
@@ -1201,6 +1317,8 @@ class Game:
         return True
 
     def wait_for(self, name: str, timeout: float, interval: float = 0.5, threshold: float | None = None) -> Match | None:
+        """Looks for the picture ``name`` every ``interval`` seconds for up to
+        ``timeout``: its match, or None."""
         deadline = self.clock() + timeout
         while True:
             self.refresh()
@@ -1210,6 +1328,8 @@ class Game:
             self.wait(interval, exact=True)  # a poll: see wait()
 
     def click_when_visible(self, name: str, timeout: float, threshold: float | None = None, leftmost: bool = False) -> bool:
+        """Waits up to ``timeout`` for the picture ``name``, then taps it. True
+        if it was tapped."""
         if not self.wait_for(name, timeout, threshold=threshold):
             return False
         return self.click(name, threshold, leftmost=leftmost)

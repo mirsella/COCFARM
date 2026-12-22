@@ -18,15 +18,21 @@ import copy
 import functools
 import json
 import logging
+import os
 import re
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from farmbot.config import Config, DeviceConfig, ensure_config, load_config, save_config
 from farmbot.device import DeviceError
+
+if TYPE_CHECKING:
+    from farmbot.ldplayer import Install
+
+Runner = Callable[[list[str]], str]  # runs an emulator tool's command line, returns its output
 
 log = logging.getLogger(__name__)
 
@@ -66,11 +72,14 @@ logging.setLogRecordFactory(_record)
 
 # ------------------------------------------------------------ farms and their folders
 def folder(n: int, root: Path | None = None) -> Path:
+    """Farm ``n``'s folder: the main folder for farm 1, its own beside it
+    for the others."""
     root = root or ROOT
     return root if n == 1 else root / FOLDER / str(n)
 
 
 def config_path(n: int, root: Path | None = None) -> Path:
+    """Farm ``n``'s settings file."""
     return folder(n, root) / CONFIG
 
 
@@ -87,6 +96,15 @@ def numbers(root: Path | None = None) -> list[int]:
 PICKED = "picked.json"  # in the instances folder: the farms Start starts
 
 
+def _write_json(path: Path, value) -> None:
+    """``value`` written to ``path`` beside it first, then put in its place: a
+    file cut off mid-write would read as unreadable (every farm picked again)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.tmp{os.getpid()}")
+    temp.write_text(json.dumps(value), encoding="utf-8")
+    os.replace(temp, path)
+
+
 def picked(root: Path | None = None) -> list[int]:
     """The farms picked on the Farms page (each one, until some are unpicked)."""
     there = numbers(root)
@@ -98,14 +116,158 @@ def picked(root: Path | None = None) -> list[int]:
 
 
 def pick(n: int, on: bool = True, root: Path | None = None) -> None:
+    """Ticks (``on``) or unticks farm ``n`` among the ones to play."""
     now = set(picked(root))
     now = now | {n} if on else now - {n}
-    path = (root or ROOT) / FOLDER / PICKED
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(sorted(now)), encoding="utf-8")
+    _write_json((root or ROOT) / FOLDER / PICKED, sorted(now))
+
+
+def active_limit(root: Path | None = None) -> int:
+    """The most emulators open at once, of any kind (0: no limit). This PC's
+    setting, kept beside the farms rather than in an account's settings."""
+    try:
+        value = json.loads(((root or ROOT) / FOLDER / "limit.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    return value if type(value) is int and 0 <= value <= MOST else 0
+
+
+def switching(root: Path | None = None) -> bool:
+    """Switch accounts when full (Farms page): once an account's storages
+    are full, a farm whose emulator holds more accounts (its game's Switch
+    ID list) plays the next. One switch for every farm, kept beside them."""
+    try:
+        return json.loads(((root or ROOT) / FOLDER / "switch.json").read_text(encoding="utf-8")) is True
+    except (OSError, ValueError):
+        return False
+
+
+def save_switching(on: bool, root: Path | None = None) -> None:
+    _write_json((root or ROOT) / FOLDER / "switch.json", bool(on))
+
+
+def detect_accounts(root: Path | None = None) -> bool:
+    """Tell accounts apart by the name the village shows (Farms page; on
+    unless switched off): each gets its profile, made when first seen. Off,
+    a farm plays with the profile picked for it, and none is made."""
+    try:
+        return json.loads(((root or ROOT) / FOLDER / "detect.json").read_text(encoding="utf-8")) is not False
+    except (OSError, ValueError):
+        return True
+
+
+def save_detect_accounts(on: bool, root: Path | None = None) -> None:
+    _write_json((root or ROOT) / FOLDER / "detect.json", bool(on))
+
+
+SWITCH_EVERY_MOST = 999  # attacks
+
+
+def switch_every(root: Path | None = None) -> int:
+    """With switching on (:func:`switching`): also switch to the next account
+    after this many attacks on one (0: only when full). For achievements
+    counted per account, say. Every farm's, kept beside them."""
+    try:
+        value = json.loads(((root or ROOT) / FOLDER / "switch_every.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    return value if type(value) is int and 0 <= value <= SWITCH_EVERY_MOST else 0
+
+
+def save_switch_every(value: int, root: Path | None = None) -> None:
+    _write_json((root or ROOT) / FOLDER / "switch_every.json", max(0, min(SWITCH_EVERY_MOST, int(value))))
+
+
+def save_active_limit(value: int, root: Path | None = None) -> None:
+    """Saves how many farms may play at once."""
+    _write_json((root or ROOT) / FOLDER / "limit.json", value)
+
+
+class FarmQueue:
+    """Turns for one COCFARM window's emulator farms (any mix). A farm holds a slot
+    from opening its emulator until it closes it again; with ``limit`` slots
+    taken, the others wait in line, first come first served (a paused one
+    lets the next go first). A limit of 0 lets every farm in at once."""
+
+    def __init__(self, limit: int = 0):
+        self.limit = limit
+        self.active: set[int] = set()
+        self.waiting: list[int] = []
+        self._paused: dict[int, threading.Event] = {}
+        self._turns = threading.Condition()
+        self._startup_clear = False
+        self._checking_startup = False
+
+    def set_limit(self, value: int) -> None:
+        """How many farms may play at once (lowered: the ones open finish
+        their round first)."""
+        with self._turns:
+            self.limit = value  # (lowered: the farms open now finish their round first)
+            self._turns.notify_all()
+
+    def acquire(self, n: int, stopped: threading.Event, paused: threading.Event,
+                on_wait: Callable[[], None] | None = None, on_pause: Callable[[], None] | None = None,
+                *, startup_ready: Callable[[], bool] | None = None,
+                on_startup_hold: Callable[[], None] | None = None) -> bool:
+        """Wait for a slot; False if Stop was pressed meanwhile. ``on_wait`` and
+        ``on_pause`` hear when it starts waiting, or is paused, while in line."""
+        said = None
+        with self._turns:
+            if n in self.active:
+                return True
+            self.waiting.append(n)
+            self._paused[n] = paused
+            try:
+                while not stopped.is_set():
+                    ready = [f for f in self.waiting if not self._paused[f].is_set()]
+                    now = "paused" if paused.is_set() else "waiting"
+                    if ready[:1] == [n] and (not self.limit or len(self.active) < self.limit):
+                        if not self.limit or startup_ready is None or self._startup_clear:
+                            self.active.add(n)
+                            return True
+                        now = "startup"
+                        if not self._checking_startup:
+                            self._checking_startup = True
+                            # Keep Stop and limit changes responsive during the OS probe.
+                            self._turns.release()
+                            try:
+                                clear = startup_ready()
+                            finally:
+                                self._turns.acquire()
+                                self._checking_startup = False
+                                self._turns.notify_all()
+                            if clear:
+                                self._startup_clear = True
+                                continue  # recheck queue order, Stop and the cap
+                    if now != said:  # ("Paused by you" lets Stop switch a queued farm off)
+                        said = now
+                        tell = on_pause if now == "paused" else on_wait
+                        if now == "startup":
+                            tell = on_startup_hold
+                        if tell is not None:
+                            tell()
+                    self._turns.wait(0.5)  # (also notices Pause and Resume)
+                return False
+            finally:
+                self.waiting.remove(n)
+                del self._paused[n]
+                self._turns.notify_all()
+
+    def should_yield(self, n: int) -> bool:
+        """After a round: another (unpaused) farm waits for a slot, or the limit was lowered."""
+        with self._turns:
+            ready = any(not self._paused[f].is_set() for f in self.waiting)
+            return bool(self.limit and n in self.active and (ready or len(self.active) > self.limit))
+
+    def release(self, n: int) -> None:
+        """Farm ``n`` is done with its turn: the next may go."""
+        with self._turns:
+            self.active.discard(n)
+            self._turns.notify_all()
 
 
 def device_of(n: int, root: Path | None = None) -> DeviceConfig:
+    """Farm ``n``'s emulator settings."""
     return load_config(config_path(n, root)).device
 
 
@@ -130,6 +292,7 @@ class Choice:
 
     @property
     def emulator(self) -> str:
+        """The emulator's name, for the list."""
         return self.install or EMULATOR_NAMES.get(self.mode, self.mode)
 
     def device(self, base: DeviceConfig | None = None) -> DeviceConfig:
@@ -325,6 +488,19 @@ accounts_playing: dict[int, str] = {}
 _accounts_lock = threading.Lock()
 
 
+def account_taken(name: str) -> bool:
+    """Another farm (of this COCFARM or another) plays account ``name``:
+    asked before switching the game to it, which would log that farm out."""
+    from farmbot import claims
+
+    me = current() or 1
+    wanted = name.lower()
+    with _accounts_lock:
+        if any(n != me and playing.lower() == wanted for n, playing in accounts_playing.items()):
+            return True
+    return claims.held_elsewhere(claims.account_name(name))
+
+
 def claim_account(name: str) -> int | None:
     """This thread's farm plays account ``name``: kept, unless another farm
     already plays it. Returns that farm (and claims nothing), or None."""
@@ -348,7 +524,7 @@ def claim_account(name: str) -> int | None:
 hooks: dict[int, dict[str, Callable]] = {}
 
 
-def hook(name: str, *args):
+def hook(name: str, *args: object) -> object:
     """Call this thread's farm's ``name`` hook, if it has one (None if not)."""
     call = hooks.get(current() or 1, {}).get(name)
     return call(*args) if call is not None else None
@@ -385,6 +561,8 @@ def same_instance(a: DeviceConfig, b: DeviceConfig) -> bool:
 
 
 def set_key(cfg: DeviceConfig, key: str) -> None:
+    """Points ``cfg`` at the instance ``key`` of its emulator (an index,
+    a BlueStacks instance name, or an ADB serial)."""
     if cfg.mode == "ldplayer":
         cfg.ldplayer_index = int(key)
     elif cfg.mode == "mumu":
@@ -604,79 +782,93 @@ def _remove_spares(install, listed: list, run) -> None:
                 log.info("Couldn't remove %s: %s", spare.title, exc)
 
 
-def create_instance(cfg: DeviceConfig, run=None, close: bool = False, sleep=time.sleep,
-                    avoid: set[int] | frozenset[int] = frozenset(), installs=None) -> str:
+def create_instance(cfg: DeviceConfig, run: Runner | None = None, close: bool = False,
+                    sleep: Callable[[float], None] = time.sleep,
+                    avoid: set[int] | frozenset[int] = frozenset(), installs: list[Install] | None = None) -> str:
     """Make a new instance of ``cfg``'s emulator, a copy of the one ``cfg``
     plays (with the game installed). Returns the new instance's key. A
     running one can't be copied: with ``close`` it's closed first, else
     :class:`StillOpen` is raised. LDPlayer: the copy never gets a number in
     ``avoid`` (whose ports another LDPlayer's instances use)."""
-    from farmbot import ldplayer, mumu
-
     copying = _copying if run is None else None  # tests pass their own run for everything
     if cfg.mode == "ldplayer":
-        run = run or ldplayer._run
-        install = ldplayer.pick_install(cfg, installs if installs is not None else ldplayer.find_installs())
-        if install is None:
-            raise DeviceError("LDPlayer was not found")
-        before = ldplayer.instances(install, run)
-        source = next((i for i in before if i.index == cfg.ldplayer_index), None)
-        if source is None:
-            raise DeviceError(f"{install.name} has no instance {cfg.ldplayer_index + 1}")
-        _room_for(install.path / "vms" / f"leidian{source.index}", install.path)
-        if source.running:
-            if not close:
-                raise StillOpen(source.title)
-            log.info("Closing %s to copy it", source.title)
-            run([str(install.console), "quit", "--index", str(source.index)])
-            _wait_closed(lambda: any(i.running for i in ldplayer.instances(install, run) if i.index == source.index),
-                         sleep)
-        before = _spares(install, before, avoid, run)
-        try:
-            titles = {i.title for i in before}
-            k = 1
-            while f"LDPlayer-{k}" in titles:
-                k += 1
-            name = f"LDPlayer-{k}"
-            log.info("Copying %s to a new instance, %s", source.title, name)
-            (copying if copying else run)([str(install.console), "copy", "--name", name, "--from", str(source.index)])
-            made = [i for i in ldplayer.instances(install, run) if i.index not in {b.index for b in before}]
-            if not made:
-                raise DeviceError(f"{install.name} didn't make the copy")
-            if made[0].index in avoid:
-                raise DeviceError(f"{install.name} made the copy as instance {made[0].index + 1}, whose port another "
-                                  "LDPlayer's instance uses")
-            return str(made[0].index)
-        finally:  # (a failed copy leaves no spare behind either)
-            _remove_spares(install, before, run)
+        return _copy_ldplayer(cfg, run, close, sleep, avoid, installs, copying)
     if cfg.mode == "mumu":
-        run = run or mumu._run
-        install = mumu.find_install()
-        if install is None:
-            raise DeviceError("MuMu Player was not found")
-        before = mumu.instances(install, run)
-        source = next((i for i in before if i.index == cfg.mumu_index), None)
-        if source is None:
-            raise DeviceError(f"MuMu Player has no instance {cfg.mumu_index + 1}")
-        vms = install.tools.parent / "vms"
-        folder = next(iter(sorted(vms.glob(f"*-{source.index}"))), None) if vms.is_dir() else None
-        if folder is not None:
-            _room_for(folder, vms)
-        if source.started:
-            if not close:
-                raise StillOpen(source.name or f"MuMu instance {source.index + 1}")
-            log.info("Closing MuMu instance %d to copy it", source.index + 1)
-            run([str(install.manager), "control", "-v", str(source.index), "shutdown"])
-            _wait_closed(lambda: any(i.started for i in mumu.instances(install, run) if i.index == source.index),
-                         sleep)
-        log.info("Copying MuMu instance %d to a new one", source.index + 1)
-        (copying if copying else run)([str(install.manager), "clone", "-v", str(source.index)])
-        made = [i for i in mumu.instances(install, run) if i.index not in {b.index for b in before}]
-        if not made:
-            raise DeviceError("MuMu Player didn't make the copy")
-        return str(made[0].index)
+        return _copy_mumu(cfg, run, close, sleep, copying)
     raise DeviceError("COCFARM can make new instances of LDPlayer and MuMu. For BlueStacks, use its "
                       "Multi-Instance Manager, then add the farm here.")
+
+
+def _copy_ldplayer(cfg: DeviceConfig, run, close: bool, sleep, avoid: set[int] | frozenset[int], installs,
+                   copying) -> str:
+    """:func:`create_instance` for LDPlayer."""
+    from farmbot import ldplayer
+
+    run = run or ldplayer._run
+    install = ldplayer.pick_install(cfg, installs if installs is not None else ldplayer.find_installs())
+    if install is None:
+        raise DeviceError("LDPlayer was not found")
+    before = ldplayer.instances(install, run)
+    source = next((i for i in before if i.index == cfg.ldplayer_index), None)
+    if source is None:
+        raise DeviceError(f"{install.name} has no instance {cfg.ldplayer_index + 1}")
+    _room_for(install.path / "vms" / f"leidian{source.index}", install.path)
+    if source.running:
+        if not close:
+            raise StillOpen(source.title)
+        log.info("Closing %s to copy it", source.title)
+        run([str(install.console), "quit", "--index", str(source.index)])
+        _wait_closed(lambda: any(i.running for i in ldplayer.instances(install, run) if i.index == source.index),
+                     sleep)
+    before = _spares(install, before, avoid, run)
+    try:
+        titles = {i.title for i in before}
+        k = 1
+        while f"LDPlayer-{k}" in titles:
+            k += 1
+        name = f"LDPlayer-{k}"
+        log.info("Copying %s to a new instance, %s", source.title, name)
+        (copying if copying else run)([str(install.console), "copy", "--name", name, "--from", str(source.index)])
+        made = [i for i in ldplayer.instances(install, run) if i.index not in {b.index for b in before}]
+        if not made:
+            raise DeviceError(f"{install.name} didn't make the copy")
+        if made[0].index in avoid:
+            raise DeviceError(f"{install.name} made the copy as instance {made[0].index + 1}, whose port another "
+                              "LDPlayer's instance uses")
+        return str(made[0].index)
+    finally:  # (a failed copy leaves no spare behind either)
+        _remove_spares(install, before, run)
+
+
+def _copy_mumu(cfg: DeviceConfig, run, close: bool, sleep, copying) -> str:
+    """:func:`create_instance` for MuMu Player."""
+    from farmbot import mumu
+
+    run = run or mumu._run
+    install = mumu.find_install()
+    if install is None:
+        raise DeviceError("MuMu Player was not found")
+    before = mumu.instances(install, run)
+    source = next((i for i in before if i.index == cfg.mumu_index), None)
+    if source is None:
+        raise DeviceError(f"MuMu Player has no instance {cfg.mumu_index + 1}")
+    vms = install.tools.parent / "vms"
+    folder = next(iter(sorted(vms.glob(f"*-{source.index}"))), None) if vms.is_dir() else None
+    if folder is not None:
+        _room_for(folder, vms)
+    if source.started:
+        if not close:
+            raise StillOpen(source.name or f"MuMu instance {source.index + 1}")
+        log.info("Closing MuMu instance %d to copy it", source.index + 1)
+        run([str(install.manager), "control", "-v", str(source.index), "shutdown"])
+        _wait_closed(lambda: any(i.started for i in mumu.instances(install, run) if i.index == source.index),
+                     sleep)
+    log.info("Copying MuMu instance %d to a new one", source.index + 1)
+    (copying if copying else run)([str(install.manager), "clone", "-v", str(source.index)])
+    made = [i for i in mumu.instances(install, run) if i.index not in {b.index for b in before}]
+    if not made:
+        raise DeviceError("MuMu Player didn't make the copy")
+    return str(made[0].index)
 
 
 def can_delete(choice: Choice) -> bool:
@@ -685,7 +877,8 @@ def can_delete(choice: Choice) -> bool:
     return choice.mode in ("ldplayer", "mumu") and choice.key != "0"
 
 
-def delete_instance(cfg: DeviceConfig, run=None, close: bool = False, sleep=time.sleep) -> None:
+def delete_instance(cfg: DeviceConfig, run: Runner | None = None, close: bool = False,
+                    sleep: Callable[[float], None] = time.sleep) -> None:
     """Delete the emulator instance ``cfg`` plays, and everything in it. A
     running one is closed first with ``close``, else :class:`StillOpen` is raised."""
     from farmbot import ldplayer, mumu

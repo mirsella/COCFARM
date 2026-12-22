@@ -18,6 +18,267 @@ from farmbot.update import STATE, _load, _save, parse_version
 KINDS = ["New", "Improved", "Fixed"]
 
 NOTES: dict[str, list[tuple[str, str, str]]] = {
+    "1.15.0": [
+        ("New", "Modes: pick how an account plays",
+         "Dashboard → Mode: Farm, War, Ranked, Donate only, Builder only or Both villages, each with its own army, "
+         "attack and search settings. Save your own, and copy one to another account. Wars & raids → Fight with: "
+         "the mode your war and ranked attacks are fought with."),
+        ("New", "Switch accounts every few attacks",
+         "Farms → Also switch every: each account plays that many attacks, then the next one's turn, round and "
+         "round (for the daily Star Bonus on every account)."),
+        ("New", "Playing on your phone",
+         "When to play → Opened on another device: when you open the account yourself, COCFARM takes it back, waits "
+         "a while first, or pauses until you press Resume."),
+        ("New", "An army for each Raid Weekend district",
+         "Wars & raids → Raid Weekend: before each attack it sets an army that suits the district, from the troops "
+         "and spells your clan has unlocked. Turn it off to keep the army you set in the game."),
+        ("New", "Totem Spells where you want them",
+         "Home village → Army → Spells: how far from the middle of the base they go, along the sides your troops "
+         "come from. Earthquakes can go on the same ring, for damage."),
+        ("New", "Craft Event orders",
+         "While the Crafting Station is in the village, free orders are crafted once a material is full. Never "
+         "Refresh, Trade or the Craft Pass, and never gems."),
+        ("New", "A way out when COCFARM can't start",
+         "The loading window offers a newer version, an older one, or your last working settings, so there's nothing "
+         "to download by hand. An update that can't start goes back to the version before it."),
+        ("New", "A profile by hand",
+         "Farms → New profile makes one yourself, and Tell accounts apart by name can be turned off to pick each "
+         "farm's profile."),
+        ("Improved", "Smaller updates",
+         "After this one, an update downloads only the parts that changed, and COCFARM itself is smaller."),
+        ("Improved", "Siege machines and named troops donated",
+         "A siege machine a clanmate's request names is given, and the troops it names go before the rest."),
+        ("Fixed", "Accounts with emoji in their names",
+         "They're told apart when switching accounts, each with its own profile."),
+        ("Fixed", "Every base skipped",
+         "A loot boost seen where there was none halved every base's loot, so all of them were skipped."),
+        ("Fixed", "The Daily Reward is claimed",
+         "It was closed instead, and came back each time the game loaded."),
+        ("Fixed", "Loot over snow",
+         "Loot numbers in front of snow and other bright scenery are read again."),
+        ("Fixed", "MuMu and LDPlayer with Emulator on Other",
+         "Their own adb is found when the PC has no other."),
+    ],
+    "1.14.0": [
+        ("New", "See your builders at work",
+         "A Builders card on the Dashboard (and on the phone page) lists what each village's builders and "
+         "laboratories are upgrading and the time left."),
+        ("New", "An alert when an upgrade starts",
+         "Alerts → When an upgrade starts: what COCFARM started and when it'll be done, on Discord, Telegram "
+         "or your desktop."),
+        ("New", "Work toward B.O.B",
+         "Builder base → Upgrades: the builder base's upgrades go first to what B.O.B, your 6th builder, still "
+         "needs (a defense to 9, a troop to 18, heroes to 45 levels). On by default; Gear Ups are yours to do."),
+        ("New", "Pick who Revive Spells bring back",
+         "Home village → Attacking → Heroes: choose one hero or several (say, only the Duke), and a Revive Spell "
+         "brings them back each time they fall, by their card on the bar. None picked: whichever hero falls."),
+        ("New", "Builder Base obstacles removed",
+         "Builder base → Village → Remove obstacles (off by default): once a day, paid with gold and elixir above "
+         "the walls' reserves, never gems. The home village's run is now once a day too."),
+        ("Improved", "Another account plays while builders are busy",
+         "With account switching on, an account whose builders are all busy hands over to another account on the "
+         "same emulator instead of pausing, and the bot goes back to it once an upgrade is done."),
+        ("Improved", "Revive Spells kept for the heroes",
+         "A Revive Spell in the army is kept for a fallen hero whatever spells you have cast, and a hero greyed by "
+         "their ability isn't taken for fallen."),
+        ("Fixed", "Abilities used every time",
+         "A hero ability with several uses (the King's Blizzard Axe) gets all of them."),
+        ("Fixed", "B.O.B counted too soon",
+         "B.O.B is counted as a builder only once unlocked, not as soon as B.O.B Control is built."),
+        ("Fixed", "The 100% reward is picked",
+         "The final \"Pick a Reward!\" popup, under the Victory ribbon, is read and its card taken."),
+        ("Fixed", "\"End when storages are full\" stays off",
+         "Turning it off is kept; so is turning off the Clock Tower's free boost."),
+    ],
+    "1.13.0": [
+        ("New", "See what changes before it does",
+         "Pasting a share code, loading a saved setup or copying another account's settings first shows each "
+         "setting that would change, from what it is to what it becomes; nothing changes until you press Apply."),
+        ("New", "Undo a copy or paste",
+         "History on the Share codes card (Home village → Attacking) keeps your settings from before each copy, "
+         "paste or setup load for 7 days; Restore puts back only what that one changed."),
+        ("New", "Choose your event rewards",
+         "Home village → Attacking → Ending the battle: for each \"Pick a Reward!\" popup in a battle (the first, "
+         "the second and the final one at 100%), take the left, middle or right card, or the one the game "
+         "recommends with its thumbs-up; a troop picked is placed and a spell cast straight away."),
+        ("Improved", "Reward popups taken sooner",
+         "A popup is picked within about 2 seconds of showing, a greyed-out \"Full!\" card is never tapped, and the "
+         "battle isn't ended for \"no loot\" while a reward's troops are still going in."),
+        ("Improved", "Account names with emoji read",
+         "When switching accounts, names with emoji in them are read, and each Supercell ID is remembered with "
+         "the account it loads."),
+        ("Improved", "Obstacles found on more sceneries",
+         "Trees, Bushes, Mushrooms and Gem Boxes are found under haze and behind the village's buttons too."),
+        ("Fixed", "Play Store offers closed",
+         "An offer the Play Store opens over the game (a Play Pass trial) is closed and the game brought back, "
+         "instead of the bot tapping on it."),
+    ],
+    "1.12.2": [
+        ("New", "Switch accounts when full",
+         "Once an account's storages are full, the bot signs the game in to the next account in Settings → "
+         "Switch ID and farms that one, until every account is full. One switch for every farm, at the top of the "
+         "Farms page."),
+        ("Improved", "The Farms page lists each farm's accounts",
+         "Farms come first, each with the accounts it plays under it and whether its emulator can switch "
+         "between them (read once per run, and kept: Read again after adding an account to the game); "
+         "accounts no farm plays are listed after them."),
+        ("New", "Change any account's settings",
+         "Click the account at the bottom of the side bar and pick another one to change its settings, "
+         "without starting the farm."),
+        ("New", "Share codes",
+         "Copy your attack settings, or all of them, as one line of text to paste in Discord; whoever copies it "
+         "loads it with Paste code (Home village → Attacking). Your emulator, alerts and storages never go in one."),
+        ("New", "Your saved army recipe",
+         "Name one of the game's saved recipes (Battle, Edit Army, Saved Recipes) on the Army tab, and the bot "
+         "makes it your army."),
+        ("New", "Removing Home obstacles",
+         "Gem Boxes, Stones, Trees, Bushes, Trunks and Mushrooms are removed for you, on any scenery."),
+        ("New", "The window in 15 more languages",
+         "Arabic, Bengali, Czech, Greek, Persian, Finnish, Filipino, Hindi, Hungarian, Malay, Dutch, Romanian, "
+         "Swedish, Thai and Traditional Chinese."),
+        ("Improved", "Spells: Auto or Bat Spells only",
+         "Auto casts every spell in the bar, each its own way (Earthquakes on the walls, Rage with the troops, a "
+         "Heal when a hero is hurt). Settings and setups still on \"Bats + quakes\" or \"All spells\" are Auto now."),
+        ("Improved", "Told when Google Play wants a game update",
+         "The log says to update Clash of Clans in Google Play on that emulator, instead of that the game closed."),
+        ("Fixed", "No loop over a Star Bonus Snack",
+         "When the game asks again before a Magic Snack is used, its Use is pressed, instead of swiping on under "
+         "the question."),
+        ("Fixed", "BlueStacks farm limit kept",
+         "A fourth BlueStacks player no longer opens while three is the limit, and Stop ends a farm whose player "
+         "can't be confirmed closed."),
+        ("Fixed", "Earthquakes first with a big army",
+         "When the troop bar scrolls, the Earthquakes on its last screen now open the walls where the army goes "
+         "in, before any troop goes down, instead of landing on random spots after them."),
+        ("Fixed", "Back from \"Anyone there?\" at once",
+         "When the game was left idle and shows \"Reload Game\" over a chest or a battle's result, it's "
+         "pressed first, instead of tapping what's under it for minutes until the game restarts."),
+        ("Fixed", "No endless wait on a chest after a battle",
+         "A chest that won't open on the way home is left after a few tries, and the next round carries on."),
+        ("Improved", "Fewer swipes along the troop bar",
+         "With a big army the bar goes back to its start without an extra swipe, and a later spell's card is "
+         "looked for on the side it was seen."),
+        ("Fixed", "Every Heal of a card is cast",
+         "With a big army, after one Heal the game keeps its card picked and the bot lost sight of it: the "
+         "rest of the card's Heals now go too."),
+    ],
+    "1.12.1": [
+        ("Fixed", "The language you pick sticks",
+         "With account profiles, a language picked in Advanced → App or the tour went back after Restart. "
+         "It's now kept for COCFARM as a whole, whichever account is on."),
+        ("Improved", "Opening without the pause",
+         "The loading card grows into the window and fades without stopping halfway."),
+        ("Fixed", "Connection lost as a battle ends",
+         "Try Again is tapped and the battle is finished, instead of the round failing."),
+        ("Fixed", "The Battle button after a reload",
+         "The Welcome Back popup that comes after Reload is closed, so searching can start."),
+    ],
+    "1.12.0": [
+        ("New", "COCFARM in your language",
+         "The window comes in 15 languages. A new install starts in the language Windows uses; change it in "
+         "Advanced → App → Language and press Restart."),
+        ("New", "Pick your language in the welcome tour",
+         "The tour's first step lists every language, and the tour goes on in the one you pick."),
+        ("Improved", "Shorter setting descriptions",
+         "Troops go, Attack setups, upgrades and other settings explain themselves in fewer words."),
+        ("Fixed", "Troops no longer press the boost buttons",
+         "Troops dropped near End Battle could tap Boost Heroes instead, and the heroes were never placed."),
+        ("Fixed", "Spells spread round the base when one side shows",
+         "When the red line only shows on one side of the screen, Totem Spells go round the whole base instead "
+         "of bunching up."),
+        ("Fixed", "Heroes from Town Hall 4",
+         "The Barbarian King comes at Town Hall 4 with the Hero Hall, so hero settings are no longer locked "
+         "until Town Hall 7."),
+    ],
+    "1.11.0": [
+        ("Improved", "Heroes go in with the troops",
+         "Heroes and siege machines join the troops on the side most of them went in, so more of the loot is "
+         "taken."),
+        ("New", "Totem Spells are cast",
+         "A Totem Spell in your army goes down round the base right after the first troops, instead of being "
+         "left in the bar."),
+        ("New", "The Grand Warden walks or flies with the army",
+         "He is set to fly with an air army and to walk with a ground one, by himself."),
+        ("Fixed", "Misread loot no longer ends a battle",
+         "A loot reading bigger than any base can hold is thrown out instead of ending the battle early."),
+        ("Fixed", "The Star Bonus chest is opened",
+         "After claiming the Star Bonus, its chest is waited for and opened."),
+        ("Improved", "Earthquakes aren't wasted",
+         "No spot gets more Earthquake Spells than it takes to break its wall."),
+    ],
+    "1.10.0": [
+        ("New", "AI help on your own PC",
+         "With Ollama installed, an AI on this PC (no cloud, no key) explains the errors in your log, changes "
+         "settings from a sentence (you approve each change first) and suggests a next step between rounds."),
+        ("New", "Dashboard in your browser",
+         "See how your farms are doing in a browser, on this PC only or on your network with a token. It only "
+         "shows, it changes nothing."),
+        ("New", "Troops and spells by their role",
+         "Each card in your army is played for what it does, from its picture: tanks first, then the damage, "
+         "with healers and spells where they help."),
+        ("New", "Saved attack setups", "Save how you attack and switch between setups and strategies."),
+        ("New", "Town Hall plans and upgrade advice",
+         "Plans for your Town Hall level, advice on what to upgrade next, and a score for each base."),
+        ("New", "More ways to be told",
+         "Alerts through Telegram or Windows notifications, and a message when an upgrade is done."),
+        ("New", "Stop targets and a donations-only mode",
+         "Stop once you reach a target, or only donate. Minimums go down by themselves when searching drags on, "
+         "and your settings are backed up."),
+        ("Fixed", "No troops dropped on the screen's edge",
+         "Points next to the edge of the screen are skipped, so no troops go to the very top."),
+        ("Fixed", "Private details kept out of logs",
+         "Your webhook, Telegram bot token and chat id no longer show in logs you share."),
+    ],
+    "1.9.9": [
+        ("New", "The COCFARM Discord server",
+         "A click away at the bottom of the side bar, and in the README."),
+        ("New", "Limit on farms open at once",
+         "Choose how many emulator farms run at the same time, counting BlueStacks, LDPlayer and MuMu together. "
+         "Farms past the limit wait their turn. Off by default."),
+        ("New", "Clan Castle troops without a siege machine",
+         "Your Clan Castle reinforcements are deployed even when the army has no siege machine."),
+        ("Fixed", "Builder battles without a hero",
+         "The counted troops go down, and the battle stops if a troop count can't be read."),
+        ("Fixed", "No white strip while resizing", "The window keeps its own colour while you resize it."),
+    ],
+    "1.9.8": [
+        ("New", "Clan Games (beta)",
+         "Off by default. Picks the challenge with the quickest points it can do (stars, loot, buildings, Builder "
+         "Base or a unit in your army), plays it in normal rounds and picks the rewards. Play up to 4,000 or "
+         "10,000, and trade in challenges it can't do or that are stuck."),
+        ("New", "Emulator display checked at connect",
+         "An unusual screen size or density is reset and the game restarted, so the bot sees what it expects."),
+        ("Fixed", "Upgrade Confirm at other zoom sizes", ""),
+        ("Fixed", "Emulator settings that don't stick",
+         "MuMu, LDPlayer and BlueStacks settings are read back, tried again once, then warned about."),
+    ],
+    "1.9.7": [
+        ("New", "Town Hall 19",
+         "Its new buildings, troops, spells, pets and Clan Castle level."),
+        ("New", "Empty the Clan Castle before a request",
+         "Off by default: the castle is emptied and troops requested in one trip, without opening clan chat."),
+        ("Improved", "Why a request didn't go out",
+         "The log says whether the request button was free or on cooldown."),
+    ],
+    "1.9.6": [
+        ("Improved", "Quicker, steadier Builder Base rounds",
+         "Upgrades, walls and battles go on from the second base without trips back, the attack cooldown is "
+         "waited out, and a search that runs too long is cancelled."),
+        ("New", "Full Elixir Cart collected",
+         "Collected at once, and left while the elixir storage is full."),
+        ("Fixed", "Builder Base walls at the list's end", "Thanks to Leviaria."),
+        ("Fixed", "Build list taps and swipes",
+         "A row half under the list's title is brought into view first, and the village isn't dragged when the "
+         "list closes."),
+        ("Fixed", "A boat home that didn't sail", "It's tapped again."),
+        ("Fixed", "Zooming out on a zoomed-in village",
+         "A pinch the game ignored was taken as zoomed out, so the village could stay zoomed in."),
+        ("Improved", "Donations",
+         "Greyed-out cards aren't lost, a request that names its units gets them first, and siege machines and "
+         "main troops further along the list are reached."),
+        ("Improved", "Royal Champion walk",
+         "Her Invisibility Spells lead the way and follow her better."),
+    ],
     "1.9.5": [
         ("New", "League bonus farming",
          "Turn it on under Attacking → Ending the battle: every base is attacked, the whole army goes down at once "

@@ -52,6 +52,11 @@ TITLE_NAME = re.compile(r"upgrade\s*(.*?)\s*to\s*leve", re.IGNORECASE)  # "Upgra
 TITLE_ABOVE, TITLE_BELOW = 30, 30  # the window's title: this far above and below its X's middle
 TITLE_LEFT = 150  # from this x to its X
 
+# Timings, in seconds (more above).
+SCROLL_WAIT = 0.8  # after swiping the list
+WINDOW_POLL = 0.5  # between looks for the upgrade window
+CONFIRM_WAIT = 1.5  # after Confirm, before the level is read again
+
 
 def _plain(text: str) -> str:
     from farmbot.tasks.row_names import _plain as plain
@@ -223,7 +228,7 @@ def _scroll(game: Game) -> bool:
     x, y = w - LIST_SWIPE_X, h - LIST_SWIPE_FROM_BOTTOM
     before = game.refresh().copy()
     game.swipe(x, y, x, y - LIST_PAGE, duration_ms=SLOW_SWIPE_MS)
-    game.wait(0.8)
+    game.wait(SCROLL_WAIT)
     return not list_still(before, game.refresh())
 
 
@@ -254,7 +259,7 @@ def _upgrade(game: Game, name: str, y: int, lst: BuildList) -> str:
         game.tap(w - 280, y)
         deadline = game.clock() + WINDOW_TIMEOUT
         while game.clock() < deadline:
-            game.wait(0.5)
+            game.wait(WINDOW_POLL)
             game.refresh()
             confirm = green_confirm(game)
             if confirm is not None:
@@ -283,7 +288,7 @@ def _upgrade(game: Game, name: str, y: int, lst: BuildList) -> str:
         return "gems"
     before = level_in(title)
     game.tap_match(confirm)
-    game.wait(1.5)
+    game.wait(CONFIRM_WAIT)
     game.refresh()
     after_title = window_title(game, list_y)
     after = level_in(after_title)

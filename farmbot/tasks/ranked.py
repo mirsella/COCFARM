@@ -16,6 +16,8 @@ later.
 
 from __future__ import annotations
 
+from typing import Callable
+
 import logging
 
 from farmbot import screens, starlog
@@ -29,6 +31,10 @@ log = logging.getLogger(__name__)
 MOST = 20  # ranked attacks in one go at most (a day has fewer: a guard against going round for ever)
 MENU_WAIT = 6  # s for the battle menu to open
 BATTLE_WAIT = 40  # s from Find a Match to the base on screen (the search, the clouds)
+
+# Timings, in seconds (more above).
+MENU_POLL = 0.5  # between looks while the battle menu opens
+CARDS_SLIDE_WAIT = 0.5  # the menu's cards slide in one after the other
 
 
 class RankedError(RuntimeError):
@@ -49,10 +55,10 @@ def open_menu(game: Game) -> bool:
         return False
     deadline = game.clock() + MENU_WAIT
     while game.clock() < deadline:
-        game.wait(0.5, exact=True)
+        game.wait(MENU_POLL, exact=True)
         game.refresh()
         if game.find(T.FIND_MATCH) or (game.has(T.ATTACK_COOLDOWN) and game.find(T.ATTACK_COOLDOWN)):
-            game.wait(0.5, exact=True)  # (the cards slide in one after the other)
+            game.wait(CARDS_SLIDE_WAIT, exact=True)
             game.refresh()
             return True
     return False
@@ -66,9 +72,10 @@ def _to_battle(game: Game) -> bool:
     return attack.into_battle(game, BATTLE_WAIT, "Ranked")
 
 
-def attacks(game: Game, cfg: Config, most: int = MOST) -> int:
+def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], None] | None = None) -> int:
     """Every ranked attack there is to make, from the home village and back
-    to it. Returns how many were made."""
+    to it. Returns how many were made. ``prepare``: run once, from the home
+    village, when there's an attack to make (the army made for it)."""
     done = 0
     while done < most:
         if not open_menu(game):
@@ -79,6 +86,11 @@ def attacks(game: Game, cfg: Config, most: int = MOST) -> int:
                      "nothing to start on the Ranked Battle card (not signed up for the tournament, or no "
                      "attacks left today)")
             break
+        if prepare is not None:
+            screens.settle(game)  # (the battle menu closed: the army is made from the village)
+            prepare()
+            prepare = None
+            continue  # (the menu opened again)
         game.tap(button.x, button.y)
         if not _to_battle(game):
             log.info("Ranked: Find a Match led to no battle (no attacks left, most likely)")

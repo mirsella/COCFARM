@@ -34,27 +34,48 @@ class Match:
 
     @property
     def point(self) -> tuple[int, int]:
+        """Where the match is, as a point."""
         return (self.x, self.y)
 
 
 class TemplateLibrary:
     def __init__(self, root: str | Path):
         self.root = Path(root)
-        self._cache: dict[Path, tuple[float, np.ndarray]] = {}
+        self._cache: dict[Path, tuple[float, np.ndarray, np.ndarray | None]] = {}
 
-    def _load(self, path: Path) -> np.ndarray:
+    def _read(self, path: Path) -> tuple[np.ndarray, np.ndarray | None]:
         # Keyed on the file's time stamp so a picture re-captured in the
         # GUI is picked up by a bot that is already running.
         stamp = path.stat().st_mtime
         cached = self._cache.get(path)
         if cached is None or cached[0] != stamp:
-            image = imagefile.read(str(path), cv2.IMREAD_COLOR)
+            image = imagefile.read(str(path), cv2.IMREAD_UNCHANGED)
             if image is None:
                 raise FileNotFoundError(f"cannot read template {path}")
-            self._cache[path] = cached = (stamp, image)
-        return cached[1]
+            mask = None
+            if image.ndim == 2:
+                image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+            elif image.shape[2] == 4:
+                # A see-through picture (an object cut out of the ground) is
+                # matched on its solid pixels only: what's behind it differs.
+                alpha = image[..., 3]
+                if (alpha < 255).any():
+                    mask = np.where(alpha > 0, 255, 0).astype(np.uint8)
+                image = np.ascontiguousarray(image[..., :3])
+            self._cache[path] = cached = (stamp, image, mask)
+        return cached[1], cached[2]
+
+    def _load(self, path: Path) -> np.ndarray:
+        return self._read(path)[0]
+
+    def mask(self, name: str) -> np.ndarray | None:
+        """The solid pixels of picture ``name`` (a relative path without
+        suffix, as ``get`` names them), or ``None`` for a plain picture."""
+        return self._read(self.root / f"{name}.png")[1]  # (a name may hold a dot)
 
     def paths(self, name: str) -> list[Path]:
+        """The picture files for ``name``: ``name.png`` and any in a ``name/``
+        folder (other looks of the same thing)."""
         target = self.root / name
         # ``name.png``, and any other looks of it in a ``name/`` directory
         # (a button drawn a little differently on another emulator or theme).
@@ -65,6 +86,7 @@ class TemplateLibrary:
         return found
 
     def has(self, name: str) -> bool:
+        """Whether there's any picture for ``name``."""
         return bool(self.paths(name))
 
     def get(self, name: str) -> list[tuple[str, np.ndarray]]:
@@ -91,17 +113,25 @@ def match_template(
     region: Rect | None = None,
     name: str = "",
     min_distance: int | None = None,
+    mask: np.ndarray | None = None,
 ) -> list[Match]:
     """All matches of one template above ``threshold``, best first.
 
     Overlapping hits are collapsed: a hit closer than ``min_distance``
     (default: half the template's smaller side) to a better one is dropped.
+    ``mask``: only its non-zero pixels of the template are compared.
     """
     area, ox, oy = _crop(screen, region)
     th, tw = template.shape[:2]
     if area.shape[0] < th or area.shape[1] < tw:
         return []
-    hits = _coarse_hits(area, template, threshold)
+    if mask is not None:
+        scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
+        scores[~np.isfinite(scores)] = -1  # flat spots divide by zero
+        ys, xs = np.where(scores >= threshold)
+        hits = [(float(scores[y, x]), int(x), int(y)) for y, x in zip(ys, xs)]
+    else:
+        hits = _coarse_hits(area, template, threshold)
     if hits is None:
         scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED)
         ys, xs = np.where(scores >= threshold)
@@ -314,6 +344,8 @@ class Vision:
         self.two_sizes: set[str] = set()
 
     def font(self, name: str) -> Font:
+        """The digit font in the folder ``name`` (loaded once). Raises
+        FileNotFoundError if there's no such folder."""
         if name not in self._fonts:
             directory = self.library.root / name
             if not directory.is_dir():
@@ -328,9 +360,18 @@ class Vision:
         threshold: float | None = None,
         region: Rect | None = None,
     ) -> list[Match]:
+        """Every place ``name``'s pictures match ``screen`` (within ``region``),
+        best first. Each picture is looked for at the size it was last seen
+        at, then its own, then the window's."""
         threshold = self.default_threshold if threshold is None else threshold
         matches: list[Match] = []
+        masks = getattr(self.library, "mask", lambda _: None)
         for tname, image in self.library.get(name):
+            mask = masks(tname)
+            if mask is not None:
+                # A cut-out (map objects, seen at the map's one size): its own size only.
+                matches.extend(match_template(screen, image, threshold, region, tname, mask=mask))
+                continue
             cached = self.scales.get(tname, 1.0)
             found = match_template(screen, _resized(image, cached), threshold, region, tname)
             if found and tname not in self.scales:
@@ -401,6 +442,7 @@ class Vision:
         threshold: float | None = None,
         region: Rect | None = None,
     ) -> Match | None:
+        """The best place ``name`` matches ``screen``, or None."""
         matches = self.find_all(screen, name, threshold, region)
         return matches[0] if matches else None
 

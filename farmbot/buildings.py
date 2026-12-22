@@ -12,10 +12,14 @@ plays as it would without it.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from farmbot.geometry import Point
+
+if TYPE_CHECKING:
+    from farmbot.vision import Vision
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +31,7 @@ AIR_DEFENSE_LIKENESS = 0.65
 APART = 0.6  # matches nearer than this share of the picture's size are the same building
 
 
-def find(vision, screen: np.ndarray, name: str, threshold: float = LIKENESS) -> list[Point]:
+def find(vision: Vision, screen: np.ndarray, name: str, threshold: float = LIKENESS) -> list[Point]:
     """Where the building ``name`` (a picture folder) stands on ``screen``,
     one point per building, best match first. [] if none, or no picture."""
     if screen is None or not vision.library.has(name):

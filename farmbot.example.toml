@@ -37,12 +37,14 @@ min_dark = 0
 match_any = false
 max_searches = 150
 next_delay = 2.5
+settle_reads = 4  # readings of a base's loot (0.3 s apart) for two in a row to agree, before it's skipped
 sound_on_match = false
 min_own_gold_share = 0.01  # of what your gold storages hold
 maintain_only = false
 
 [attack]
 sides = ["nw", "ne", "sw", "se"]
+pair_sides = false  # farming: only the two opposite sides of these (nw+se or ne+sw) found widest on each base
 waves = 1
 troop_speed = 7
 wave_speed = 8
@@ -69,6 +71,12 @@ spells = "bat"  # "bat": only Bat Spells; "earthquake": Bat Spells and Earthquak
 quakes_per_spot = 4  # Earthquake Spells this many at a time on one spot (4 open the walls there), the rest elsewhere
 quake_aim = "path"  # "path": quakes first, on the walls where the troops go in (good with Valkyries); "spots": after the troops, round the middle
 funnel = "off"  # quake_aim "path": "off", or before the army "troops" (2 at each end of the way in) or "heroes" (all but the Warden) clear the outside first
+push_lead = "quakes"  # quake_aim "path": "quakes" (Earthquakes, then the heroes behind them) or "heroes" (heroes and siege first where the troops go in, then the Earthquakes, then the troops)
+warden_mode = "auto"  # the Grand Warden walks or flies: "auto" (as the army: an air army, he flies), "ground", "air" or "off" (as the game has him)
+rage_ahead = false  # Rage/Haste one at a time ahead of the troops on their way in (one-side pushes), not all at once
+hero_side = "troops"  # heroes and siege: all with the "troops" (where most went out), or "round" the sides
+totem_timing = "after"  # Totem Spells "after" the first troop card, or "before" any troops
+hero_step_out = 40  # a hero or siege machine refused on the red area: tried again this many px further out (0: another side)
 spell_spot = "random"  # one spot: "middle" of the base, or "random" within its middle half
 # War and ranked battles: "side" sends the army in from one side, "corner" from two neighbouring
 # sides, "spread" round the base as when farming. Spells then follow the push, after the delay.
@@ -137,6 +145,11 @@ request_troops = false
 request_text = ""
 request_every_minutes = 30
 donate = false
+# Look at the chat for requests every N-M minutes, e.g. 5 and 10 (random; 0 and 0 = every round).
+donate_every_min = 0
+donate_every_max = 0
+# With attacking off: look around now and then while waiting (nothing is tapped).
+idle_actions = false
 # Troops to give first, in order (names as in farmbot/units.py); then the space
 # left goes to the biggest troops that fit (donate_fill). Siege machines and
 # spells: only the ones listed.
@@ -152,9 +165,13 @@ active_hours = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
 daily_attacks_min = 0
 daily_attacks_max = 0
 # Rest now and then: after 15-25 attacks (random), for 5-20 minutes (random).
+# break_by = "minutes": after 30-60 minutes of play instead (attacks or not).
 breaks = false
+break_by = "attacks"
 break_every_min = 15
 break_every_max = 25
+break_play_min = 30
+break_play_max = 60
 break_minutes_min = 5
 break_minutes_max = 20
 
@@ -176,10 +193,17 @@ mode = "home"  # "home", "builder", or "auto": one village until its stop_when_f
 auto_first = "home"  # mode "auto": start with "home" or "builder"
 stop_when_full = []  # e.g. ["gold", "elixir"]
 theme = "auto"  # the window: "auto" follows Windows, or "light" / "dark"
+language = "en"  # the window's language: one of the files in locales/ ("uk", "es", "pt-BR"...)
 check_updates = true  # look for a newer COCFARM on GitHub by itself (at most once an hour)
 templates = "templates"
 threshold = 0.85
 collect_resources = true
+# Also every N-M minutes, e.g. 10 and 20 (random; 0 and 0 = by rounds only), and when it
+# starts and after each break.
+collect_minutes_min = 0
+collect_minutes_max = 0
+collect_on_start = true
+collect_after_break = true
 loop_delay = 3.0
 history = "attacks.csv"
 error_screens = "screens/errors"

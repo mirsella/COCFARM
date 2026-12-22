@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
+.testmondata*
 .venv/
 screens/
 farmbot.toml
@@ -9,16 +10,19 @@ attacks.csv
 build/
 dist/
 
-# Game screenshots (show other players): kept locally, never published
-tests/fixtures/*.webp
+# Game screenshots (other players, your own accounts): kept locally, never published.
+# Tests that need one are skipped where it's missing (tests/conftest.py).
+tests/fixtures/
+tests/**/*.webp
+tests/**/*.png
+tests/**/*.jpg
+tests/**/*.jpeg
 docs/*.png
 logs/
 update.json
 _update/
 
-# Not published: private tests, docs, third-party samples
-/tests/*
-!/tests/test_marble.py
+# Not published: docs, third-party samples
 docs/
 samples/
 farmbot.log
@@ -37,6 +41,8 @@ clan_games.json
 
 # A tool for working on the raids (recording them to replay): kept locally
 farmbot/recorder.py
+tests/test_recorder.py
+tests/replay.py
 
 # Local copies of work-in-progress changes (never pushed)
 *.patch
@@ -48,3 +54,22 @@ templates/redact/
 gui-changes.md
 gui-layout.md
 inv.json
+
+# Daily copies of the settings files, made before they change: kept locally
+backups/
+
+# Attack setups saved under a name (Home village → Attacking): kept locally
+attack_setups.json
+settings_history.json
+
+# Files COCFARM writes while it runs (crash traces, the game version seen,
+# star bonus battles, the first-run tour): this PC's, never shared
+crash.log
+game_version.json
+star_battles.csv
+onboarding.json
+
+# Claude Code's local notes and worktrees (account names, full repo copies)
+.claude/
+/settings-backup/
+/settings-broken/

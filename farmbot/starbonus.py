@@ -40,6 +40,7 @@ EARNED_BRIGHTER = 1.6  # ...or this many times the darkest star's (the screen di
 EARNED_GREY = 40  # ...and this colourless (HSV saturation, 0-255)
 MIDDLE = 3  # px around a star's centre read for its colour
 STARS = 5  # the strip's stars: fewer seen is a strip half covered (by a window, say): not read
+BATTLE_STARS = 3  # a battle wins this many stars at most
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,13 @@ class Stars:
 
     @property
     def done(self) -> bool:
+        """Whether every star of the bonus is earned."""
         return self.earned >= self.total
+
+    @property
+    def within_reach(self) -> bool:
+        """One battle can complete the strip: some stars still to earn, no more than a battle wins."""
+        return not self.done and self.total - self.earned <= BATTLE_STARS
 
 
 def _middle(screen: np.ndarray, x: int, y: int) -> tuple[float, float]:

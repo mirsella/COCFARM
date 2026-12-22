@@ -29,4 +29,5 @@ BLUESTACKS_PROFILE = "optp"  # BlueStacks' device profile code for it (reports O
 
 
 def describe() -> str:
+    """The standard emulator settings in a line, for the log."""
     return f"{WIDTH}x{HEIGHT} {DPI} DPI, {CPUS} CPU cores, {MEMORY} MB, {FPS} FPS, {BRAND} {MODEL_NAME} ({MODEL})"

@@ -35,8 +35,13 @@ import sys
 from collections.abc import Iterable
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from farmbot import __version__
+
+if TYPE_CHECKING:
+    from farmbot.config import Config
+    from farmbot.platform.base import Device
 
 # GitHub refuses an issue or a comment over 65,536 characters: the pasted
 # log, with its header and code fence, stays under that.
@@ -61,6 +66,8 @@ _RULES: list[tuple[re.Pattern, str]] = [
     # (GitHub's are kept whole: the update check's, nothing personal.)
     (re.compile(r"\b(https?://)([^/\s:@]+@)?(?!(?:[\w-]+\.)*github(?:usercontent)?\.com\b)([^/\s?#'\"<>]+)"
                 r"[^\s'\"<>]*", re.I), r"\1\3/<removed>"),
+    # A Discord webhook pasted without its https:// (the address above misses it).
+    (re.compile(r"\b((?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/)[^\s'\"<>]+", re.I), r"\1<removed>"),
     (re.compile(r"\b[\w.%+-]+@[\w-]+(\.[\w-]+)+\b"), "<email>"),
     (re.compile(r"\b\d{6,12}:[\w-]{30,}\b"), "<token>"),  # a Telegram bot's
     # The Windows user's folders, either slash: C:\Users\name\..., /Users/name/...
@@ -78,14 +85,14 @@ _RULES: list[tuple[re.Pattern, str]] = [
 # bare a.b.c.d is a version far more often: LDPlayer 14.0.29.2.)
 _IP = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
 _IP_PORT = re.compile(r":\d")
-_IP_SAID = re.compile(r"(?i)(//|@|\b(?:ip|address|host)\s?[:=]?\s?)$")
+_IP_SAID = re.compile(r"(?i)(//|@|\b(?:ip|address|host|serial|endpoint|connect(?:ed)?(?:\s+to)?)\s?[:=]?\s?)$")
 _KEPT_IPS = {"127.0.0.1", "0.0.0.0", "255.255.255.255"}
 _ACCOUNT = re.compile(r"Account( \d+)?")  # the bot's own names for an account it couldn't read: not personal
 # The names emulators give their instances themselves: not personal, and kept.
 _OWN_TITLE = re.compile(r"(LDPlayer|Android Device|BlueStacks( App Player)?|MuMu( ?Player)?( \d+)?|COCFARM spare)"
                         r"([ _-]?\d+)?|(Pie|Nougat|Rvc|Tiramisu)(64|32)?(_\d+)?", re.I)
 # Settings never shown, only whether they're set: they hold addresses or names.
-_SECRET_KEYS = re.compile(r"webhook|token|password|chat_id|secret", re.I)
+_SECRET_KEYS = re.compile(r"webhook|token|password|chat_id|secret|serial|adb_path|ollama", re.I)
 _NAME_KEYS = {"profiles.active", "profiles.default"}
 
 
@@ -182,14 +189,17 @@ def scrub(text: str, names: Iterable[str] = (), words: Iterable[str] | None = No
     text = _IP.sub(_ip, text)
     for word in (private_words() if words is None else words):
         text = re.sub(rf"(?i)(?<![\w]){re.escape(word)}(?![\w])", USER, text)
-    # Player names: exactly as written (a name like "THE" mustn't take out
-    # every "the"), longest first (so "Ann 2" goes before "Ann").
+    # Player names: as written, and (4+ letters) in any case: a case variant
+    # of a name is still the name. Shorter ones stay exact (a name like "THE"
+    # mustn't take out every "the"). Longest first (so "Ann 2" goes before "Ann").
     for name in sorted({n.strip() for n in names}, key=len, reverse=True):
         if len(name) >= 2 and not _ACCOUNT.fullmatch(name):
-            text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w])", PLAYER, text)
+            text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w])", PLAYER, text,
+                          flags=re.IGNORECASE if len(name) >= 4 else 0)
     for title in sorted({t.strip() for t in titles}, key=len, reverse=True):
         if len(title) >= 2 and not _OWN_TITLE.fullmatch(title):
-            text = re.sub(rf"(?<![\w]){re.escape(title)}(?![\w])", INSTANCE, text)
+            text = re.sub(rf"(?<![\w]){re.escape(title)}(?![\w])", INSTANCE, text,
+                          flags=re.IGNORECASE if len(title) >= 4 else 0)
     return text
 
 
@@ -207,7 +217,7 @@ def instance_titles() -> list[str]:
 EMULATOR_KINDS = ("ldplayer", "mumu", "bluestacks")
 
 
-def emulator_section(device, farms: int = 1) -> list[str]:
+def emulator_section(device: Device, farms: int = 1) -> list[str]:
     """What the bot plays on: the emulator and its version, the instance
     (its number, not its name), the connection, and Windows."""
     from farmbot import instances, standard
@@ -265,7 +275,7 @@ def _leaves(obj, prefix: str = ""):
             yield path, value
 
 
-def settings_section(config) -> list[str]:
+def settings_section(config: Config) -> list[str]:
     """The settings: each on/off one under On or Off, by section, and every
     other one that isn't at its default. Ones holding web addresses or
     tokens only say they're set; the profiles' names are player names."""
@@ -384,6 +394,7 @@ def crash_section(path: Path | None = None, most: int = 60) -> list[str]:
 
 
 def count_errors(lines: Iterable[str]) -> int:
+    """How many of ``lines`` are logged at an error level."""
     return sum(1 for line in lines if (m := _LEVEL.match(line)) and m.group(1) in ERROR_LEVELS)
 
 

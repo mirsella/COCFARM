@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
+from typing import Iterable
 
 import cv2
 import numpy as np
@@ -89,8 +90,22 @@ PLACE_THRESHOLD = 0.7  # the two together are found at a lower likeness than one
 # What tapping a row did (upgrade_row): the first two started something.
 UPGRADED, PLACED, LOCKED, FAILED = "upgraded", "placed", "locked", ""
 
+# Timings, in seconds.
+FILTER_MENU_WAIT = 1.0  # for the filter menu to open or close, when no sort picture shows it
+TAB_WAIT = 1.2  # after tapping one of the list's tabs
+LIST_SETTLE_WAIT = 0.8  # before the list is looked at for coming to rest
+LIST_SETTLE_POLL = 0.3  # between looks while it comes to rest
+PAGE_SWIPE_WAIT = 0.3  # between two page swipes when a page is skipped unread
+WINDOW_CLOSE_WAIT = 0.8  # after closing a window with its X
+CONFIRM_POLL = 0.5  # between looks for a building's window (or its tick and cross)
+UPGRADE_WAIT = 1.5  # after confirming an upgrade
+CROSS_WAIT = 1.0  # after taking a new building away again
+TICK_WAIT = 1.5  # after building a new building where the game put it
+ROW_TAP_WAIT = 1.0  # after tapping a FREE row
+
 
 def started(outcome: str) -> bool:
+    """Whether ``outcome`` means the upgrade or building got going."""
     return outcome in (UPGRADED, PLACED)
 
 # The first row of a tab, on its own: a dark grey bar (an upgrade or research
@@ -151,6 +166,7 @@ class BuildList:
 
     @property
     def resources(self) -> tuple[str, ...]:
+        """The resources the list's prices are in."""
         return tuple(self.cost_icons)
 
 
@@ -215,7 +231,7 @@ def same_look(a: tuple, b: tuple) -> bool:
     return False
 
 
-def passed_over(row: Row, skip) -> bool:
+def passed_over(row: Row, skip: Iterable[tuple] | None) -> bool:
     """Whether ``row`` is one in ``skip``: (resource, price, look) of the
     rows that wouldn't upgrade. Another row of the same price isn't."""
     return any(kind == row.kind and price == row.price and same_look(look, row.look)
@@ -223,6 +239,7 @@ def passed_over(row: Row, skip) -> bool:
 
 
 def skip_key(row: Row) -> tuple:
+    """What tells a row apart, for remembering the ones to pass over."""
     return row.kind, row.price, row.look
 
 
@@ -366,7 +383,7 @@ def _set_filter(game: Game, resource: str | None, kind: str | None, sort: str | 
 
     game.tap_match(button)
     if not sorts or not _until(game, shown, MENU_OPENS):
-        game.wait(1.0)  # (no sort pictures to see it by: as long as it takes)
+        game.wait(FILTER_MENU_WAIT)  # (no sort pictures to see it by: as long as it takes)
     else:
         _still(game, menu, MENU_OPENS)  # it slides open: its buttons found where they stop
     ok, grey = True, False
@@ -393,7 +410,7 @@ def _set_filter(game: Game, resource: str | None, kind: str | None, sort: str | 
             ok &= bool(m) and _lit(game.screen, m)
     game.tap_match(button)  # closes the menu
     if not sorts or not _until(game, lambda: not shown(), MENU_CLOSES):
-        game.wait(1.0)
+        game.wait(FILTER_MENU_WAIT)
     _settled(game, LIST_SETTLES)  # the rows re-sort
     return ok, grey
 
@@ -430,7 +447,7 @@ def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
     for _ in range(2):
         before = game._current()[title].astype(np.int16)
         game.tap(w - lst.tabs[tab], h - lst.tab_from_bottom)
-        game.wait(1.2)
+        game.wait(TAB_WAIT)
         game.refresh()
         lit = tab_open(game, tab, lst)
         if lit or (lit is None and float(np.abs(game.screen[title].astype(np.int16) - before).mean()) > 5):
@@ -581,10 +598,10 @@ def settle_list(game: Game, looks: int = 4) -> None:
     swipe still coasts a little), the screen refreshed. Rows read while it
     moves are tapped where they no longer are (a wall, say, slid into the
     upgrade's place). Raises ListClosed if the list isn't there any more."""
-    game.wait(0.8)
+    game.wait(LIST_SETTLE_WAIT)
     before = game.refresh().copy()
     for _ in range(looks):
-        game.wait(0.3, exact=True)
+        game.wait(LIST_SETTLE_POLL, exact=True)
         if list_still(before, game.refresh()):
             break
         before = game.screen.copy()
@@ -629,7 +646,7 @@ def first_affordable(game: Game, budget: dict[str, int], lst: BuildList = HOME,
         if far:
             log.debug("Upgrades: the page costs %s+ (budget %s): swiping a page past unread",
                       f"{min(r.price for r in on_show):,}", f"{amount:,}")
-            game.wait(0.3)
+            game.wait(PAGE_SWIPE_WAIT)
             game.swipe(x, y, x, y - LIST_PAGE, duration_ms=SLOW_SWIPE_MS)
         settle_list(game)  # (looked at for rows on the next turn)
         if list_still(before, game.screen):
@@ -688,20 +705,7 @@ def dearest_affordable(game: Game, kind: str, amount: int, lst: BuildList = HOME
         if list_still(before, game.screen):
             break
     if best is None:
-        # Everything from here down to the boundary was passed over, but the
-        # list may have been left part way down (by the row tried before):
-        # the cheaper rows above, dearest (lowest) first, up to the top.
-        for _ in range(MAX_SORTED_SCROLLS):
-            before = game.screen
-            game.swipe(x, y - LIST_PAGE, x, y, duration_ms=SLOW_SWIPE_MS)
-            settle_list(game)
-            if list_still(before, game.screen):
-                return None  # the top: nothing above
-            for m, row in reversed(priced(game, (kind,), lst)):
-                if row is not None and not too_dear(m, row) and not passed_over(row, skip):
-                    log.debug("Upgrades: the rows below passed over; the dearest above is %s", f"{row.price:,}")
-                    return _clear_of_top(game, row, kind, lst, x, y)
-        return None
+        return _dearest_above(game, kind, lst, skip, x, y, too_dear)
     # It may be on the page before (the boundary at the top of this one).
     for back in range(2):
         for r in rows(game, (kind,), lst):
@@ -711,6 +715,24 @@ def dearest_affordable(game: Game, kind: str, amount: int, lst: BuildList = HOME
             break
         game.swipe(x, y - LIST_PAGE, x, y, duration_ms=SLOW_SWIPE_MS)
         settle_list(game)
+    return None
+
+
+def _dearest_above(game: Game, kind: str, lst: BuildList, skip: set[tuple] | None, x: int, y: int,
+                   too_dear) -> Row | None:
+    """For :func:`dearest_affordable`: everything from here down to the boundary was passed over,
+    but the list may have been left part way down (by the row tried before): the cheaper rows
+    above, dearest (lowest) first, up to the top."""
+    for _ in range(MAX_SORTED_SCROLLS):
+        before = game.screen
+        game.swipe(x, y - LIST_PAGE, x, y, duration_ms=SLOW_SWIPE_MS)
+        settle_list(game)
+        if list_still(before, game.screen):
+            return None  # the top: nothing above
+        for m, row in reversed(priced(game, (kind,), lst)):
+            if row is not None and not too_dear(m, row) and not passed_over(row, skip):
+                log.debug("Upgrades: the rows below passed over; the dearest above is %s", f"{row.price:,}")
+                return _clear_of_top(game, row, kind, lst, x, y)
     return None
 
 
@@ -912,7 +934,7 @@ def top_row_affordable(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME
     return price_affordable(game.screen, min(icons, key=lambda i: i.y))
 
 
-def price_affordable(screen: np.ndarray, m) -> bool | None:
+def price_affordable(screen: np.ndarray, m: Match) -> bool | None:
     """Whether the price beside cost icon ``m`` is drawn white (can be paid)
     or red (can't); ``None`` if it can't be told."""
     x0, y0 = m.x - round(PRICE_LEFT * m.h), m.y - m.h // 2 - 2
@@ -936,7 +958,7 @@ CONFIRM_SIZES = (0.8, 0.87, 0.94, 1.08, 1.15, 1.22, 1.29)
 CONFIRM_PICTURE_H = 20  # px tall the Confirm picture is: the green looked at goes by it
 
 
-def green_confirm(game: Game, any_size: bool = False):
+def green_confirm(game: Game, any_size: bool = False) -> Match | None:
     """The upgrade window's Confirm that pays in resources: green. (The grey
     one next to it spends a Hammer magic item: never pressed.) ``any_size``:
     looked for at CONFIRM_SIZES too (slow: only once the window is open)."""
@@ -985,7 +1007,7 @@ GEM_BELOW_BUTTON = 80  # an upgrade window's price is this far below its button'
 GEM_ABOVE_BUTTON = 250
 
 
-def shows_gems(screen, top: int, bottom: int, gem) -> bool:
+def shows_gems(screen: np.ndarray, top: int, bottom: int, gem: np.ndarray) -> bool:
     """True if a gem icon is anywhere in the window between ``top`` and
     ``bottom`` (bot px)."""
     area = screen[max(top, 0):bottom, POPUP_AREA[0]:POPUP_AREA[1]]
@@ -1017,7 +1039,7 @@ def close_windows(game: Game, list_close_y: int) -> None:
         if not xs:
             return
         game.tap_match(max(xs, key=lambda m: m.score))
-        game.wait(0.8)
+        game.wait(WINDOW_CLOSE_WAIT)
 
 
 def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
@@ -1039,7 +1061,7 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         # the builder base's map (two bases) that can take a while.
         deadline = game.clock() + (BB_CONFIRM_TIMEOUT if lst.builder_base else CONFIRM_TIMEOUT)
         while confirm is None and game.clock() < deadline:
-            game.wait(0.5)
+            game.wait(CONFIRM_POLL)
             game.refresh()
             if placing(game):
                 return PLACED if place(game) else FAILED
@@ -1064,7 +1086,7 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         confirm = None
     if confirm is not None:
         game.tap(*confirm)
-        game.wait(1.5)
+        game.wait(UPGRADE_WAIT)
     elif locked:
         log.info("Upgrades: that upgrade is locked until other buildings are built; on to the next")
     else:
@@ -1109,7 +1131,7 @@ def place(game: Game) -> bool:
     deadline = game.clock() + PLACE_TIMEOUT
     pair = placing(game)
     while pair is None and game.clock() < deadline:
-        game.wait(0.5)
+        game.wait(CONFIRM_POLL)
         game.refresh()
         pair = placing(game)
     if pair is None:
@@ -1118,10 +1140,10 @@ def place(game: Game) -> bool:
     if not _green(game.screen, tick):
         log.info("Upgrades: no room for that new building; leaving it for now")
         game.tap_match(cross)
-        game.wait(1.0)
+        game.wait(CROSS_WAIT)
         return False
     game.tap_match(tick)
-    game.wait(1.5)
+    game.wait(TICK_WAIT)
     game.refresh()
     window = game.find_all(T.CLOSE)
     if not window and placing(game) is None:
@@ -1134,13 +1156,13 @@ def place(game: Game) -> bool:
         if not window:
             break
         game.tap_match(max(window, key=lambda m: m.score))
-        game.wait(0.8)
+        game.wait(WINDOW_CLOSE_WAIT)
         game.refresh()
         window = game.find_all(T.CLOSE)
     again = placing(game)
     if again:
         game.tap_match(again[1])
-        game.wait(1.0)
+        game.wait(CROSS_WAIT)
     return False
 
 
@@ -1165,7 +1187,7 @@ def place_free(game: Game, m: Match) -> bool:
     was put down)."""
     w, _ = game.size
     game.tap(w - ROW_TAP_FROM_RIGHT, m.y - round(FREE_TAP_ABOVE * m.h))
-    game.wait(1.0)
+    game.wait(ROW_TAP_WAIT)
     game.refresh()
     return place(game)
 

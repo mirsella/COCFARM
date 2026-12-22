@@ -4,26 +4,31 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPoint, QSize, Qt, QUrl
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QStackedWidget,
+                               QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, IconWidget, LineEdit, MessageBoxBase,
                             PrimaryPushButton, PushButton, ScrollArea, SegmentedWidget, SimpleCardWidget,
                             StrongBodyLabel, SubtitleLabel, SwitchButton, TitleLabel, TransparentPushButton,
                             isDarkTheme)
 from qfluentwidgets import FluentIcon as FIF
 
-from farmbot import icons, instances, onboarding
-from farmbot.gui import (ACCENT, BAD, GOOD, LINE, MUTED, ON_ACCENT, TEXT, WARN, BelowTitleBar,
-                         tint)
+from farmbot import gui_lang, i18n, icons, instances, onboarding
+from farmbot.glyphs import Glyph
+from farmbot.gui import (ACCENT, BAD, DISCORD_BLURPLE, DISCORD_URL, GOOD, LINE, MUTED, ON_ACCENT, TEXT, WARN,
+                         BelowTitleBar, WheelScroll, tint)
 
 if TYPE_CHECKING:
     from farmbot.gui import FarmbotWindow
 
-STEPS = ("Welcome", "Your emulator", "Check the game", "What to farm")
-BLURBS = ("What COCFARM does", "Where the game runs", "COCFARM can see it", "Village and loot")
-TITLES = ("Welcome to COCFARM", "Your emulator", "Check the game", "What to farm")
+STEPS = ("Language", "Welcome", "Your emulator", "Check the game", "What to farm")
+BLURBS = ("The window's language", "What COCFARM does", "Where the game runs", "COCFARM can see it",
+          "Village and loot")
+TITLES = ("Choose your language", "Welcome to COCFARM", "Your emulator", "Check the game", "What to farm")
+LANGUAGE, WELCOME, EMULATOR, CHECK, FARM = range(len(STEPS))
 INTROS = (
+    "COCFARM picked the language Windows is in. Pick another and the window changes to it.",
     "COCFARM plays Clash of Clans for you in an Android emulator on this PC. A few choices and it's ready.",
     "Where Clash of Clans runs. COCFARM sets the emulator up by itself (it may restart once).",
     "COCFARM opens the emulator if needed, connects to it, and checks Clash of Clans is installed and signed in.",
@@ -131,6 +136,38 @@ class _RailStep(QWidget):
         super().mouseReleaseEvent(e)
 
 
+class _LanguageTile(QFrame):
+    """A language on the tour's first step: its own name, and its English
+    name under it (neither is a window text, so neither is translated)."""
+
+    def __init__(self, code: str, name: str, own: str, pick):
+        super().__init__()
+        self.code = code
+        self._pick = pick
+        self.setObjectName("languageTile")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setCursor(Qt.PointingHandCursor)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(16, 10, 16, 10)
+        column.setSpacing(0)
+        # Its own name starts where the others do, even written right to left
+        # (Arabic in an English window): a mark sets which side that is.
+        mark = "\u200f" if QApplication.layoutDirection() == Qt.RightToLeft else "\u200e"
+        column.addWidget(StrongBodyLabel(mark + own))
+        column.addWidget(tint(CaptionLabel(name if name != own else " "), MUTED))
+        self.show_picked(False)
+
+    def show_picked(self, on: bool) -> None:
+        shade = "rgba(255,255,255,0.05)" if isDarkTheme() else "rgba(0,0,0,0.03)"
+        self.setStyleSheet(f"#languageTile {{ border: {2 if on else 1}px solid {ACCENT if on else LINE}; "
+                           f"border-radius: 8px; background: {shade if on else 'transparent'}; }}")
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802 (Qt's name)
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self._pick(self.code)
+        super().mouseReleaseEvent(e)
+
+
 class OnboardingDialog(BelowTitleBar, MessageBoxBase):
     """Four steps filling the window (the rest of COCFARM hidden behind):
     welcome, pick the emulator and its instance (or download one), check the
@@ -140,14 +177,14 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
 
     RAIL = 240  # the steps down the left
 
-    def __init__(self, window: FarmbotWindow):
+    def __init__(self, window: FarmbotWindow, step: int = LANGUAGE):
         super().__init__(window)
         self.window_ = window
         self.done_ = False
         self._choices: list[instances.Choice] = []
         self._shown_choices: list[str] | None = None
         self._mode_picked = False
-        self._visited: set[int] = set()  # the steps seen: ticked on the rail
+        self._visited: set[int] = set(range(step))  # the steps seen: ticked on the rail (passed ones too)
         self.yesButton.hide()
         self.cancelButton.hide()
         self.buttonGroup.hide()  # (its own buttons, beside the steps rail)
@@ -177,7 +214,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         self.stack = QStackedWidget()
         self.stack.setStyleSheet("QStackedWidget { background: transparent; }")
         self.content.addWidget(self.stack, 1)
-        for build in (self._welcome, self._emulator, self._check, self._farm):
+        for build in (self._language, self._welcome, self._emulator, self._check, self._farm):
             page = QWidget()
             page.setStyleSheet("background: transparent;")
             column = QVBoxLayout(page)
@@ -186,6 +223,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
             build(column)
             column.addStretch(1)
             scroll = ScrollArea()  # each step on its own: a small window scrolls it, the buttons stay
+            WheelScroll(scroll)
             scroll.setFrameShape(ScrollArea.NoFrame)
             scroll.setWidget(page)
             scroll.setWidgetResizable(True)
@@ -195,7 +233,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
 
         self.skip_button = TransparentPushButton("Skip the tour")
         self.skip_button.clicked.connect(self.skip)
-        self.back_button = PushButton(FIF.LEFT_ARROW, "Back")
+        self.back_button = PushButton(gui_lang.onward(FIF.LEFT_ARROW), "Back")
         self.back_button.clicked.connect(lambda: self.go(self.stack.currentIndex() - 1))
         self.next_button = PrimaryPushButton("Next")
         self.next_button.clicked.connect(self._next)
@@ -215,7 +253,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         # The title bar's Start and status are the window's: back once the tour is done.
         self.title_bar_tools = window.start_button.parentWidget()
         self.title_bar_tools.hide()
-        self.go(0)
+        self.go(step)
 
     # ------------------------------------------------------------ the steps rail
     def _rail(self) -> QFrame:
@@ -224,7 +262,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         rail.setFixedWidth(self.RAIL)
         rail.setStyleSheet(f"#rail {{ background: transparent; border-right: 1px solid {LINE}; }}")
         column = QVBoxLayout(rail)
-        column.setContentsMargins(22, 32, 18, 28)
+        column.setContentsMargins(22, 32, 18, 20)  # (Help on Discord level with the Next button)
         column.setSpacing(0)
         brand = QVBoxLayout()
         brand.setContentsMargins(6, 0, 0, 0)
@@ -267,6 +305,11 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
                                        "the window, and farming starts from there.")), MUTED)
         foot.setContentsMargins(6, 0, 0, 0)
         column.addWidget(foot)
+        help_link = TransparentPushButton(Glyph.DISCORD.icon(color=DISCORD_BLURPLE), "Help on Discord")
+        help_link.setToolTip("Get help, report a bug or suggest a new feature")
+        help_link.clicked.connect(self.open_discord)
+        column.addSpacing(18)
+        column.addWidget(help_link, 0, Qt.AlignHCenter)
         return rail
 
     def _show_rail(self, index: int) -> None:
@@ -286,12 +329,61 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
             tint(note, MUTED)
 
     # ------------------------------------------------------------ steps
+    def _language(self, column: QVBoxLayout) -> None:
+        from farmbot import gui_lang
+
+        self._language_picked = i18n.current()
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.language_tiles: dict[str, _LanguageTile] = {}
+        for n, (code, name, own) in enumerate(i18n.available(first=gui_lang.system_language())):  # Windows' first
+            tile = _LanguageTile(code, name, own, self.pick_language)
+            self.language_tiles[code] = tile
+            grid.addWidget(tile, n // 3, n % 3)
+        column.addLayout(grid)
+        column.addSpacing(4)
+        column.addLayout(_row(_icon(FIF.INFO, 16),
+                              tint(_wrap(CaptionLabel("Words not translated yet show in English. To change it later: "
+                                                      "Advanced → App → Language.")), MUTED), stretch_at=-1))
+
+    def show_languages(self) -> None:
+        for code, tile in self.language_tiles.items():
+            tile.show_picked(code == self._language_picked)
+
+    def pick_language(self, code: str) -> None:
+        self._language_picked = code
+        self.show_languages()
+
+    def change_language(self, code: str) -> None:
+        """The window in ``code``'s language: kept in the settings, and the
+        window made again in it, its tour going on from the next step."""
+        from farmbot import gui_lang
+
+        window = self.window_
+        window._language_told = code  # (no "open COCFARM again" notice: it changes now)
+        self._set("bot.language", code)
+        window._flush_save()
+        gui_lang.install(QApplication.instance(), code)
+        # Making the window again takes a moment: show it's on its way first (in the new language).
+        for widget in (self.next_button, self.back_button, self.skip_button, *self.language_tiles.values()):
+            widget.setEnabled(False)
+        self.next_button.setText("Switching language…")
+        self.next_button.setIcon(FIF.SYNC)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QTimer.singleShot(50, self._reopen)  # (painted before the wait)
+
+    def _reopen(self) -> None:
+        try:
+            self.window_.reopen()
+        finally:
+            QApplication.restoreOverrideCursor()
+
     def _welcome(self, column: QVBoxLayout) -> None:
         grid = QGridLayout()
         grid.setSpacing(12)
         for n, (icon, title, text) in enumerate(FEATURES):
             card, inner = _card(6)
-            inner.setContentsMargins(20, 18, 20, 18)
+            inner.setContentsMargins(20, 14, 20, 14)
             inner.addLayout(_row(_icon(icon, 22), StrongBodyLabel(title), stretch_at=-1))
             inner.addWidget(tint(_wrap(CaptionLabel(text)), MUTED))
             grid.addWidget(card, n // 2, n % 2)
@@ -303,6 +395,24 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
                      "Clash of Clans installed in it, and signed in to your account.",
                      "A couple of minutes for this tour."):
             inner.addLayout(_row(_icon(FIF.ACCEPT, 14), _wrap(BodyLabel(line)), stretch_at=-1))
+        column.addWidget(card)
+        card, inner = _card(6)
+        inner.setContentsMargins(18, 12, 18, 12)
+        logo = IconWidget(Glyph.DISCORD.icon(color=DISCORD_BLURPLE))
+        logo.setFixedSize(32, 32)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addWidget(StrongBodyLabel("Join the COCFARM community on Discord"))
+        words.addWidget(tint(_wrap(CaptionLabel("Get help, report a bug or suggest a new feature, and meet other "
+                                                "farmers. Opens in your browser.")), MUTED))
+        join = PrimaryPushButton(Glyph.DISCORD, "Join the Discord")
+        join.clicked.connect(self.open_discord)
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        row.addWidget(logo)
+        row.addLayout(words, 1)
+        row.addWidget(join, 0, Qt.AlignVCenter)
+        inner.addLayout(row)
         column.addWidget(card)
 
     def _emulator(self, column: QVBoxLayout) -> None:
@@ -497,14 +607,18 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         self.back_button.setVisible(index > 0)
         last = index == len(STEPS) - 1
         self.next_button.setText("Finish" if last else "Next")
-        self.next_button.setIcon(FIF.ACCEPT if last else FIF.RIGHT_ARROW)
-        if index == 1:
+        self.next_button.setIcon(FIF.ACCEPT if last else gui_lang.onward(FIF.RIGHT_ARROW))
+        if index == LANGUAGE:
+            self.show_languages()
+        elif index == EMULATOR:
             self.show_emulators()
-        elif index == 3:
+        elif index == FARM:
             self.show_farm()
 
     def _next(self) -> None:
-        if self.stack.currentIndex() == len(STEPS) - 1:
+        if self.stack.currentIndex() == LANGUAGE and self._language_picked != i18n.current():
+            self.change_language(self._language_picked)
+        elif self.stack.currentIndex() == len(STEPS) - 1:
             self.finish()
         else:
             self.go(self.stack.currentIndex() + 1)
@@ -516,13 +630,18 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         """Done (or skipped): never shown again; to the Dashboard, where farming starts."""
         window = self.window_
         self.done_ = True
+        window._autosave()  # (first: a tour marked done whose choices weren't saved is never shown again)
         onboarding.finish(window.config_path)
-        window._autosave()
         window.onboarding_dialog = None
         self.title_bar_tools.show()
         lock_window(window, False)
         window.show_page("Dashboard")
         self.close()
+
+    def showEvent(self, e) -> None:  # noqa: N802 (Qt's name)
+        # Straight in, no fade: the tour fills the window, and a fade would show the Dashboard through it.
+        self._fit_below_title_bar()
+        QDialog.showEvent(self, e)
 
     def resizeEvent(self, e) -> None:  # noqa: N802 (Qt's name)
         super().resizeEvent(e)
@@ -625,6 +744,10 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
                 value = str(value + 1)  # shown from 1, as the form does
             self._set(path, value)
 
+    def open_discord(self) -> None:
+        """The COCFARM Discord, in the browser: help, bug reports and ideas."""
+        QDesktopServices.openUrl(QUrl(DISCORD_URL))
+
     def download(self, url: str) -> None:
         """The browser downloads the installer (a direct link)."""
         QDesktopServices.openUrl(QUrl(url))
@@ -637,7 +760,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
 
     def refresh(self) -> None:
         """The emulators were listed again (by the window)."""
-        if self.stack.currentIndex() == 1:
+        if self.stack.currentIndex() == EMULATOR:
             self.show_emulators()
 
     # ------------------------------------------------------------ the check
@@ -677,7 +800,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
     def _fix(self) -> None:
         action = self.window_.fix_action
         if action == "setup":  # the emulator or instance: picked a step back
-            self.go(1)
+            self.go(EMULATOR)
             return
         self.check_lines["device"].setText("Checking…")
         self.window_._do_fix(action, retry=self.check)
@@ -753,9 +876,9 @@ def lock_window(window: FarmbotWindow, locked: bool) -> None:
             window.showMaximized()
 
 
-def show(window: FarmbotWindow) -> OnboardingDialog:
+def show(window: FarmbotWindow, step: int = LANGUAGE) -> OnboardingDialog:
     lock_window(window, True)
-    dialog = OnboardingDialog(window)
+    dialog = OnboardingDialog(window, step)
     window.onboarding_dialog = dialog
     dialog.show()  # not modal: nothing waits on it
     return dialog

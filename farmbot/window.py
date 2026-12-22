@@ -55,8 +55,8 @@ def _win32():
         user32, gdi32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32")
         try:  # real pixels, not ones scaled for the Windows display zoom
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        except (AttributeError, OSError):
-            pass
+        except (AttributeError, OSError) as exc:  # (set already, or an older Windows)
+            log.debug("Window capture: DPI awareness not set: %s", exc)
         enum_proc = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
         for name, args, res in [
             ("EnumWindows", [enum_proc, W.LPARAM], W.BOOL),
@@ -145,6 +145,8 @@ class WindowDevice:
         self.hwnd: int | None = None
 
     def connect(self) -> None:
+        """Finds the BlueStacks window by its title. Raises DeviceError if it
+        isn't open."""
         self.hwnd = find_game_view(self.title)
         if self.hwnd is None:
             raise DeviceError(f"no BlueStacks window called {self.title!r} is open")
@@ -157,12 +159,15 @@ class WindowDevice:
         return self.hwnd
 
     def size(self) -> tuple[int, int]:
+        """The game view's size in pixels (width, height)."""
         user32, _, _ = _win32()
         rect = W.RECT()
         user32.GetClientRect(self._view(), ctypes.byref(rect))
         return rect.right, rect.bottom
 
     def screenshot(self) -> np.ndarray:
+        """The game view now, as a BGR image (even behind other windows).
+        Raises DeviceError if it's minimised or can't be captured."""
         user32, gdi32, _ = _win32()
         hwnd = self._view()
         w, h = self.size()
@@ -217,28 +222,35 @@ class WindowDevice:
             user32.SetCursorPos(old.x, old.y)
 
     def tap(self, x: int, y: int) -> None:
+        """One click at (x, y) in the game view, with BlueStacks brought to the
+        front; the cursor goes back where it was."""
         sx, sy = self._screen_point(x, y)
 
         def click(user32) -> None:
             user32.SetCursorPos(sx, sy)
             time.sleep(0.02)
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, None)
-            time.sleep(0.04)
-            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, None)
+            try:
+                time.sleep(0.04)
+            finally:  # (never left with the button held down, even on Ctrl+C)
+                user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, None)
 
         self._with_mouse(click)
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
+        """One mouse drag from (x1, y1) to (x2, y2) over ``duration_ms``."""
         (sx1, sy1), (sx2, sy2) = self._screen_point(x1, y1), self._screen_point(x2, y2)
         steps = max(5, duration_ms // 20)
 
         def drag(user32) -> None:
             user32.SetCursorPos(sx1, sy1)
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, None)
-            for i in range(1, steps + 1):
-                time.sleep(duration_ms / 1000 / steps)
-                user32.SetCursorPos(sx1 + (sx2 - sx1) * i // steps, sy1 + (sy2 - sy1) * i // steps)
-            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, None)
+            try:
+                for i in range(1, steps + 1):
+                    time.sleep(duration_ms / 1000 / steps)
+                    user32.SetCursorPos(sx1 + (sx2 - sx1) * i // steps, sy1 + (sy2 - sy1) * i // steps)
+            finally:  # (never left with the button held down, even on Ctrl+C)
+                user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, None)
 
         self._with_mouse(drag)
 
@@ -254,6 +266,7 @@ class WindowDevice:
             user32.keybd_event(vk, scan, KEYEVENTF_KEYUP, None)
 
     def type_text(self, text: str) -> None:
+        """Types ``text`` with key presses, BlueStacks in front."""
         self._front()
         for char in text:
             self._key(char=char)
@@ -265,6 +278,8 @@ class WindowDevice:
         self._key(VK_ESCAPE)
 
     def start_app(self, package: str) -> None:
+        """Opens ``package`` through BlueStacks' own player. Raises DeviceError
+        without the player's path."""
         if not self.player_exe:
             raise DeviceError(f"can't start {package} without ADB: open it in BlueStacks yourself")
         args = [self.player_exe, "--cmd", "launchApp", "--package", package]
@@ -273,11 +288,13 @@ class WindowDevice:
         subprocess.Popen(args, creationflags=NO_WINDOW)
 
     def stop_app(self, package: str) -> None:
+        """Presses Back (there's no force-stop without ADB)."""
         # Without ADB there is no "force stop". Restarting the app is only a
         # way of recovering, so going back to it is the closest thing.
         log.info("Can't close the game without ADB; pressing Back instead")
         self.back()
 
     def foreground_package(self) -> str:
+        """The game's package: without ADB, the game is taken to be open."""
         # Without ADB the running app can't be asked for; assume the game is open.
         return self.package

@@ -38,6 +38,7 @@ BLUESTACKS_PORTS = range(5705, 5905, 10)
 
 
 def ldplayer_port(index: int) -> int:
+    """The ADB port of LDPlayer's instance ``index``."""
     return LDPLAYER_BASE + LDPLAYER_STEP * index
 
 

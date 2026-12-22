@@ -17,6 +17,7 @@ import itertools
 import logging
 import math
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Iterator
 
 import cv2
 import numpy as np
@@ -26,6 +27,9 @@ from farmbot.armybar import Card
 from farmbot.config import WALK_FOXES, Config
 from farmbot.game import Game, T
 from farmbot.geometry import Point
+
+if TYPE_CHECKING:
+    from farmbot.townhall import Village
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +119,7 @@ SPEAR_EARLY_LEVEL = 9  # ...from this level of the spear on (by the village expo
 # judgement, not the game's (a third of an Epic piece's 27): an unknown level goes early, as before
 LOOK_EVERY = 0.1  # s between looks at her health (a screenshot is most of a look: 18 Nov, looks
 # 0.8-2 s apart sent spells 2-3 s after she'd been hit)
+SPELL_TAP_WAIT = 0.1  # s after tapping the spell's card
 
 
 @dataclass
@@ -385,7 +390,7 @@ def start_point(edges: dict[str, list[Point]], side: str) -> Point:
     return plan.nearest_point(edges, side, plan.middle(edges[side]))
 
 
-def spear_level(village) -> int | None:
+def spear_level(village: Village | None) -> int | None:
     """The Rocket Spear's level by the village export already kept (never
     read for this), None without one. (The export lists an Epic piece at
     level 1 whether it's had or not: it's only gone by once the spear's seen
@@ -403,7 +408,7 @@ def spear_early(level: int | None) -> bool:
 
 def walk(game: Game, cfg: Config, singles: list[Card], troops: list[Card], spells: list[Card],
          counts: dict[Card, int | None], edges: dict[str, list[Point]], sides: list[str],
-         fallback=None, spear: int | None = None) -> Walk | None:
+         fallback: Iterator[Point] | None = None, spear: int | None = None) -> Walk | None:
     """The walk: the hero down (her Healers on her heels), then her health
     watched till she falls (``walk_time`` seconds at most). Once it drops to
     ``walk_invisibility_health`` an Invisibility Spell goes on her, and
@@ -803,7 +808,7 @@ def _watch(game: Game, cfg: Config, done: Walk, left: dict[int, int | None], nam
                              else f"by her heading, {now - done.seen_at:.1f} s since she was seen at", done.seen,
                              ": to land as the fox's turn ends" if early else "")
                     game.tap(*spell.center)
-                    game.wait(0.1)
+                    game.wait(SPELL_TAP_WAIT)
                     game.tap(*there, jitter=3)
                     done.cast += 1
                     done.casts.append(now)
