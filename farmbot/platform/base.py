@@ -42,6 +42,16 @@ class GameNotInstalled(RuntimeError):
                          "Install it there and sign in, or switch this farm off")
 
 
+class GameNeedsUpdate(GameNotInstalled):
+    """The game asks for an update this device can't install by itself (a
+    phone: the bot only ever touches the game, never the Play Store).
+    Restarting won't help either, so the bot stops and says so."""
+
+    def __init__(self, package: str):
+        RuntimeError.__init__(self, f"Clash of Clans ({package}) needs an update from the Play Store. "
+                              "Update it there, then start again")
+
+
 class Device(Protocol):
     """What the bot needs of an Android device: ``AdbDevice`` on Windows (ADB),
     the window back-end without ADB, the phone itself in the Android app.
@@ -56,6 +66,8 @@ class Device(Protocol):
         ...
 
     # Optional: def tap_many(self, points, pause=0.0) -> None, for quick bursts.
+    # Optional: def back(self) -> bool, Android's Back button.
+    # Optional: def uncover(self, bare: bool) -> None, the phone app's own button off the game (True) or back.
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
         """One finger from (x1, y1) to (x2, y2) over ``duration_ms``."""
         ...

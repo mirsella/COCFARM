@@ -43,8 +43,9 @@ from farmbot.units import BY_NAME, BY_SLUG
 
 log = logging.getLogger(__name__)
 
-# The donate window, in bot coordinates when its title is at TITLE_Y.
+# The donate window, in bot coordinates when its title is at (TITLE_X, TITLE_Y).
 TITLE_Y = 185
+TITLE_X = 618  # (on a PC it's always here; a phone's notch or width can move the window sideways)
 TROOP_ROWS = ((268, 382), (386, 500))
 SPELL_ROWS = ((553, 667),)
 PANEL_X = (455, 1125)
@@ -145,10 +146,29 @@ def name_card(card: np.ndarray, pictures: list[tuple[str, np.ndarray]]) -> str |
     return best
 
 
-def _columns(screen: np.ndarray, y0: int, y1: int, win: Layout | None = None) -> list[tuple[int, int]]:
+class Offset(int):
+    """Where the window is: as an int, how far down it is from TITLE_Y (what
+    the code compares and adds); ``dx``, how far right of TITLE_X."""
+
+    dx: int
+
+    def __new__(cls, dy: int, dx: int = 0) -> "Offset":
+        made = super().__new__(cls, dy)
+        made.dx = dx
+        return made
+
+
+def _panel_x(dy: int, win: Layout) -> tuple[int, int]:
+    """The cards' panel, left to right, for the window at ``dy`` (an Offset)."""
+    dx = getattr(dy, "dx", 0)
+    return win.panel_x[0] + dx, win.panel_x[1] + dx
+
+
+def _columns(screen: np.ndarray, y0: int, y1: int, win: Layout | None = None, dy: int = 0) -> list[tuple[int, int]]:
     """Left and right edge of each whole card in a row, from the gaps between them."""
     win = win or CHAT
-    x0, x1 = win.panel_x
+    x0, x1 = _panel_x(dy, win)
+    x0, x1 = max(0, x0), min(screen.shape[1], x1)
     band = screen[y0 + 7:y1 - 7, x0:x1].astype(np.int16)
     gap = list((np.abs(band - np.array(win.gap)).max(axis=2) < 14).mean(axis=0) > 0.5)
     # A greyed-out card's picture can have a stripe as light as the gap:
@@ -182,7 +202,7 @@ def read_cards(screen: np.ndarray, rows: Sequence[tuple[int, int]], pictures: li
     cards = []
     for y0, y1 in rows:
         y0, y1 = y0 + dy, y1 + dy
-        for left, right in _columns(screen, y0, y1, win):
+        for left, right in _columns(screen, y0, y1, win, dy):
             card = screen[y0:y1, left:right]
             saturation = float(cv2.cvtColor(_art(card), cv2.COLOR_BGR2HSV)[:, :, 1].mean())
             cards.append(DonateCard(name_card(card, pictures), left, y0, right - left, y1 - y0,
@@ -346,7 +366,7 @@ def asked_siege(cards: list[DonateCard]) -> list[str]:
 
 def _title_dy(game: Game) -> int | None:
     match = game.find(T.DONATE_WINDOW)
-    return None if match is None else match.y - TITLE_Y
+    return None if match is None else Offset(match.y - TITLE_Y, match.x - TITLE_X)
 
 
 def read_room(screen: np.ndarray, font: Font, button: tuple[int, int], kind: str) -> int | None:
@@ -463,9 +483,10 @@ class Refused(Exception):
 def _counters(screen: np.ndarray, dy: int, win: Layout = CHAT) -> list[np.ndarray]:
     h, w = screen.shape[:2]
     out = []
+    dx = getattr(dy, "dx", 0)
     for x, y, cw, ch in win.counters:
         y0, y1 = max(0, y + dy), min(h, y + dy + ch)
-        out.append(screen[y0:y1, x:min(w, x + cw)].astype(np.int16))
+        out.append(screen[y0:y1, max(0, x + dx):min(w, x + dx + cw)].astype(np.int16))
     return out
 
 
@@ -486,7 +507,7 @@ def _title_on(game: Game, screen: np.ndarray | None, win: Layout = CHAT) -> int 
     if screen is None:
         return None
     match = game.vision.find(screen, T.DONATE_WINDOW)
-    return None if match is None else match.y - win.title_y
+    return None if match is None else Offset(match.y - win.title_y, match.x - TITLE_X if win == CHAT else 0)
 
 
 def _uncovered(game: Game, screen: np.ndarray, win: Layout = CHAT) -> np.ndarray:
@@ -540,7 +561,8 @@ def _drag_row(game: Game, rows, dy: int, distance: int, ms: int, slow_end: bool,
     right, back to its start), along the gap between the two troop rows (or
     a spell card's top edge): long enough never to read as a tap on a card."""
     y = ((rows[0][1] + rows[1][0]) // 2 if len(rows) > 1 else rows[0][0] + 10) + dy
-    x1 = win.panel_x[1] - 50 if distance > 0 else win.panel_x[0] + 50
+    x0, x1 = _panel_x(dy, win)
+    x1 = x1 - 50 if distance > 0 else x0 + 50
     x2 = x1 - distance
     if slow_end and slow_drag(game, x1, y, x2, y, ms):
         return
@@ -551,7 +573,7 @@ def _at_rest(game: Game, rows, dy: int, win: Layout = CHAT) -> np.ndarray:
     """The screen once a row let go of has stopped (a flick coasts, and
     may bounce at the row's end): two looks in a row the same."""
     y0, y1 = _row_band(rows, dy)
-    x0, x1 = win.panel_x
+    x0, x1 = _panel_x(dy, win)
     game.wait(SCROLL_SETTLE, exact=True)
     last = game.refresh()
     for _ in range(STILL_LOOKS):
@@ -573,7 +595,7 @@ def scroll_row(game: Game, rows: Sequence[tuple[int, int]], dy: int, to_end: boo
     move (it was at that end) or the window closed."""
     before = game.screen if game.screen is not None else game.refresh()
     y0, y1 = _row_band(rows, dy)
-    x0, x1 = win.panel_x
+    x0, x1 = _panel_x(dy, win)
     if back:
         _drag_row(game, rows, dy, -FLICK, FLICK_MS, slow_end=False, win=win)
     elif to_end:
@@ -821,7 +843,7 @@ def wait_for_cards(game: Game, win: Layout = CHAT) -> int | None:
         dy = _title_on(game, screen, win)
         if dy is None:
             return None
-        if _columns(screen, win.troop_rows[0][0] + dy, win.troop_rows[0][1] + dy, win):
+        if _columns(screen, win.troop_rows[0][0] + dy, win.troop_rows[0][1] + dy, win, dy):
             return dy
         game.wait(OPEN_POLL, exact=True)
     return _title_on(game, game.screen, win)

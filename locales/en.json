@@ -1288,7 +1288,10 @@
       "closed_until_until_windows_opens_2": "Closed until {until}: Windows opens COCFARM for the clan war",
       "read_it_s_in_the": "Read: it's in the list and picked now",
       "read_for_profile_profile_and": "Read for profile {profile} and kept (it has no name picture to check the account by)",
-      "cocfarm_couldn_t_save_your": "COCFARM couldn't save your settings. Close any program that has its files open, and make sure the disk isn't full, then press Start again."
+      "cocfarm_couldn_t_save_your": "COCFARM couldn't save your settings. Close any program that has its files open, and make sure the disk isn't full, then press Start again.",
+      "never_spend_below_this_amount": "never spend below this amount. Empty: all of it.",
+      "never_spend_below": "Never spend below",
+      "upgrades_only_get_what_s": "Upgrades only get what's above these amounts, so some loot is always kept back. Empty: all of it."
     },
     "farms_page": {
       "farms": "Farms",
@@ -1892,7 +1895,10 @@
       "android_didn_t_let_cocfarm": "Android didn't let COCFARM in",
       "android_asks_before_a_pc": "Android asks before a PC may control it. Tap Allow where it asks about USB debugging, in the emulator or on the phone, then try again.",
       "it_needs_the_village_showing_2": "It needs the village showing to carry on. Close whatever is open in the game, and on a new account play the tutorial to its end, then try again.",
-      "it_never_farms_an_account_2": "It never farms an account with another one's settings, so it stopped. Try again. If this account has no profile yet, press New profile on the Farms page and type the account's exact name first."
+      "it_never_farms_an_account_2": "It never farms an account with another one's settings, so it stopped. Try again. If this account has no profile yet, press New profile on the Farms page and type the account's exact name first.",
+      "needs_an_update_from_the": "needs an update from the Play Store",
+      "clash_of_clans_needs_an": "Clash of Clans needs an update",
+      "the_game_won_t_play": "The game won't play until it's updated, and COCFARM only ever touches the game, so the update is yours: open the Play Store, update Clash of Clans, then press Start."
     },
     "describe_status": {
       "attacking_builder_base": "Attacking (builder base)",
@@ -1940,7 +1946,13 @@
       "connecting_to_the_emulator_and": "Connecting to the emulator and opening the game.",
       "waiting_until_until": "Waiting until {until}",
       "outside_your_playing_hours": "Outside your playing hours",
-      "base_group_of_2": ": base {group} of 2"
+      "base_group_of_2": ": base {group} of 2",
+      "paused_not_charging": "Paused: not charging",
+      "paused_battery_low": "Paused: battery low",
+      "the_battery_is_at_group": "The battery is at {group}%. It carries on at {group2}%, or press Resume.",
+      "plug_the_phone_in_and": "Plug the phone in and it carries on, or press Resume.",
+      "paused_phone_is_hot": "Paused: phone is hot",
+      "the_battery_is_at_group_2": "The battery is at {group}°C. It carries on below {group2}°C, or press Resume."
     },
     "explain": {
       "something_went_wrong": "Something went wrong",

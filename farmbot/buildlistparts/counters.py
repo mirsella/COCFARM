@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from farmbot.buildlistparts.reading import tab_scale
 from farmbot.buildlistparts.layout import HOME
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
@@ -97,7 +98,8 @@ def tab_free(game: Game, tab: str, lst: BuildList = HOME) -> int | None:
     Buildings & Heroes, researchers under the builder base's Army Upgrades."""
     w, h = game.size
     half, top, height = TAB_COUNTER
-    return _read_free(game, Rect(w - lst.tabs[tab] - half, h - top, 2 * half, height))
+    x = round(tab_scale(game._current(), lst) * lst.tabs[tab])
+    return _read_free(game, Rect(w - x - half, h - top, 2 * half, height))
 
 
 def _read_free(game: Game, region: Rect, lead: bool = False) -> int | None:

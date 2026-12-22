@@ -37,6 +37,7 @@ def hero_out(screen: np.ndarray, cfg: BuilderConfig) -> bool:
 # starts here and is this long when full. It sits lower before the hero is
 # placed (between the two bases) than once it's on the field.
 BAR_LEFT, BAR_LENGTH = 33, 72
+BAR_INSET = 35
 SWAP_BUTTON = (17, 58)  # the green swap button, relative to (hero_x, card_y)
 PICKER_SLOTS = ((-35, 83), (63, 83), (161, 83))  # hero portraits relative to the "Change Heroes" title
 
@@ -48,7 +49,8 @@ def hero_health(screen: np.ndarray, cfg: BuilderConfig) -> float | None:
     card = cv2.cvtColor(screen[y - 10:y + 40, x - 30:x + 30], cv2.COLOR_BGR2HSV)
     if card.size and float(np.median(card[:, :, 1])) < 30:
         return 0.0
-    band = cv2.cvtColor(screen[y - 70:y - 18, BAR_LEFT - 6:BAR_LEFT + BAR_LENGTH + 6], cv2.COLOR_BGR2HSV)
+    left = x - BAR_INSET
+    band = cv2.cvtColor(screen[y - 70:y - 18, max(left - 6, 0):left + BAR_LENGTH + 6], cv2.COLOR_BGR2HSV)
     h, s, v = band[:, :, 0].astype(int), band[:, :, 1], band[:, :, 2]
     fill = (s > 150) & (v > 140) & (((h >= 35) & (h <= 65)) | ((h >= 18) & (h < 35)) | (h >= 170) | (h <= 6))
     best = 0
@@ -79,14 +81,16 @@ CHARGE_FULL = 0.6  # share of a bar's row that's purple when it's full
 CHARGE_THIRD = 14.0  # s two bars stay full before the third is taken for full too (it fills in 9-12 s)
 
 
-def hero_charges(screen: np.ndarray, cfg: BuilderConfig) -> int:
+def hero_charges(screen: np.ndarray, cfg: BuilderConfig, scale: float = 1.0) -> int:
     """How many of the hero's three ability bars are full (0: none, or
     the bars aren't showing). A full third bar flashes, so it reads as
-    full only now and then: often enough, as it's read twice a second."""
-    x, y = cfg.hero_x, cfg.card_y + CHARGE_ROW
+    full only now and then: often enough, as it's read twice a second.
+    ``scale``: the troop bar's size on this screen (:class:`Layout`); the
+    bars are that much bigger and further from the card."""
+    x, y = cfg.hero_x, cfg.card_y + round(CHARGE_ROW * scale)
     full = 0
     for x0, x1 in CHARGE_BARS:
-        patch = screen[y - 2:y + 3, x + x0:x + x1]
+        patch = screen[y - 2:y + 3, x + round(x0 * scale):x + round(x1 * scale)]
         if patch.size == 0:
             break
         h, s, v = cv2.split(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV))

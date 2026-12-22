@@ -667,6 +667,11 @@ class HomeVillageMixin:
         _add_expanding(ups, helpers)
         yield
         self._start_amounts(helpers)
+        self._amounts_card(helpers, "upgrade.reserve_", "0",
+                           "{name}: never spend below this amount. Empty: all of it.",
+                           FIF.SAVE, "Never spend below",
+                           "Upgrades only get what's above these amounts, so some loot is always kept back. "
+                           "Empty: all of it.")
         self.switch(helpers, "upgrade.new_buildings", FIF.ADD, "Build new buildings",
                     "Builds what your Town Hall has unlocked before upgrading, new walls included.")
         yield

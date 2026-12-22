@@ -26,7 +26,9 @@ def _none_picked(game: Game, looked_for: tuple, budget: dict[str, int]) -> None:
 def _none_picked_lately(game: Game, looked_for: tuple, budget: dict[str, int]) -> bool:
     """Whether that list had none lately, with about as much to spend."""
     lately = game.__dict__.get("none_picked", {})
-    until, had = lately.get(looked_for, (0.0, 0))
+    if looked_for not in lately:
+        return False
+    until, had = lately[looked_for]
     if game.clock() >= until or sum(budget[r] for r in looked_for[1]) >= had * PICKED_MORE:
         lately.pop(looked_for, None)
         return False

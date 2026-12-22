@@ -94,19 +94,26 @@ def scroll_bar(game: Game, cfg: Config, forward: bool = True) -> bool:
 
 BAR_ROOM = 1.5  # card widths of room right of the last card: the bar can't scroll
 BAR_GAP = 0.6  # of a card: more between cards (or before the first) is one not found
+BAR_SPAN = 1189
+
+
+def bar_inset(game: Game) -> int:
+    """Where the troop bar's first card starts on this screen."""
+    return max(0, (game.size[0] - BAR_SPAN) // 2)
 
 
 def bar_fits(game: Game, cfg: Config) -> bool:
-    """The whole army is on show: its cards end well before the screen's
-    right edge (empty slots after them), so there is nothing to scroll to
-    and no test swipe is needed."""
+    """The whole army is on show: its cards end well before the bar's right
+    end (empty slots after them), so there is nothing to scroll to and no
+    test swipe is needed."""
     cards = sorted(armybar.find_cards(game.refresh(), cfg.bar), key=lambda c: c.left)
-    if not cards or cards[0].left > BAR_GAP * cfg.bar.card_width:
+    inset = bar_inset(game)
+    if not cards or cards[0].left > inset + BAR_GAP * cfg.bar.card_width:
         return False
     # a gap in the row: a card not found, so maybe more past the edge too
     if any(b.left - a.right > BAR_GAP * cfg.bar.card_width for a, b in zip(cards, cards[1:])):
         return False
-    return cards[-1].right < game.size[0] - BAR_ROOM * cfg.bar.card_width
+    return cards[-1].right < game.size[0] - inset - BAR_ROOM * cfg.bar.card_width
 
 
 PLACED_HEALTH = 0.5  # a hero/siege card with this much green bar on it is out already

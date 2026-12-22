@@ -8,7 +8,7 @@ from farmbot.bot import Bot
 from farmbot.config import Config
 from farmbot.tasks import village
 
-from conftest import blank_screen
+from conftest import blank_screen, draw_button
 from conftest import patch as noise
 
 
@@ -53,6 +53,7 @@ class Village:
         x, y, size = BADGE
         if not self.window:
             s[y:y + size, x:x + size] = patch(40, 32, 32)
+            draw_button(s, "buttons/battle", 200, 700)
         if self.selected and not self.window:
             s[712:792, 786:856] = patch(41, 70, 80)  # Treasury, under the castle
         if self.window:

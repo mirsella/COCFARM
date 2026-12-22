@@ -161,6 +161,13 @@ def update(game: Game, button: Rect, package: str | None = None) -> bool:
     package = package or _foreground(device) or GAME
     if package == STORE:
         package = GAME
+    if getattr(device, "shell", None) is None:
+        # A phone (the Android app): its bot only ever touches the game, so the
+        # Play Store is the player's to use. It stops and says so.
+        from farmbot.device import GameNeedsUpdate
+
+        log.warning("The game asks for an update: it's left to you (the Play Store isn't the bot's to touch)")
+        raise GameNeedsUpdate(package)
     before = version(device, package)
     log.warning("The game asks for an update (version %s installed): pressing Update", before or "?")
     game.tap(button.x + button.w // 2, button.y + button.h // 2)
@@ -201,7 +208,7 @@ def update(game: Game, button: Rect, package: str | None = None) -> bool:
         return False
     finally:
         # Closed first, then started: started straight from the store after an
-        # install, it stayed on a black screen (an account's, 16 Nov 2026).
+        # install, it stayed on a black screen (seen on a test emulator, 16 Nov 2026).
         try:
             device.stop_app(package)
         except Exception as exc:  # noqa: BLE001 - started below either way
@@ -216,7 +223,7 @@ def update(game: Game, button: Rect, package: str | None = None) -> bool:
 
 def _wait_loaded(game) -> None:
     """The first start after an update unpacks the new content: its loading
-    screen can take minutes (an account's: over 3), and a restart in the middle
+    screen can take minutes (over 3 on a test emulator), and a restart in the middle
     starts it again. Waited out until anything known shows."""
     from farmbot import screens
 

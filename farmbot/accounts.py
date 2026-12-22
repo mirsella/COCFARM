@@ -58,6 +58,38 @@ SHAPE_SHORT = 0.6  # ...and for a name read as a letter or two
 PART_WIDTH = 15  # px: a name at least this wide is looked for at the start of a longer one
 NEAR = 0.5  # a profile's picture this alike is named in the log
 MOST_PICTURES = 4  # of one name, kept per profile (the first, and other ways it was drawn)
+# The screen height the HUD is drawn for, when it isn't the screen's own: the phone sets
+# it (its screenshots are scaled by the measured UI scale, so the HUD shows at the
+# pictures' size, game.REFERENCE_HEIGHT, on a shorter screen). None: the screen's height.
+hud_height: int | None = None
+# The phone's: names are cut from the raw screenshot scaled by this fixed UI scale, not the
+# measured one. A measured scale 0.02 apart (another button, a recalibration) resampled the
+# name enough to read as "not sure" (0.85 to 0.79), and one phone must always give the same
+# picture of the same name. None (Windows): the bot's own screen, as before.
+name_ui_scale: float | None = None
+
+
+# A screen whose measured scale is further than this from name_ui_scale (a tablet's 0.98)
+# draws its HUD elsewhere at that scale: cut at the fixed one, the name lost a letter and
+# took in the clan tag. There, the first scale measured on that screen size is kept.
+NAME_SCALE_REACH = 0.12
+_size_scales: dict[tuple[int, int], float] = {}
+
+
+def name_screen(game) -> np.ndarray:
+    """The screen a player name is cut from (see ``name_ui_scale``)."""
+    raw = getattr(game, "raw", None)
+    if name_ui_scale and raw is not None:
+        from farmbot.game import normalize
+
+        scale = name_ui_scale
+        measured = getattr(game, "ui_scale", 0.0) or 0.0
+        if measured and abs(measured - name_ui_scale) > NAME_SCALE_REACH:
+            scale = _size_scales.setdefault(raw.shape[:2], measured)
+            if abs(measured - scale) > NAME_SCALE_REACH:  # another screen at this size
+                scale = _size_scales[raw.shape[:2]] = measured
+        return normalize(raw, ui_scale=scale)
+    return game.screen
 
 OCR_SCRIPT = Path(__file__).parent / "ocr.ps1"
 OCR_ZOOM = 4  # the letters are about 12 px tall: Windows reads them better bigger
@@ -86,8 +118,12 @@ def name_picture(screen: np.ndarray) -> np.ndarray | None:
 
 
 def _name(screen: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-    scale = screen.shape[0] / BASE_HEIGHT
+    scale = (hud_height or screen.shape[0]) / BASE_HEIGHT
     x, y, w, h = (round(v * scale) for v in NAME_AREA)
+    if hud_height:  # a phone: a camera hole's HUD inset moves the name right
+        from farmbot import hud
+
+        x += hud.measure(screen) or 0
     area = screen[y:y + h, x:x + w]
     if area.size == 0:
         return None
@@ -239,8 +275,18 @@ def read_text(picture: np.ndarray) -> str:
 
 
 def _ocr(picture: np.ndarray, lines: bool = False) -> str | None:
-    """What Windows' OCR reads in ``picture`` (``ocr.ps1``), or None if it
-    couldn't run."""
+    """What the OCR reads in ``picture``, or None if it couldn't run: ``redact.reader``'s
+    own text recognition when one is set (no Windows here), else Windows' (``ocr.ps1``).
+    ``lines``: each line after its place, as :func:`parse_lines` takes it."""
+    from farmbot import redact
+
+    if redact.reader is not None:
+        try:
+            found = sorted(redact.reader(picture) or [], key=lambda line: (line[0].y, line[0].x))
+        except Exception as exc:
+            log.info("Couldn't read the text: %s", exc)
+            return None
+        return "\n".join(f"{r.x} {r.y} {r.w} {r.h}\t{words}" if lines else words for r, words in found)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "text.png"
         imagefile.write(str(path), picture)

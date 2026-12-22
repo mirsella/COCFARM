@@ -91,7 +91,8 @@ GEM_ABOVE_BUTTON = 250
 def shows_gems(screen: np.ndarray, top: int, bottom: int, gem: np.ndarray) -> bool:
     """True if a gem icon is anywhere in the window between ``top`` and
     ``bottom`` (bot px)."""
-    area = screen[max(top, 0):bottom, POPUP_AREA[0]:POPUP_AREA[1]]
+    shift = screen.shape[1] // 2 - POPUP_CENTRE  # 0 on a 1177-wide screen; a phone's window sits further right
+    area = screen[max(top, 0):bottom, POPUP_AREA[0] + shift:POPUP_AREA[1] + shift]
     for scale in GEM_SCALES:
         icon = cv2.resize(gem, None, fx=scale, fy=scale)
         if area.shape[0] < icon.shape[0] or area.shape[1] < icon.shape[1]:
@@ -129,3 +130,6 @@ def _green(screen: np.ndarray, m: Match) -> bool:
     hsv = _median_hsv(screen, m.x - m.w // 2, m.y - m.h // 2, m.x + m.w // 2, m.y + m.h // 2)
     (low, high), saturation = PLACE_GREEN
     return hsv is not None and low <= hsv[0] <= high and hsv[1] >= saturation
+
+
+POPUP_CENTRE = 588

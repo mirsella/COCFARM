@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from farmbot import hud
 from farmbot.builderparts.timings import DRAG_SETTLE, SHORT_DRAG_SETTLE
 from farmbot.game import Game, T, view_change, VIEW_STILL
 
@@ -16,7 +17,7 @@ def in_builder_base(game: Game, refresh: bool = True) -> bool:
         return False
     if refresh:
         game.refresh()
-    return game.find(T.BB_BATTLE, region=game.region(BATTLE_AREA)) is not None
+    return game.find(T.BB_BATTLE, region=hud.from_left(game, game.region(BATTLE_AREA))) is not None
 
 
 # The map holds two bases; the second lies up and left of the first (whose
@@ -36,6 +37,8 @@ def _behind_battle(game: Game, point: tuple[int, int]) -> bool:
     label = game.find(T.BATTLE)  # the button's "Battle" label, at its bottom
     if label is None:
         return False
+    if point[1] >= label.y - BOTTOM_ROW * label.h:
+        return True  # behind the bottom row of buttons
     side, above, below = (round(k * label.h) for k in BATTLE_BUTTON)
     return (abs(point[0] - label.x) <= label.w // 2 + side
             and label.y - above <= point[1] <= label.y + below)
@@ -67,3 +70,6 @@ def _drag(game: Game, cx: int, cy: int, dx: int, dy: int) -> None:
     for mx, my in moves:
         game.swipe(cx - mx // 2, cy - my // 2, cx + mx // 2, cy + my // 2, VIEW_MS)
         game.wait(SHORT_DRAG_SETTLE)
+
+
+BOTTOM_ROW = 3.0

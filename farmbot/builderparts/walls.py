@@ -8,6 +8,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
+from farmbot.game import looked_late
 from farmbot.builderparts.timings import BUILD_LIST_WAIT, BUTTONS_FADE_IN, COUNTERS_SETTLE, POLL, WINDOW_TIMEOUT
 from farmbot.game import Game, T
 from farmbot.tasks import village
@@ -159,6 +160,7 @@ def _confirm_walls(game: Game, timeout: float = WINDOW_TIMEOUT) -> bool:
     price button."""
     deadline = game.clock() + timeout
     while True:
+        started = game.clock()
         game.refresh()
         okay = game.find(T.OKAY) if game.has(T.OKAY) else None
         button = (okay.x, okay.y) if okay else None
@@ -171,7 +173,7 @@ def _confirm_walls(game: Game, timeout: float = WINDOW_TIMEOUT) -> bool:
                 return False
             game.tap(*button)
             return True
-        if game.clock() >= deadline:
+        if game.clock() >= deadline and looked_late(started, deadline, timeout):
             return False
         game.wait(POLL)
 

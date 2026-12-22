@@ -60,7 +60,7 @@ class AccountsMixin:
         or None when it can't be told whose village shows (``again``: it
         couldn't a moment ago, so a name out of sight says nothing)."""
         unsure = self._account_unsure
-        mask = accounts.name_mask(self.game.screen)
+        mask = accounts.name_mask(accounts.name_screen(self.game))
         if mask is None:
             if self._account is None and not self._said_no_name and self._told_by_tag_alone():
                 return True
@@ -73,10 +73,11 @@ class AccountsMixin:
             self._account_unsure = False
             return False  # the same account as before
         self.game.wait(NAME_REREAD_WAIT)  # a name half drawn, or a window opening over it, reads differently a second later
-        seen = accounts.name_mask(self.game.refresh())
+        self.game.refresh()
+        seen = accounts.name_mask(accounts.name_screen(self.game))
         if seen is None or accounts.likeness(mask, seen) < accounts.SAME:
             return None if unsure or again else False
-        picture = accounts.name_picture(self.game.screen)
+        picture = accounts.name_picture(accounts.name_screen(self.game))
         if unsure and self._reads_tags():
             name = self._tell(mask, picture, create=False)
         elif self._account_by_card or unsure:  # (only another profile's name plainly: no new profile)
@@ -191,8 +192,8 @@ class AccountsMixin:
             return True
         log.warning("Accounts: this is another account's village than profile %s's (its player tag says so)", account)
         self.game.refresh()
-        mask = accounts.name_mask(self.game.screen)
-        name = self._on_account(mask, accounts.name_picture(self.game.screen), tag=tag)
+        mask = accounts.name_mask(accounts.name_screen(self.game))
+        name = self._on_account(mask, accounts.name_picture(accounts.name_screen(self.game)), tag=tag)
         if name is None:
             self._account_unsure = True  # (told, or the farm stopped, at the next look)
             return False
@@ -217,14 +218,15 @@ class AccountsMixin:
         """The name in the village just loaded, and its picture, once two
         looks running agree: a profile made from a name still fading in isn't
         found by it again. None, None if it shows none, or none that holds."""
-        last = accounts.name_mask(self.game.screen)
+        last = accounts.name_mask(accounts.name_screen(self.game))
         if last is None and linked:
             return None, None
         for _ in range(NAME_LOOKS):
             self.game.wait(NAME_REREAD_WAIT)
-            mask = accounts.name_mask(self.game.refresh())
+            self.game.refresh()
+            mask = accounts.name_mask(accounts.name_screen(self.game))
             if mask is not None and last is not None and accounts.likeness(mask, last) >= accounts.SAME:
-                return mask, accounts.name_picture(self.game.screen)
+                return mask, accounts.name_picture(accounts.name_screen(self.game))
             if mask is None and last is None:
                 break
             last = mask
@@ -317,6 +319,7 @@ class AccountsMixin:
             self._games_going, self._games_quiet, self._games_kept = None, 0, False
             self._games_save = None  # (the other account's file)
             self._walls_known, self._builder_walls_known = {}, {}
+            self._upgrade_quiet = 0
             self.village, self._said_locked, self._said_dark_full = None, set(), False
             self._bb_report, self._bb_started, self._bb_sent_home, self._wake_visit = None, False, False, None
             self._recipe_done, self._recipe_tries = None, 0  # (that account's recipes)

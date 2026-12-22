@@ -201,7 +201,7 @@ def test_league_battle_kept_while_the_damage_rises(make_game, monkeypatch):
 
     game, _ = make_game(screen_of, on_tap=on_tap)
     monkeypatch.setattr(attack, "damage_font", lambda g: object())
-    monkeypatch.setattr(attack.result, "overall_damage", lambda screen, font: min(40 + state["looks"] // 2, 66))
+    monkeypatch.setattr(attack.result, "overall_damage", lambda screen, font, *_: min(40 + state["looks"] // 2, 66))
     plain = Config()
     plain.attack.no_loot_seconds, plain.attack.end_at_loot_share = 5, 0.5
     cfg = attack.league_settings(plain)

@@ -182,6 +182,10 @@ class T:
     # for only once Unable to attack is seen, since the searching screen
     # shows a faded one that would pass for a lockout.
     LOCKOUT_RETURN_HOME = "buttons/lockout_return_home"
+    # "Searching for opponents..." on the clouds: still looking for a base (the
+    # lockout has its words there instead). Offline, it stays about a minute
+    # before "Connection lost".
+    SEARCHING = "buttons/searching"
     # ...shown in the battle menu instead: the regular card's "Attack available in:" countdown
     ATTACK_COOLDOWN = "buttons/attack_cooldown"
     # The village export (tasks/export.py): profile → Settings → More Settings → Data Export

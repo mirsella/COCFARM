@@ -32,23 +32,22 @@ def chest_room(game: Game, refresh: bool = False) -> tuple[Match, bool] | None:
     whatever the event's scenery."""
     if refresh:
         game.refresh()
-    if game.has(T.EVENT_CHEST):
-        room = game.find(T.EVENT_CHEST)
-        if room is not None:
-            return room, True
-    if game.has(T.CHEST_SKIP):
-        w, h = game.size
-        skip = game.find(T.CHEST_SKIP, region=Rect(int(w * SKIP_AREA[0]), int(h * SKIP_AREA[1]),
-                                                   w - int(w * SKIP_AREA[0]), h - int(h * SKIP_AREA[1])))
-        if skip is not None:
-            return skip, False
-    if game.has(T.CHEST_TAP):
-        w, h = game.size
-        tap = game.find(T.CHEST_TAP, region=Rect(int(w * TAP_AREA[0]), int(h * TAP_AREA[1]),
-                                                 int(w * TAP_AREA[2]), int(h * TAP_AREA[3])))
-        if tap is not None:
-            return tap, False
+    for name, area in chest_looks(game):
+        if game.has(name):
+            found = game.find(name) if area is None else game.find(name, region=area)
+            if found is not None:
+                return found, name == T.EVENT_CHEST
     return None
+
+
+def chest_looks(game: Game) -> list[tuple[str, Rect | None]]:
+    """The chest room's pictures and where each is looked for (the screen
+    check looks for them all at once, in the same places)."""
+    w, h = game.size
+    return [(T.EVENT_CHEST, None),
+            (T.CHEST_SKIP, Rect(int(w * SKIP_AREA[0]), int(h * SKIP_AREA[1]),
+                                w - int(w * SKIP_AREA[0]), h - int(h * SKIP_AREA[1]))),
+            (T.CHEST_TAP, Rect(int(w * TAP_AREA[0]), int(h * TAP_AREA[1]), int(w * TAP_AREA[2]), int(h * TAP_AREA[3])))]
 
 
 DISCONNECTS = (T.RELOAD, T.TRY_AGAIN)  # the windows that cover a game that lost its connection
@@ -160,6 +159,22 @@ def close_ad(game: Game) -> bool:
     game.tap(badge.x + round(AD_CLOSE_RIGHT * badge.w), badge.y)
     game.wait(AD_CLOSE_SETTLE)
     return True
+
+
+def wait_for_reload(game: Game) -> None:
+    """After Reload or Try Again the game loads again for a few seconds:
+    looked for until the village or a popup shows, so the next round of
+    :func:`clear_popups` sees what the reload brings up ("Welcome Back
+    Chief!") instead of stopping on the loading screen (2 Dec: a search
+    then failed, "battle button not visible")."""
+    deadline = game.clock() + RELOAD_WAIT
+    while game.clock() < deadline:
+        game.refresh()
+        if game.find(T.BATTLE) or game.find(T.BB_BATTLE) or any(game.has(b) and game.find(b) for b in POPUP_BUTTONS):
+            game.wait(RELOAD_AFTER, exact=True)
+            return
+        game.wait(ANY_POLL, exact=True)
+    log.warning("The game didn't come back within %ds of Reload or Try Again", RELOAD_WAIT)
 
 
 def _await_reload(game: Game) -> None:

@@ -43,6 +43,14 @@ class LootFront:
     spread: bool = False  # "By the base": the loot is all round it, so troops spread round every side
 
 
+def confirm_area(title: Match) -> Rect:
+    """Where the "Confirm Attack" question's own Attack! is, from its title
+    (war and ranked alike): below the title and about as far either side
+    as the title is wide, which leaves out the army window's Attack! behind
+    it on a wide phone screen."""
+    return Rect(title.x - title.w, title.y, 2 * title.w, round(1.3 * title.w))
+
+
 CONFIRM = Rect(280, 250, 620, 410)  # the "Confirm Attack" question (war and ranked alike)
 USED_WAIT = 120  # s more for the base once Confirm Attack is answered, and after a lost connection from then on
 
@@ -77,9 +85,9 @@ def into_battle(game: Game, timeout: float, who: str) -> bool:
             if used:
                 deadline = game.clock() + USED_WAIT
             continue
-        if game.find(T.WAR_CONFIRM_TITLE):
+        if title := game.find(T.WAR_CONFIRM_TITLE):
             # Only its own green Attack!: a tap beside the question closes it.
-            if game.click(T.WAR_CONFIRM_ATTACK, region=game.region(CONFIRM)):
+            if game.click(T.WAR_CONFIRM_ATTACK, region=confirm_area(title)):
                 log.debug("%s: confirmed the attack", who)
                 if not used:
                     used, deadline = True, game.clock() + USED_WAIT

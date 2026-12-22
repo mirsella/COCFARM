@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from farmbot import hud
 from farmbot import armybar, human, result
 from farmbot.config import Config
 from farmbot.game import Game, Stopped, T
@@ -230,6 +231,11 @@ def end_reason(acfg, *, bonus: bool = False, at_end_damage: bool = False, at_sta
                 % (what, no_loot, where, acfg.no_loot_seconds, varied),
                 (("Leave when the loot stops", "attack.end_when_no_loot"), ("Leave after no loot for", "attack.no_loot_seconds")))
     return "the bot's time limit for a battle (%ds) ran out" % elapsed, ()
+
+
+def battle_hud(game: Game) -> tuple[float, int]:
+    """The UI scale and the HUD's inset, for what's read off a battle's corner (``result``)."""
+    return game.ui_scale or 1.0, hud.inset(game, measure_now=False)
 STILL_ON_LOOKS = 10  # looks (a second apart) for the battle after an error in it
 
 
@@ -289,17 +295,17 @@ def _steady_result(game: Game, font, shift: result.Shift, fresh: bool) -> result
     return last if isinstance(last, result.Result) else None
 
 
-def read_result(game: Game) -> result.Result | None:
+def read_result(game: Game, war: bool = False) -> result.Result | None:
     """The battle's stars and Total damage off its result screen, once two
     readings agree (kept in ``game.last_result``); None if not read. If the
     usual spots don't read (a war's "New Best" banner pushes the stars down;
     an update can move them), they're read again where the "Total damage:"
-    label is."""
+    label is. ``war``: a clan war battle's result screen."""
     try:
         font = game.vision.font(T.LOOT_FONT)
     except Exception:  # noqa: BLE001 (no font: the stars alone)
         font = None
-    found = _steady_result(game, font, (0, 0), fresh=True)
+    found = _steady_result(game, font, (0, result.WAR_DROP if war else 0), fresh=True)
     if found is None or (font is not None and found.damage is None):
         shift = result.anchor(game.screen)
         if result.moved(shift):

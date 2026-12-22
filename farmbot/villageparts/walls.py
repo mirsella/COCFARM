@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from farmbot.game import looked_late
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
 from farmbot.tasks.build_list import (LIST_BOTTOM_FROM_BOTTOM, LIST_PAGE, LIST_STEP, list_still, LIST_SWIPE_FROM_BOTTOM,
@@ -235,9 +236,10 @@ def _wait_for_any(game: Game, names: str | tuple[str, ...], timeout: float):
     names = [n for n in names if game.has(n)]
     deadline = game.clock() + timeout
     while True:
+        started = game.clock()
         game.refresh()
         match = next((m for n in names if (m := game.find(n)) is not None), None)
-        if match is not None or game.clock() >= deadline:
+        if match is not None or (game.clock() >= deadline and looked_late(started, deadline, timeout)):
             return match
         game.wait(ANY_POLL, exact=True)
 

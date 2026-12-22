@@ -266,6 +266,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._on_builder = on_builder
         self._on_storage_max = on_storage_max
         self.pause_event = pause_event or threading.Event()  # set: wait at the next safe point
+        # Why it's paused, when it isn't the player (the phone's battery guard); "": by the player.
+        self.pause_why: Callable[[], str] = lambda: ""
         self.resources: Loot | None = None  # last reading of your resource bar
         self.gained = Loot(0, 0, 0)
         # This run's work besides battles, for the summary sent when it stops.
@@ -290,6 +292,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         # Resting while the Town Hall upgrades: what this round's upgrades found, how many walls went up,
         # the rounds in a row with nothing to spend on, and whether a rest was taken.
         self._upgrade_idle = False
+        self._upgrade_quiet = 0  # rounds left without a look at the upgrades (UPGRADE_QUIET_ROUNDS)
         self._round_walls = 0
         self._idle_rounds = 0
         self._town_hall_rested = False
@@ -456,7 +459,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if not self.pause_event.is_set():
             return
         log.info("Paused")
-        self.status("Paused by you: press Resume to carry on")
+        self.status(self.pause_why() or "Paused by you: press Resume to carry on")
         while self.pause_event.is_set():
             self.game.rest(PAUSE_POLL)
         if self._watcher is not None:
@@ -473,6 +476,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if device.foreground_package() == package:
             return
         self._wait_for_android()
+        # Phones: Android doesn't always report the game coming to the front,
+        # so there only the screenshots tell whether it is still loading.
+        watch_closing = not hasattr(device, "game_shown")
         for _ in range(START_TRIES):
             log.info("Starting %s", package)
             device.start_app(package)
@@ -491,11 +497,14 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 if self.game.clock() >= deadline:
                     log.info("Nothing known on screen after %ds; carrying on", STARTUP_TIMEOUT)
                     return
-                if device.foreground_package() != package and not self._game_alive(package):
+                if watch_closing and device.foreground_package() != package and not self._game_alive(package):
                     break  # it closed while loading
                 self.game.wait(LOAD_POLL)  # a look takes ~0.3 s: the village is seen soon after it shows
             else:
                 log.info("Game loaded: %s", screen.value)
+                shown = getattr(device, "game_shown", None)  # phones: the screenshots prove it's in front
+                if shown:
+                    shown()
                 self._home_view, self._home_fresh = None, True
                 # Its "Update Available!" window can also open over the loaded village, which then
                 # reads as home round it: its words are looked for once each start.
@@ -563,10 +572,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         raise DeviceError(f"Android wasn't ready after {STARTUP_TIMEOUT}s")
 
     def _diagnostics(self) -> str:
-        """The emulator and the scales the bot is using, the screen's size and
+        """The emulator (or the phone) and the scales the bot is using, the screen's size and
         what it last made of it, and what it was at: for a failure's log line."""
         g = self.game
-        said = [f"emulator {self.config.device.mode}", f"UI scale {g.ui_scale or 1.0:.2f}",
+        phone = getattr(g.device, "phone_name", None)  # (on a phone, the emulator setting means nothing)
+        where = f"phone {phone}".strip() if isinstance(phone, str) else f"emulator {self.config.device.mode}"
+        said = [where, f"UI scale {g.ui_scale or 1.0:.2f}",
                 f"window scale {g.window_scale or g.vision.window_scale:.2f}"]
         screen = getattr(g, "screen", None)
         if screen is not None and hasattr(screen, "shape"):
@@ -1457,6 +1468,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                     log.info("%s; searching again", exc)
                     continue
                 self._round_failed(exc)
+            except search.ConnectionLost as exc:  # Try Again tapped, the village back: search again
+                self.errors += 1  # (offline for good, it still stops after MAX_CONSECUTIVE_ERRORS)
+                if self.errors >= MAX_CONSECUTIVE_ERRORS:
+                    raise RoundsFailed(f"{self.errors} rounds in a row failed: {exc}") from exc
+                log.warning("%s; searching again (%d in a row)", exc, self.errors)
+                continue
             except search.SearchBlocked as exc:  # a battle left midway: closing the game a while clears it
                 if self._too_often("blocked", exc):
                     self._round_failed(exc)

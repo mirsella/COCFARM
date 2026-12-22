@@ -13,6 +13,9 @@ from typing import TYPE_CHECKING, Callable, Iterator, Sequence
 import cv2
 import numpy as np
 
+from farmbot.attackparts.ending import battle_hud
+from farmbot import hud
+from farmbot.vision import Match
 from farmbot import (armybar, buildings, commander, deployzone, diag, human, lootspots, plan, redline as rl, result, roles,
                      text)
 from farmbot.armybar import Card
@@ -122,9 +125,12 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
     if floor is not None:
         for s, pts in found.items():
             kept = [p for p in pts if p[1] < floor]
-            if not kept:  # (none above the buttons: the fixed line, above them too)
-                kept, sources[s] = [p for p in lines[s] if p[1] < floor], "fixed line"
-            found[s] = kept or lines[s]  # (the fixed line under them as well: as it is, as before)
+            if not kept:
+                # The fixed line, above them too. It's for one screen's shape: on a wider, shorter one
+                # (a phone) all of it can run under the buttons; its points there move up, clear of them.
+                kept = [p for p in lines[s] if p[1] < floor] or [(x, min(y, floor - 1)) for x, y in lines[s]]
+                sources[s] = "fixed line"
+            found[s] = kept
     w, h = screen.shape[1], screen.shape[0]
     for s, pts in found.items():
         # The speed button and the Overall Damage on the right: a troop tap there toggles 4x.
@@ -1098,7 +1104,8 @@ STAR_BATTLE = 240.0  # s a battle fought for stars may take: its 3 min, the 30 s
 
 def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
                   room: dict[str, int] | None = None, for_stars: bool = False,
-                  league: bool = False, dark: bool = False, leave: bool = False) -> float | None:
+                  league: bool = False, dark: bool = False, leave: bool = False,
+                  war_map: bool = False) -> float | None:
     """Wait for the battle to end. End it early once the available loot has
     stopped dropping, or once ``end_at_loot_share`` of the ``target`` loot
     (what scouting reported) is taken, or once what's taken fills the
@@ -1164,6 +1171,8 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         # the battle would otherwise be watched to its time limit.
         game.check_in_front()
         game.refresh()
+        if connection_lost(game):
+            return None
         if took_reward(game, cfg):
             place_reward_troops(game, cfg)
             if game.clock() - started < acfg.battle_timeout:
@@ -1181,14 +1190,14 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
             game.refresh()
         now = game.clock()
         if font is not None:
-            damage = result.overall_damage(game.screen, font)
+            damage = result.overall_damage(game.screen, font, *battle_hud(game))
             at_damage = at_damage + 1 if wanted and damage is not None and damage >= wanted else 0
             at_end_damage = at_end_damage + 1 if end_damage and damage is not None and damage >= end_damage else 0
             if league and damage is not None and damage > best_damage and (best_damage < 0 or damage - best_damage <= DAMAGE_JUMP):
                 # Still rising (defences give damage but no loot): the battle isn't stalled.
                 best_damage, last_change = damage, now
         if end_stars:
-            lit = result.battle_stars(game.screen)
+            lit = result.battle_stars(game.screen, *battle_hud(game))
             stars = None if lit is None else result.stars_earned(lit)
             at_stars = at_stars + 1 if stars is not None and stars >= end_stars else 0
         looks_at_loot = acfg.end_when_no_loot or ((goal or dark) and acfg.end_at_loot_share) or room
@@ -1276,13 +1285,15 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
                      "the battle counts as over")
         return taken
     if not found:
+        if connection_lost(game):
+            return None
         _keep_result_screen(game)
         _keep_result_wait(game)
         raise ResultNotFound(f"result screen not detected: return-home button never appeared {RESULT_TIMEOUT}s "
                              f"after the battle "
                              f"({game.scores(T.RETURN_HOME, T.END_BATTLE, T.SURRENDER_OK)}; UI scale "
                              f"{game.ui_scale or 1.0:.2f})")
-    read_result(game)
+    read_result(game, war=war_map)
     look_at_result(game)
     if not return_home(game):
         # Tapped, and still showing: the next round's popup check tries again.
@@ -1296,6 +1307,22 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         game.games_note = clan_games.catch_note(game)
     open_event_chests(game)
     return taken
+
+
+def connection_lost(game: Game) -> bool:
+    """The game lost the server mid-battle ("Connection lost": Try Again, or
+    another device logged in: Reload Game). The battle is over either way:
+    the button is tapped, the game loads the village again, and the round
+    ends with what it had won (the next round's screen check takes it from
+    there). True if so."""
+    for name in (T.TRY_AGAIN, T.RELOAD):
+        if game.has(name) and game.find(name):
+            log.warning("The game lost its connection in the battle (%s showing): tapped it; the battle is over",
+                        name.rsplit("/", 1)[-1])
+            game.click(name)
+            game.wait(3)
+            return True
+    return False
 
 
 KEPT_TRIES = 2  # goes at sending the army in a battle that can't be fought again
@@ -1616,6 +1643,21 @@ def lure_out(game: Game, cfg: Config, card: Card, at: Point) -> None:
     _wait(game, cfg, cfg.attack.star_lure_wait, SETTLE)
 
 
+def _keep_screen(game: Game, cfg: Config, name: str) -> None:
+    """Keep what the bot saw, next to the error screens (one file, the last time)."""
+    if not cfg.bot.error_screens or game.screen is None:
+        return
+    from farmbot import imagefile, instances
+
+    path = instances.resolve(cfg, cfg.bot.error_screens) / name
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        imagefile.write(str(path), game.screen)
+        log.info("Saved the screen to %s", path)
+    except OSError as exc:
+        log.warning("Could not save %s: %s", path, exc)
+
+
 def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, int] | None = None,
            for_stars: bool = False, war_map: bool = False, village: Village | None = None,
            push: bool = True, again: list[str] | None = None) -> float | None:
@@ -1695,6 +1737,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         if center is None:
             log.warning("Deploy points: the base still wasn't found after zooming out (the view may be zoomed "
                         "in); dropping troops on the fixed lines")
+            _keep_screen(game, cfg, "no_base.png")
     # The commander (off unless ai.commander says so) plans the battle: from here on, by a copy of the settings.
     # (Not a dark elixir run: that has its own plan.)
     head = None if league or dark else commander.begin(game, cfg, mode, edges, center, started)
@@ -2319,7 +2362,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     game.refresh()
     speed_up(game, cfg)  # everything is down: troops, spells, heroes and siege (and their abilities)
     try:
-        taken = finish_battle(game, cfg, target, room, for_stars, league, dark=dark)
+        taken = finish_battle(game, cfg, target, room, for_stars, league, dark=dark, war_map=war_map)
         commander.finish(game, cfg, mode, head, last_result, taken)
         return taken
     finally:

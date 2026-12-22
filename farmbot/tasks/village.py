@@ -11,6 +11,10 @@ from typing import TYPE_CHECKING, Callable
 import cv2
 import numpy as np
 
+from farmbot.villageparts.collecting import in_hud
+from farmbot.villageparts.collecting import HUD_AREAS
+from farmbot.villageparts.popups import wait_for_reload
+from farmbot.game import looked_late
 from farmbot import bubbles, imagefile, redact
 from farmbot.config import WallsConfig
 from farmbot.game import Game, Stopped, T, view_scale, view_shift
@@ -306,7 +310,7 @@ def clear_popups(game: Game, rounds: int = 5) -> int:
         if hit == T.STAR_BONUS_CLAIM:
             _await_star_chest(game)
         if hit in (T.RELOAD, T.TRY_AGAIN):
-            _await_reload(game)
+            wait_for_reload(game)
     return pressed
 
 
@@ -521,6 +525,7 @@ def _confirm_walls(game: Game, timeout: float = 4) -> bool | None:
     okay = game.has(T.OKAY)
     deadline = game.clock() + timeout
     while True:
+        started = game.clock()
         game.refresh()
         confirm = green_confirm(game) if game.has(T.UPGRADE_CONFIRM) else None
         if confirm is None and okay:
@@ -532,7 +537,7 @@ def _confirm_walls(game: Game, timeout: float = 4) -> bool | None:
                 return None
             game.tap_match(confirm)
             return True
-        if game.clock() >= deadline:
+        if game.clock() >= deadline and looked_late(started, deadline, timeout):
             return False
         game.wait(CONFIRM_POLL)
 
@@ -644,6 +649,23 @@ def clear_gravestones(game: Game) -> bool:
     return True
 
 
+
+
+
+
+def _village_showing(game: Game) -> bool:
+    """Whether the village is still on show, its Battle button in place (a
+    building picked by the last tap leaves it there): a window a tap opened
+    is closed once, and if the button still doesn't show, False: the next tap
+    could land in a shop."""
+    game.refresh()
+    if game.find(T.BATTLE) is not None:
+        return True
+    close_all_windows(game)
+    game.refresh()
+    return game.find(T.BATTLE) is not None
+
+
 def collect_treasury(game: Game) -> bool:
     """Empty the Clan Castle's treasury (Clan War and Star Bonus loot):
     find the castle by its "Full!"/"Request" label (or the user's picture
@@ -658,6 +680,9 @@ def collect_treasury(game: Game) -> bool:
         opened = False
         for x, y, unit, taps in spots:
             for dx, dy in taps:
+                if not _village_showing(game):
+                    log.info("Treasury: a tap by a label opened something other than the castle; stopped looking")
+                    return False
                 game.tap(round(x + dx * unit), round(y + dy * unit))
                 if game.click_when_visible(T.TREASURY, timeout=TREASURY_TIMEOUT):
                     opened = True

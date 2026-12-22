@@ -15,18 +15,31 @@ from farmbot.game import Game, T, view_change, VIEW_STILL
 MAP = np.array([(170, 468), (595, 140), (1020, 455), (600, 770)])
 
 
-def base_centre(screen: np.ndarray) -> tuple[int, int]:
+SAFE_SIDES, SAFE_TOP, SAFE_ABOVE_BAR = (200, 230), 100, 40
+
+
+def base_centre(screen: np.ndarray, layout: Layout | None = None) -> tuple[int, int]:
     """Where the enemy buildings are thickest: bright or warm pixels on the
     dull teal ground, inside the map."""
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     mask = ((v > 150) | ((s > 120) & ((h < 35) | (h > 130)))).astype(np.uint8) * 255
     inside = np.zeros_like(mask)
-    cv2.fillPoly(inside, [MAP], 255)
+    if layout is None or layout.pc:
+        cv2.fillPoly(inside, [MAP], 255)
+        boost = 650
+        window = (121, 91)
+    else:  # where the map is isn't known: all of it that holds no buttons
+        (left, right), top = SAFE_SIDES, SAFE_TOP
+        inside[top:layout.bar_top, left:screen.shape[1] - right] = 255
+        boost = layout.bar_top - round(140 * layout.map_scale)
+        # About the base's size: with the whole screen looked at, a small window settles on any
+        # bright corner of it (torches, a fire), and a corner from there can land on its walls.
+        window = (round(457 * layout.map_scale) | 1, round(343 * layout.map_scale) | 1)
     mask &= inside
-    mask[650:] = 0  # the Boost buttons
+    mask[boost:] = 0  # the Boost buttons
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    density = cv2.blur(mask.astype(np.float32), (121, 91))
+    density = cv2.blur(mask.astype(np.float32), window)
     y, x = np.unravel_index(int(np.argmax(density)), density.shape)
     return int(x), int(y)
 
@@ -41,7 +54,7 @@ def _opponent_found(game: Game, seconds: float | None = None) -> bool:
     deadline = game.clock() + (SEARCH_FOR if seconds is None else seconds)
     while True:
         game.refresh()
-        if game.find(T.BB_BATTLE_STARTS) or game.find(T.BB_BATTLE_ENDS):
+        if banner(game, T.BB_BATTLE_STARTS) or banner(game, T.BB_BATTLE_ENDS):
             return True
         pressed = attack_despite_obstructed_layout(game)
         if game.clock() >= deadline:
@@ -68,13 +81,62 @@ def _later(game: Game, seconds: float) -> float:
 
 TIMING_SPREAD = (0.8, 1.25)
 BANNER_THRESHOLD = 0.8  # "Battle starts in" scores 0.87+ on it, under 0.75 on "Battle ends in"
+BANNER_AREA = (80, 260)  # px from the top; px either side of the middle
+BANNER_SIZES = np.arange(0.84, 1.33, 0.01)
+BANNER_SEARCH_EVERY = 4.0  # seconds (on the same screen: another screen is searched at once)
+BANNER_NEW_SCREEN = 0.2  # share of the screen check's thumbnail changed: another screen (see screens.SAME_VILLAGE)
+
+
+def _banner_memory(game: Game, screen) -> tuple[dict[str, float], dict[str, float]]:
+    """``(sizes, searched)`` for this game at this screen size: each banner picture's
+    size it showed at, and when each banner's sizes were last all tried (and on what
+    screen: its thumbnail). Kept per game
+    and screen size: a size learned on another screen (the game's bars changed, or
+    another game) mustn't stop the search here."""
+    memory = game.__dict__.setdefault("_banner_memory", {})
+    return memory.setdefault(screen.shape[:2], ({}, {}))
+
+
+def banner(game: Game, name: str, threshold: float | None = None) -> bool:
+    """``name`` ("Battle starts in" or "Battle ends in") is showing."""
+    from farmbot.vision import _resized, _score
+
+    if not game.has(name):
+        return False
+    threshold = game.vision.default_threshold if threshold is None else threshold
+    screen = game.screen if game.screen is not None else game.refresh()
+    middle = screen.shape[1] // 2
+    strip = screen[:BANNER_AREA[0], max(middle - BANNER_AREA[1], 0):middle + BANNER_AREA[1]]
+    pictures = game.vision.library.get(name)
+    _banner_sizes, _banner_searched = _banner_memory(game, screen)
+    for picture, image in pictures:
+        known = _banner_sizes.get(picture)
+        if known is not None and _score(strip, _resized(image, known)) >= threshold:
+            return True
+    if any(picture in _banner_sizes for picture, _ in pictures):
+        return False
+    # Every few seconds on the same screen; at once on another (a builder battle just
+    # started after the village was looked at: it isn't missed for those seconds).
+    from farmbot.screens import _thumb, changed_share
+
+    thumb = _thumb(screen)
+    last = _banner_searched.get(name)
+    if last and game.clock() - last[0] < BANNER_SEARCH_EVERY and changed_share(thumb, last[1]) < BANNER_NEW_SCREEN:
+        return False
+    _banner_searched[name] = (game.clock(), thumb)
+    for picture, image in pictures:
+        score, size = max((_score(strip, _resized(image, k)), float(k)) for k in BANNER_SIZES)
+        if score >= threshold:
+            _banner_sizes[picture] = size
+            return True
+    return False
 
 
 def stage_reset(game: Game) -> bool:
     """The first base fell and the second began: its "Battle starts in"
     countdown is up. (The cards alone can't tell: between the bases the
     survivors' cards look much like ready ones.)"""
-    return game.has(T.BB_BATTLE_STARTS) and game.find(T.BB_BATTLE_STARTS, threshold=BANNER_THRESHOLD) is not None
+    return banner(game, T.BB_BATTLE_STARTS, BANNER_THRESHOLD)
 
 
 @dataclass
@@ -113,18 +175,19 @@ def _settle_home(game: Game) -> None:
         before = after
 
 
-def end_reached(screen: np.ndarray, cfg: BuilderConfig, font: text.Font | None) -> str | None:
+def end_reached(screen: np.ndarray, cfg: BuilderConfig, font: text.Font | None, ui_scale: float = 0.0,
+                inset: int = 0) -> str | None:
     """Why the battle should end now, by ``end_at_damage`` or ``end_at_stars``
     (the Overall Damage, both bases together, and the stars so far, bottom
     right); None while neither is reached or can be read."""
     wanted = round(cfg.end_at_damage * 100)
     if wanted and font is not None:
-        damage = result.overall_damage(screen, font, most=200)
+        damage = result.overall_damage(screen, font, ui_scale, inset, most=200)
         if damage is not None and damage >= wanted:
             return "%d%% damage reached (Builder base → Attacking → More battle options → End at this damage: %d%%; 0 turns it " \
                    "off)" % (damage, wanted)
     if cfg.end_at_stars:
-        lit = result.battle_stars(screen)
+        lit = result.battle_stars(screen, ui_scale, inset)
         stars = None if lit is None else result.stars_earned(lit, builder=True)
         if stars is not None and stars >= cfg.end_at_stars:
             return "%d star%s earned (Builder base → Attacking → More battle options → End at this many stars: %d; 0 turns it " \

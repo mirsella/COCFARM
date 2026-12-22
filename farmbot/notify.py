@@ -55,6 +55,7 @@ COLOURS = {
 RESOURCES = (("gold", "🪙"), ("elixir", "💧"), ("dark", "⚫"))  # emoji: when the loot card can't be drawn
 
 Post = Callable[[str, dict, dict], None]  # webhook url, Discord message (JSON payload), files by name
+Local = Callable[[str, str, str], None]  # the phone's own notification: title, text, kind
 
 # Alerts' limit on repeats (Notifier.alert), kept here rather than on a
 # Notifier: the window starts a stopped farm again with a new Bot (and
@@ -320,10 +321,22 @@ def loot_parts(attacks: int | None, loot: Loot | None) -> tuple[list[tuple[str, 
     return fields, files
 
 
+def phone_brief(attacks: int | None, loot) -> str:
+    """"12 attacks · 🪙 1.95M  💧 2.1M  ⚫ 9.6k": a phone notification's line."""
+    parts = [] if attacks is None else [f"{attacks:,} attack{'s' if attacks != 1 else ''}"]
+    if loot is not None:
+        parts.append("  ".join(f"{emoji} {compact(getattr(loot, key))}" for key, emoji in RESOURCES))
+    return " · ".join(parts)
+
+
 class Notifier:
     def __init__(self, cfg: NotifyConfig, post: Post = _post, background: bool = True,
-                 clock: Callable[[], float] = time.monotonic, telegram=_telegram, desktop=_desktop):
+                 clock: Callable[[], float] = time.monotonic, telegram=_telegram, desktop=_desktop,
+                 local: Local | None = None):
         self.cfg = cfg
+        # Android: each message also as the phone's own notification (no
+        # webhook needed), while notify.phone is on. None on Windows.
+        self._local = local
         self._post = post
         self._telegram = telegram  # (token, chat id, title, text, photo)
         self._desktop = desktop  # (title, text)
@@ -365,8 +378,8 @@ class Notifier:
 
     @property
     def configured(self) -> bool:
-        """Whether any way to send is set up (Discord, Telegram, the desktop)."""
-        return bool(self.cfg.discord_webhook or self._uses_telegram or self.cfg.desktop)
+        """Whether any way to send is set up (Discord, Telegram, the desktop, the phone)."""
+        return bool(self.cfg.discord_webhook or self._uses_telegram or self.cfg.desktop or self._phone)
 
     def send(self, title: str, text: str = "", event: str = "", kind: str = "info",
              attacks: int | None = None, loot: Loot | None = None, fields: list[tuple[str, str]] = ()) -> None:
@@ -374,6 +387,10 @@ class Notifier:
         name, e.g. "on_storage_full") is turned on. ``fields``: more lines
         after the attacks (a run's summary)."""
         if not self.configured or (event and not getattr(self.cfg, event, True)):
+            return
+        if self._phone:
+            self._notify_phone(title, text, kind, attacks, loot, fields)
+        if not (self.cfg.discord_webhook or self._uses_telegram or self.cfg.desktop):
             return
         lines, files = loot_parts(attacks, loot)
         fields = lines + list(fields)
@@ -427,3 +444,22 @@ class Notifier:
             "Notifications work", "COCFARM can reach you here. You'll hear from it when storage is "
             "full, when it stops, when it restarts the emulator, and with a daily summary (and, if turned on, "
             "with progress updates and alerts when something goes wrong).", "info"))
+
+    @property
+    def _phone(self) -> bool:
+        return self._local is not None and bool(getattr(self.cfg, "phone", True))
+
+    def _notify_phone(self, title: str, text: str, kind: str, attacks: int | None, loot,
+                      fields: list[tuple[str, str]]) -> None:
+        """The phone's notification: the text, then the attacks and loot on
+        one short line, then any other fields (a summary's lines)."""
+        text = text.replace("```", "").replace("**", "").strip()  # Discord's markdown: plain on a phone
+        lines = [text] if text else []
+        brief = phone_brief(attacks, loot)
+        if brief:
+            lines.append(brief)
+        lines += [f"{name}: {value}" for name, value in fields]
+        try:
+            self._local(f"{title} · {self.who}" if self.who else title, "\n".join(lines), kind)
+        except Exception as exc:  # never stop the bot for a notification
+            log.warning("Phone notification not shown: %s", exc)

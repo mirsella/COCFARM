@@ -104,6 +104,9 @@ CASTLE_TAPS = ((0.2, 0.8), (1.0, 0.6), (0.2, 1.1), (-0.6, 0.8))  # (on a 20 px b
 LABEL_TAPS = ((0, 3.0), (0.5, 3.4))
 LABEL_LIKENESS = 0.55  # on the label's white letters (the sky or base behind them varies)
 MAX_SPOTS = 8  # labels tried at most (each storage that's full shows "Full!" too)
+PHONE_UI_SCALE = 1.1
+PHONE_LABEL_ZOOM = 1.1
+SCALED_LABEL_LIKENESS = 0.45
 
 
 def _white_letters(image: np.ndarray) -> np.ndarray:
@@ -111,7 +114,12 @@ def _white_letters(image: np.ndarray) -> np.ndarray:
     return ((hsv[:, :, 2] > 190) & (hsv[:, :, 1] < 70)).astype(np.float32)
 
 
-def castle_labels(screen: np.ndarray, library: TemplateLibrary) -> list[tuple[float, float, int]]:
+def label_zoom(ui_scale: float) -> float:
+    """How much bigger than the pictures labels over buildings are drawn."""
+    return PHONE_LABEL_ZOOM if ui_scale > PHONE_UI_SCALE else 1.0
+
+
+def castle_labels(screen: np.ndarray, library: TemplateLibrary, zoom: float = 1.0) -> list[tuple[float, float, int]]:
     """Each "Full!" or "Request" label on ``screen`` (``buttons/castle_label``
     pictures), as (x, y, height) of its middle: "Request" first (only the
     castle shows it; "Full!" shows over full storages too), then best match
@@ -119,15 +127,18 @@ def castle_labels(screen: np.ndarray, library: TemplateLibrary) -> list[tuple[fl
     if not library.has(T.CASTLE_LABEL):
         return []
     letters = _white_letters(screen)
+    likeness = LABEL_LIKENESS if zoom == 1.0 else SCALED_LABEL_LIKENESS
     found: list[tuple[int, float, float, float, int]] = []
     for name, picture in library.get(T.CASTLE_LABEL):
+        if zoom != 1.0:
+            picture = cv2.resize(picture, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_LINEAR)
         h, w = picture.shape[:2]
         pattern = _white_letters(picture)
         if pattern.max() == 0 or letters.shape[0] < h or letters.shape[1] < w:
             continue
         rank = 0 if name.rsplit("/", 1)[-1].startswith("request") else 1
         scores = cv2.matchTemplate(letters, pattern, cv2.TM_CCOEFF_NORMED)
-        ys, xs = np.where(scores >= LABEL_LIKENESS)
+        ys, xs = np.where(scores >= likeness)
         for x, y in zip(xs, ys):
             found.append((rank, -float(scores[y, x]), x + w / 2, y + h / 2, h))
     spots: list[tuple[float, float, int]] = []
@@ -145,10 +156,36 @@ def _castle_spots(game: Game) -> list[tuple[float, float, float, tuple]]:
         if look:
             game.wait(CASTLE_LOOK_GAP)
         screen = game.refresh()
-        spots = [(x, y, h, LABEL_TAPS) for x, y, h in castle_labels(screen, library)[:MAX_SPOTS]]
+        spots = [(x, y, h, LABEL_TAPS) for x, y, h in castle_labels(screen, library, label_zoom(game.ui_scale))[:MAX_SPOTS]]
         if library.has(T.CASTLE_BADGE):
             spots += [(b.x + b.w / 2, b.y + b.h / 2, b.h, CASTLE_TAPS)
                       for _, b in redact.matches(screen, library, T.CASTLE_BADGE)[:1]]
+        spots = [(x, y, unit, taps) for x, y, unit, taps in spots
+                 if not any(in_hud(screen, x + dx * unit, y + dy * unit) for dx, dy in taps)]
         if spots:
             return spots
     return []
+
+
+HUD_AREAS = (
+    (0, 0, 175, None),          # left column: profile, builders, shield, Clan War, Battle
+    (0, 0, 300, 255),           # top left: name, Builder Base boat
+    (-330, 0, None, 290),       # top right: gold, elixir, dark, gems (its + opens the shop), shield
+    (-150, 0, None, None),      # right column: Shop, Free! offer, Build
+    (0, -100, 640, None),       # bottom left row: clan, events, news
+    (-400, -100, None, None),   # bottom right row: chests, forge
+)
+
+
+def in_hud(screen: np.ndarray, x: float, y: float) -> bool:
+    """Whether (x, y) on ``screen`` is on one of the game's own buttons
+    round the village (``HUD_AREAS``)."""
+    height, width = screen.shape[:2]
+    for left, top, right, bottom in HUD_AREAS:
+        x0 = left if left >= 0 else width + left
+        y0 = top if top >= 0 else height + top
+        x1 = width if right is None else right
+        y1 = height if bottom is None else bottom
+        if x0 <= x < x1 and y0 <= y < y1:
+            return True
+    return False

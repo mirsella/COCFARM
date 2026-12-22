@@ -9,6 +9,7 @@ from typing import Callable, Iterator, TYPE_CHECKING
 
 import numpy as np
 
+from farmbot import result
 from farmbot import armybar, deployzone, human, lootspots, redline as rl
 from farmbot.armybar import Card
 from farmbot.config import Config
@@ -38,9 +39,12 @@ def button_row_top(game: Game) -> int | None:
     Heroes, Next): taps at or below it could press one of them, so no troop
     is dropped there. ``None`` if neither End Battle nor Next is seen."""
     tops = [m.y - m.h // 2 for name in (T.END_BATTLE, T.NEXT) if game.has(name)
-            for m in game.find_all(name)[:1]]
-    width = game.screen.shape[1] if game.screen is not None else STANDARD_WIDTH
-    return round(min(tops) - scaled(BUTTON_ROW_MARGIN, width)) if tops else None
+            for m in game.find_all(name, first=True)[:1]]  # (any of End Battle's pictures)
+    if not tops:
+        return None
+    h, w = game.screen.shape[:2] if game.screen is not None else (result.STANDARD_HEIGHT, STANDARD_WIDTH)
+    w = min(w, h * STANDARD_WIDTH // result.STANDARD_HEIGHT)  # (a phone's wide screen: its buttons go by its height)
+    return round(min(tops) - scaled(BUTTON_ROW_MARGIN, w))
 
 
 POINT_MAX_BLOCKED = 0.5  # a red-line point with more non-ground around it is dropped

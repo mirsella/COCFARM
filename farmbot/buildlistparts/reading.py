@@ -60,14 +60,43 @@ def _grey(screen: np.ndarray, match) -> bool:
     return hsv is not None and hsv[1] < GREY_SATURATION
 
 
+TAB_SCALES = np.arange(0.85, 1.101, 0.005)  # tab strips as drawn: 1.0 on Windows, 0.92 on a wide phone
+
+
+TAB_BORDER_DARK = 60  # a border between two tabs: a dark column (tabs themselves: 100+)
+
+
+def tab_scale(screen: np.ndarray, lst: BuildList = HOME) -> float:
+    """How wide the list's tabs are drawn, against ``lst.tabs`` (measured on
+    Windows). A wide phone's are narrower (borders at 455/342/228 px from the
+    right, not 494/371/247), so each is found by the dark borders between
+    them; 1.0 if they can't be seen (no list)."""
+    h, w = screen.shape[:2]
+    centres = sorted(lst.tabs.values())
+    borders = [(a + b) / 2 for a, b in zip(centres, centres[1:])]
+    reach = round(max(borders) * TAB_SCALES[-1]) + 3
+    if not borders or reach >= w:
+        return 1.0
+    band = cv2.cvtColor(screen[h - 100:h - 20, w - reach:], cv2.COLOR_BGR2HSV)[..., 2]
+    column = np.median(band, axis=0)[::-1]  # [i]: i px from the right edge
+    best, scale = None, 1.0
+    for s in TAB_SCALES:
+        dark = max(float(column[round(b * s) - 2:round(b * s) + 3].min()) for b in borders)
+        if dark < TAB_BORDER_DARK and (best is None or dark < best - 1 or (dark <= best + 1 and abs(s - 1) < abs(scale - 1))):
+            best, scale = dark, float(s)
+    return scale
+
+
 def tab_open(game: Game, tab: str, lst: BuildList = HOME) -> bool | None:
     """Whether ``tab`` is the list's open tab, lighter than the others,
     which all look alike; None if that isn't what's seen (no list, say)."""
     w, h = game.size
     x0, x1, y0, y1 = TAB_STRIP
+    screen = game._current()
+    s = tab_scale(screen, lst)
     light = {}
     for name, x in lst.tabs.items():
-        hsv = _median_hsv(game._current(), w - x - x0, h - y0, w - x - x1, h - y1)
+        hsv = _median_hsv(screen, w - round(s * (x + x0)), h - y0, w - round(s * (x + x1)), h - y1)
         if hsv is None:
             return None
         light[name] = hsv[2]

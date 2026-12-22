@@ -15,6 +15,9 @@ from farmbot.tasks.search import Loot
 
 log = logging.getLogger("farmbot.bot")  # (its lines keep the name they had in bot.py)
 
+
+UPGRADE_QUIET_ROUNDS = 2
+
 TOWN_HALL_ROUNDS = 3  # rounds in a row with full storages and nothing to upgrade, before resting for the Town Hall
 TOWN_HALL_LOOK = timedelta(hours=2)  # the rest is cut into these: a potion or a book ends the upgrade sooner
 LAB_LOOKS = 2  # rounds in a row a free laboratory has nothing to start before it's taken as having nothing left
@@ -53,6 +56,11 @@ class UpgradesMixin:
                     self.status("Upgrading equipment")
                     self._count_started(upgrade.upgrade(self.game, cfg, self.read_resources, set(),
                                                         locked=self.locked(), kinds=["equipment"]))
+            if full and self._upgrade_quiet and not cfg.upgrade.wake_up:
+                self._upgrade_quiet -= 1
+                log.info("Upgrades: nothing to start last time; looking again in %d round(s)", self._upgrade_quiet + 1)
+                self._upgrade_idle = bool(cfg.upgrade.buildings)  # (as last time, for the Town Hall's rest)
+                full = set()
             if full and (before or not after):
                 self._home_upgrades(full, before, walls_after=cfg.walls.enabled, handed=handed)
         runs_after = bool(cfg.upgrade.enabled and full and after)  # (upgrades after the walls, this round)
@@ -116,6 +124,9 @@ class UpgradesMixin:
         if "building" in kinds or first:
             # (what the round's buildings did: whether more loot has anywhere to go)
             self._upgrade_idle = bool(report.get("idle")) and cfg.upgrade.buildings
+        # Nothing to start, the list looked through: no look for the next rounds.
+        round_started = self._upgrade_report[1]  # (both of the round's runs, before and after the walls)
+        self._upgrade_quiet = UPGRADE_QUIET_ROUNDS if report.get("idle") and not round_started else 0
         if report.get("town_hall"):
             self._read_village_again()  # for when it'll be done
         if started:

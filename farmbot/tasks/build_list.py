@@ -25,6 +25,9 @@ from typing import Iterable
 import cv2
 import numpy as np
 
+from farmbot.buildlistparts.windows import POPUP_CENTRE
+from farmbot.buildlistparts.reading import tab_scale
+from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
 from farmbot.text import pieces
@@ -176,6 +179,9 @@ def set_filter(game: Game, resource: str | None = None, kind: str | None = None,
     if tab is not None and filters is not None and filters.get(tab) == wanted:
         return True  # already so
     ok, grey = _set_filter(game, resource, kind, sort, lst)
+    # Each trip to the filter menu (a few seconds each), for a round's sequence in the log file.
+    log.info("Build list filter: %s, %s, %s%s", resource or "any resource", kind or "any type", sort or "unsorted",
+             "" if ok else " (grey)" if grey else " (not set)", extra=FILE_ONLY)
     if filters is not None and tab is not None:
         filters[tab] = wanted if ok else None  # (part set: not known)
     if grey and tab is not None:
@@ -253,7 +259,7 @@ def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
     title = (slice(20, 50), slice(w - 377, w - 77))
     for _ in range(2):
         before = game._current()[title].astype(np.int16)
-        game.tap(w - lst.tabs[tab], h - lst.tab_from_bottom)
+        game.tap(w - round(tab_scale(game._current(), lst) * lst.tabs[tab]), h - lst.tab_from_bottom)
         game.wait(TAB_WAIT)
         game.refresh()
         lit = tab_open(game, tab, lst)
@@ -675,13 +681,25 @@ def top_row_affordable(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME
     return price_affordable(game.screen, min(icons, key=lambda i: i.y))
 
 
+
+
+LIST_X_CORNER = 120  # px: the list's own X is this near the screen's right edge, a window's X isn't
+
+
+def over_list(m, list_close_y: int, width: int) -> bool:
+    """Whether the X ``m`` is a window's over the list, not the list's own:
+    lower than it (a 920-high screen), or (a phone's shorter one, where an
+    upgrade window's X is nearly as high) away from the right edge."""
+    return m.y > list_close_y + 40 or m.x < width - LIST_X_CORNER
+
+
 def close_windows(game: Game, list_close_y: int) -> None:
     """Close windows open over the list (an upgrade window left open, a
     popup offering to do it for gems) with their X, never their buttons.
     The list's own X, at ``list_close_y``, stays."""
     for _ in range(3):
         game.refresh()
-        xs = [m for m in game.find_all(T.CLOSE) if m.y > list_close_y + 40]
+        xs = [m for m in game.find_all(T.CLOSE) if over_list(m, list_close_y, game.size[0])]
         if not xs:
             return
         game.tap_match(max(xs, key=lambda m: m.score))
@@ -719,7 +737,7 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
             else:
                 m = green_confirm(game)
                 confirm = (m.x, m.y) if m else None
-        opened = any(m.y > list_y + 40 for m in game.find_all(T.CLOSE))
+        opened = any(over_list(m, list_y, w) for m in game.find_all(T.CLOSE))
         if opened and confirm is None and not locked and not lst.builder_base:
             # A window opened with no Confirm seen: it may be drawn at another size.
             m = green_confirm(game, any_size=True)
