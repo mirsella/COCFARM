@@ -1006,22 +1006,38 @@ class Tally:
         self.home: list[AttackRecord] = []
         self.builder: list[Loot | None] = []  # what each battle there gained (None: not read)
 
-    def lines(self, bot: Bot) -> list[str]:
-        """The run so far, a line for each thing."""
-        lines = [f"{label}: {value}" for label, value in bot.session_fields()]
+    def did(self, bot: Bot) -> dict[str, Any]:
+        """The run so far, as ``run`` in ``farmbot/panel.py`` has it."""
+        villages = []
         for name, gains in (("Home village", [r.gained for r in self.home]), ("Builder Base", self.builder)):
             if gains:
                 won = history.sum_loot(gains)
-                loot = [f"{getattr(won, k):+,} {k}" for k in ("gold", "elixir", "dark") if getattr(won, k)]
-                lines.append(" · ".join([f"{name}: {len(gains)} battle{'' if len(gains) == 1 else 's'}", *loot]))
+                villages.append({"name": name, "battles": len(gains),
+                                 "gold": won.gold, "elixir": won.elixir, "dark": won.dark})
         read = [(r.stars, r.damage) for r in self.home if r.stars is not None and r.damage is not None]
         if read:
             stars, damage = (sum(each) / len(read) for each in zip(*read))
-            lines.append(f"A home battle: {stars:.1f} stars, {damage:.0f}% damage on average")
+            villages[0].update(stars=round(stars, 1), damage=round(damage))
         score, first = bot.games_score()
-        if score is not None:
-            lines.append(f"Clan Games: {score:,} points" + ("" if first is None else f" ({score - first:+,})"))
-        return lines
+        games = None if score is None else {"score": score, "gained": None if first is None else score - first}
+        # (Its labels begin with an emoji. How long it ran is in its start and end.)
+        other = [f"{label.split(' ', 1)[-1]}: {value}" for label, value in bot.session_fields() if "Ran for" not in label]
+        return {"villages": villages, "games": games, "other": other}
+
+
+def _in_words(run: dict[str, Any]) -> list[str]:
+    """What ``run`` did, a line for each thing."""
+    lines = [f"Played for {(run['end'] - run['start']) // 60_000} min"]
+    for village in run["villages"]:
+        battles = village["battles"]
+        loot = [f"{village[k]:+,} {k}" for k in ("gold", "elixir", "dark") if village[k]]
+        lines.append(f"{village['name']}: " + ", ".join([f"{battles} battle{'' if battles == 1 else 's'}", *loot]))
+        if "stars" in village:
+            lines.append(f"On average {village['stars']} stars, {village['damage']}% damage")
+    if run["games"] is not None:
+        gained = run["games"]["gained"]
+        lines.append(f"Clan Games: {run['games']['score']:,} points" + ("" if gained is None else f" ({gained:+,})"))
+    return lines + run["other"]
 
 
 def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str, Any], past_full: bool = False) -> str:
@@ -1033,7 +1049,7 @@ def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str
     last, tally = "", Tally()
 
     def note() -> None:
-        run.update(end=_now_ms(), lines=tally.lines(bot), full=bot.storage_full)
+        run.update(tally.did(bot), end=_now_ms(), full=bot.storage_full)
 
     def status(text: str) -> None:
         nonlocal last
@@ -1054,7 +1070,7 @@ def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str
     finally:
         done.set()
         note()
-        log.info("This run: %s", "; ".join(run["lines"]))
+        log.info("This run: %s", "; ".join(_in_words(run)))
         sizes.save()
         device.stop_filming()
     return last
@@ -1092,7 +1108,7 @@ def run(cfg: Config, path: Path) -> None:
         return
     if not cfg.device.phone_panel:
         try:
-            _play(cfg, device, stop, {})
+            _play(cfg, device, stop, {"start": _now_ms()})
         finally:
             device.close()
         return
@@ -1138,10 +1154,12 @@ def serve(
             stop.clear()
             if leave.is_set():  # (set before ``stop`` is, so neither is missed)
                 return
-            run: dict[str, Any] = {"start": _now_ms(), "end": _now_ms(), "ended": "", "lines": [], "full": False}
+            run: dict[str, Any] = {"start": _now_ms(), "end": _now_ms(), "ended": "", "full": False,
+                                   "villages": [], "games": None, "other": []}
             controls.tell(phase="playing", text="Starting", run=dict(run), settings=panel.offered(cfg))
             try:
-                last = _play(cfg, device, stop, run, controls.past_full)
+                last = _play(cfg, device, stop, run, controls.past_full).removeprefix("Stopped: ")
+                last = last[:1].upper() + last[1:]  # ("Storage full...": it shows that it stopped)
                 title = "Stopped" if stop.is_set() else "Done"
             except Exception as exc:
                 log.exception("The run ended with an error")
@@ -1151,6 +1169,6 @@ def serve(
             run["ended"] = {"Done": last, "Stopped": title}.get(title, f"{title}: {last}")
             controls.tell(phase="waiting", text=run["ended"], run=run)
             if not stop.is_set():
-                controls.alert(title, "\n".join([last, *run["lines"]]))
+                controls.alert(title, "\n".join([last, *_in_words(run)]))
     finally:
         controls.close()

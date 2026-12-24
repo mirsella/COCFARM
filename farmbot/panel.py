@@ -6,7 +6,9 @@ Both talk in lines of JSON over a socket on the phone, reached through adb.
 
 To the app: ``{"state": {phase, text, run, settings, show}}`` (only what changed; ``run``: the run
 going or the last one, which the app keeps for its history: when it started and was last heard of,
-in ms, how it ``ended``, its ``lines`` to show, and whether ``full`` storages ended it),
+in ms, how it ``ended``, whether ``full`` storages ended it, and what it did: ``villages`` with their
+``name``, ``battles`` and loot (and ``stars`` and ``damage`` on average), the ``score`` and points ``gained`` in the
+Clan ``games``, and ``other`` things in words),
 ``{"aside": true}`` (let touches through to the game), ``{"alert": {title, text}}``,
 ``{"bye": true}``. From it: ``{"do": "start" | "continue" | "stop" | "pause" | "resume"}``,
 ``{"set": {key, value}}``, ``{"open": bool}`` (its controls are unfolded),
@@ -225,11 +227,11 @@ def points(command: str) -> list[tuple[int, int]] | None:
 
 ON_OFF = [["true", "On"], ["false", "Off"]]
 SETTINGS: list[tuple[str, str, list[list[str]]]] = [
-    ("bot.mode", "Play in", [["auto", "Both villages"], ["home", "Main village"], ["builder", "Builder Base"]]),
-    ("bot.full_share", "Stop when storage is", [["0.75", "75% full"], ["0.9", "90% full"], ["0.99", "Full"]]),
+    ("bot.mode", "Play in", [["auto", "Both"], ["home", "Home"], ["builder", "Builder"]]),
+    ("bot.full_share", "Stop at storage", [["0.75", "75%"], ["0.9", "90%"], ["0.99", "Full"]]),
     ("bot.finish_star_bonus", "Earn the Star Bonus first", ON_OFF),
     ("clan_games.enabled", "Clan Games", ON_OFF),
-    ("clan_games.extra_battles", "Battles just for the games", ON_OFF),
+    ("clan_games.extra_battles", "Extra battles for the games", ON_OFF),
     ("schedule.enabled", "Playing hours and breaks", ON_OFF),
     ("battery.pause_below", "Pause at battery", [["10", "10%"], ["20", "20%"], ["40", "40%"]]),
 ]
@@ -239,6 +241,8 @@ def offered(cfg: Any) -> list[dict[str, Any]]:
     """The settings as the panel shows them."""
     shown = []
     for key, label, choices in SETTINGS:
+        if key == "clan_games.extra_battles" and not cfg.clan_games.enabled:
+            continue
         part, name = key.split(".")
         value = getattr(getattr(cfg, part), name)
         shown.append(
