@@ -18,7 +18,7 @@ from farmbot.timings import Timings
 from farmbot.notify import Notifier
 from farmbot.config import AttackConfig, BotConfig, Config, search_minimums_for, unreachable_minimums, unreachable_note
 from farmbot.device import Device, DeviceError, GameNotInstalled, GaveUp
-from farmbot.game import Game, Stopped, T, TakenOver, off_centre, view_shift
+from farmbot.game import Game, GameLeft, GameNotInFront, Stopped, T, TakenOver, off_centre, view_shift
 from farmbot.history import AttackRecord
 # (What's imported in this block and used only in farmbot/botparts now is kept, as are the names that
 # moved there: farmbot.bot.<name> is how tests and older code reach them)
@@ -118,16 +118,12 @@ def _army_links() -> dict:
     return diag.links(("Army" if army.ENABLED else "Army recipe", "attack.recipe"))
 
 
-def _army_file(village: object) -> Path:
-    """Kept beside the village export: ``x.village.json`` -> ``x.army.json``."""
-    p = Path(village)
-    return p.with_name(p.name[:-len("village.json")] + "army.json" if p.name.endswith("village.json")
-                       else p.stem + ".army.json")
+_army_file = armydata.army_file
 
 
 # What an extra failing with ends the round, not only the extra.
 EXTRA_HARD = (Stopped, screens.NotLoggedIn, screens.MaintenanceBreak, SameAccount, DeviceError, GameNotInstalled,
-              village.OtherDevice)
+              village.OtherDevice, GameLeft)
 
 class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin, VillageMixin, UpgradesMixin,
           AccountsMixin, RecoveryMixin, RestsMixin, ReportsMixin):
@@ -268,6 +264,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self.pause_event = pause_event or threading.Event()  # set: wait at the next safe point
         # Why it's paused, when it isn't the player (the phone's battery guard); "": by the player.
         self.pause_why: Callable[[], str] = lambda: ""
+        self.hold: Callable[[], str] = lambda: ""  # why the device itself mustn't play now (a phone's battery)
         self.resources: Loot | None = None  # last reading of your resource bar
         self.gained = Loot(0, 0, 0)
         # This run's work besides battles, for the summary sent when it stops.
@@ -282,6 +279,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._army_done: tuple | None = None  # attack.army as last built (or given up on)
         self._army_tries = 0
         self.storage_full = False  # set when the storages in bot.stop_when_full are all full
+        self.past_full = False  # the player had it carry on after full storages: they don't stop this run
         self.resting_full = False  # bot.keep_on_when_full: full, so not attacking (the rest goes on)
         # Mode "auto": the village being farmed now, and the ones whose storages are already full.
         self.auto_village: str | None = None
@@ -571,6 +569,15 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             return
         raise DeviceError(f"Android wasn't ready after {STARTUP_TIMEOUT}s")
 
+    def games_score(self) -> tuple[int | None, int | None]:
+        """The Clan Games score as last read, and as first read off the board in this run (None: not read)."""
+        return self._games_memory.score, self._games_memory.first_score
+
+    def _take_up(self, exc: Exception) -> None:
+        """Somebody used the phone: the next round starts from whatever shows."""
+        log.info("%s: taking it up from here", exc)
+        self._left_selected = self._left_zoomed_in = True
+
     def _diagnostics(self) -> str:
         """The emulator (or the phone) and the scales the bot is using, the screen's size and
         what it last made of it, and what it was at: for a failure's log line."""
@@ -589,6 +596,35 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if doing:
             said.append(f"while: {doing}")
         return ", ".join(said)
+
+    def _farmed(self, village: str, wanted: list[str], loot: Loot | None = None) -> bool:
+        """Whether ``village`` is done: the ``wanted`` storages are full (any one, with
+        ``bot.stop_when_any``) and, with ``bot.finish_star_bonus``, its day's Star Bonus is earned.
+        With ``past_full`` it's never done, but that mode "auto" goes on to the other village once
+        this one's Star Bonus is earned, and stays there."""
+        cfg = self.config
+        if self.past_full:
+            if cfg.bot.mode != "auto" or self.full_villages - {village} or (
+                    village == "home" and (self._no_boat or "builder_base" in self.locked()
+                                           or self._extra_off("builder"))):
+                return False
+            self.game.refresh()
+            return starbonus.left(self.game, village) == 0
+        maxes = self._storage_sizes(village)
+        loot = loot or (self.read_resources() if maxes else None)
+        if not wanted or not maxes or loot is None:
+            return False
+        full = set(wanted) & search.full_by_amount(loot, maxes, cfg.bot.full_share)
+        if not (full if cfg.bot.stop_when_any else full == set(wanted)):
+            return False
+        if cfg.bot.finish_star_bonus:
+            self.game.refresh()
+            stars = starbonus.left(self.game, village)
+            if stars != 0:
+                log.info("The %s storage is full, but the Star Bonus %s: farming on", "/".join(sorted(full)),
+                         "couldn't be read" if stars is None else f"has {stars} stars to earn")
+                return False
+        return True
 
     def _stars_to_earn(self) -> "starbonus.Stars | None":
         """The day's Star Bonus stars, when some are still to earn and the
@@ -635,7 +671,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if self._games_loot():
             return None  # (the battle's loot counts for the Clan Games, whether it fits or not)
         maxes = self._storage_sizes("home")
-        if not self.config.attack.end_when_full or before is None or not maxes:
+        if self.past_full or not self.config.attack.end_when_full or before is None or not maxes:
             return None
         kinds = [k for k in (wanted or maxes) if k in maxes]
         return {k: max(round(maxes[k] * search.FULL_AMOUNT) - getattr(before, k), 0) for k in kinds} or None
@@ -986,6 +1022,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 elif self.check_account() or self._switch_after_attacks():
                     return False  # (the next round farms that account)
             self._war_from_builder()
+            if self._games_look_due():
+                self._extra(self._games_look)
             return self.builder_cycle()
         where = screens.settle(self.game)  # deal with chests, rewards, results, popups...
         if where in (screens.Screen.HOME, screens.Screen.BUILDER) and self.check_account():
@@ -1035,7 +1073,10 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             wanted = [k for k in wanted if k != "dark"]  # (there's none to fill yet)
         if dark and "dark" not in wanted:
             wanted = []  # (a dark elixir run brings home nothing else: gold and elixir may be full)
-        if wanted and set(wanted) <= self.full_storages(loot=before):
+        if wanted and self._farmed("home", wanted, before):
+            if before is not None:  # (with stop_when_any, not all of them need to be)
+                full = search.full_by_amount(before, self._storage_sizes("home"), cfg.bot.full_share)
+                wanted = [k for k in wanted if k in full]
             if not self._games_at_home():
                 return self._stop_storage_full(wanted)
             log.info("The storages are full: attacking on for the Clan Games challenge %r",
@@ -1043,7 +1084,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if self.resting_full:
             self.resting_full = False
             log.info("Room in the storages again: attacking again")
-        reached = [] if waiting else targets_reached(cfg.bot, before)
+        reached = [] if waiting or self.past_full else targets_reached(cfg.bot, before)
         if reached:
             self._no_battle()
             if self._switch_when_full():
@@ -1107,11 +1148,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             self._now(), wants, searchlog.kind_of(cfg, for_stars, dark, games),
             self.full_storages(loot=before) if before is not None else None)
         try:
-            target = search.search(self.game, wants, cfg.regions, self._base_seen, zoom_out=self._left_zoomed_in,
-                                   look=self.game.uses("look_at_bases"),
-                                   # (A dark elixir run takes no base under its minimum, near or not.)
-                                   near=self.game.uses("near_misses") and not dark,
-                                   judge=self._loot_reach)
+            with screens.battling(self.game):
+                target = search.search(self.game, wants, cfg.regions, self._base_seen, zoom_out=self._left_zoomed_in,
+                                       look=self.game.uses("look_at_bases"),
+                                       # (A dark elixir run takes no base under its minimum, near or not.)
+                                       near=self.game.uses("near_misses") and not dark,
+                                       judge=self._loot_reach)
         except Exception:
             kept.done()  # (what it was offered counts, found or not)
             raise
@@ -1130,10 +1172,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                                self.village.town_hall if self.village else None, target, room)
         kept.battle(fills=tuner.fills_storages(target, room))
         self.game.castle_awaited = self._castle_awaited()  # (what came for a war attack isn't spent here)
-        self._pending.taken = attack.attack(self.game, learning.cfg, target, room=room,
-                                            for_stars=for_stars,
-                                            push=False,  # (fought to its end; the sides stay the army's)
-                                            village=self.village)
+        with screens.battling(self.game):
+            self._pending.taken = attack.attack(self.game, learning.cfg, target, room=room,
+                                                for_stars=for_stars,
+                                                push=False,  # (fought to its end; the sides stay the army's)
+                                                village=self.village)
         fought = getattr(self.game, "last_result", None)
         if fought is not None:
             self._pending.stars, self._pending.damage = fought.stars, fought.damage
@@ -1356,11 +1399,19 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 self.notifier.alert("stopped", title, text, "on_critical_error", "error", **summary)
             raise
         self._settle_attack(None)
+        why = getattr(self, "_doing", "")  # (with storage_full: what it stopped for)
+        if self.storage_full and self.config.clan_games.swap_at_end:
+            try:
+                self._extra(self._games_at_end)
+            except Exception as exc:  # the bot is stopping anyway
+                log.warning("The last look at the Clan Games failed: %s", exc)
         if self.playing() == "builder" and self.config.builder.return_home_after and self.left_until is None:
             try:
                 builder.go_to_home_village(self.game)
             except Exception as exc:  # the bot is stopping anyway
                 log.info("Couldn't sail home: %s", exc)
+        if self.storage_full and self._doing != why:
+            self.status(why)
         if not self.storage_full and self.left_until is None:
             self.status(f"Stopped: all {limit} attacks played" if limit and self.attacks >= limit else "Stopped")
         log.info("Finished after %d attack(s)", self.attacks)
@@ -1436,7 +1487,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                     self._sleep_device()
                     self._closed_for = None  # (the game opened afresh with it)
                     continue
-                self._go_offline(reason.split(" (")[0].split(" at ")[0])
+                self._go_offline(reason.split(" (")[0].split(" at ")[0], always=bool(self.hold()))
                 self._wait_offline(IDLE_WAIT)
                 continue
             if self._was_paused:  # back from the schedule's pause: as from a break
@@ -1478,7 +1529,13 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 if self._too_often("blocked", exc):
                     self._round_failed(exc)
                 else:
-                    self._wait_out_blocked(exc)
+                    try:
+                        self._wait_out_blocked(exc)
+                    except GameNotInFront as left:
+                        self._take_up(left)
+            except GameLeft as exc:
+                self._take_up(exc)
+                continue
             except screens.MaintenanceBreak as exc:  # over in an hour or so: waited out
                 self._wait_out_maintenance(exc)
                 continue

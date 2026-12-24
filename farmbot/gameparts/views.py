@@ -53,7 +53,7 @@ def view_change(before: np.ndarray, after: np.ndarray) -> float:
 
 # Matching two pictures of the map by features (they only need to overlap
 # in part): how far the camera moved between them.
-VIEW_AREA = (150, 240, 1000, 760)  # x0, y0, x1, y1: the map, clear of the buttons, trophies and resource bars
+VIEW_AREA = (150, 240, 1000, 760)
 VIEW_FEATURES = 1500
 VIEW_RATIO = 0.75  # Lowe's ratio test
 VIEW_AGREE = 15  # matches that must agree on the shift (within VIEW_NEAR px)
@@ -69,6 +69,13 @@ _view_features: dict[tuple, tuple[bytes, object, object]] = {}
 _view_features_lock = threading.Lock()
 
 
+def view_area(image: np.ndarray) -> tuple[int, int, int, int]:
+    """:data:`VIEW_AREA` on ``image``."""
+    h, w = image.shape[:2]
+    x0, y0, x1, y1 = VIEW_AREA
+    return x0, y0, x1 if x1 > 0 else w + x1, y1 if y1 > 0 else h + y1
+
+
 def _features(image: np.ndarray):
     """ORB keypoints and descriptors of the map area of ``image``."""
     key = (image.__array_interface__["data"][0], image.shape, image.strides)
@@ -77,7 +84,7 @@ def _features(image: np.ndarray):
         kept = _view_features.get(key)
         if kept is not None and kept[0] == sample:
             return kept[1], kept[2]
-    x0, y0, x1, y1 = VIEW_AREA
+    x0, y0, x1, y1 = view_area(image)
     mask = np.zeros(image.shape[:2], np.uint8)
     mask[y0:y1, x0:x1] = 255
     keys, descriptors = cv2.ORB_create(VIEW_FEATURES).detectAndCompute(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), mask)

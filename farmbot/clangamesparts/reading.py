@@ -62,9 +62,11 @@ def _glyph_fraction(part: np.ndarray, vision) -> tuple[int, int] | None:
 # The note the home village shows for a few seconds after a battle that
 # helped the challenge going (bottom right): "Challenge Progress" over its
 # bar, "Completed!" on it once it's done (with "New Challenge" under it).
-NOTE_WAIT = 2.0  # s after Return Home: the note slides in within ~1 s (and stays ~3 s)
+NOTE_WAIT = 4.0  # s after Return Home: the note slides in within ~1 s, ~3 s on a phone (and stays ~2 s)
 NOTE_SETTLE = 0.4  # s: it slides in
-NOTE_BAR = (-130, 6, 242, 30)  # its bar, from the title's middle: x, y, w, h
+NOTE_BAR = (-130, 6, 242, 36)  # its bar, from the title's middle: x, y, w, h
+NOTE_TITLE = 6  # px at the top of the bar that can hold the lower edge of its title
+NOTE_SURE = 0.7  # its title: 0.82 on a phone with a count on the bar (the picture has a little of "Completed!")
 
 
 def _completed(lines: list[str]) -> bool:
@@ -86,15 +88,19 @@ def catch_note(game: Game, wait: float = NOTE_WAIT) -> np.ndarray | None:
     deadline = game.clock() + wait
     while True:
         game.refresh()
-        if game.find(T.CG_NOTE) is not None:
+        title = game.find(T.CG_NOTE, threshold=NOTE_SURE)
+        if title is not None:
+            first = _note_bar(game.screen, title)  # (gone again before it has settled: this look is what there is)
             break
         if game.clock() >= deadline:
             return None
         game.wait(LOOK_POLL, exact=True)
     game.wait(NOTE_SETTLE, exact=True)
     game.refresh()
-    title = game.find(T.CG_NOTE)
-    if title is None:
-        return np.zeros((0, 0, 3), np.uint8)
+    title = game.find(T.CG_NOTE, threshold=NOTE_SURE)
+    return first if title is None else _note_bar(game.screen, title)
+
+
+def _note_bar(screen: np.ndarray, title: Match) -> np.ndarray:
     x, y, w, h = NOTE_BAR
-    return game.screen[max(0, title.y + y):title.y + y + h, max(0, title.x + x):title.x + x + w].copy()
+    return screen[max(0, title.y + y):title.y + y + h, max(0, title.x + x):title.x + x + w].copy()

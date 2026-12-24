@@ -487,7 +487,7 @@
       "hero_ability": "Kỹ năng anh hùng",
       "fired_whenever_the_three_charge": "Dùng mỗi khi ba vạch sạc trên thẻ đầy (và game tự dùng khi anh hùng sắp chết).",
       "troop_abilities": "Kỹ năng quân",
-      "taps_the_cards_of_troops": "Chạm vào thẻ của quân còn trên sân, vài thẻ một lúc.",
+      "taps_the_cards_of_troops": "Chạm vào thẻ của quân còn trên sân, vài thẻ một lúc. Của Power P.E.K.K.A. thì chờ đến khi cô ấy còn nửa máu.",
       "if_the_bars_can_t": "Nếu không thấy vạch",
       "fires_the_hero_s_ability": "Thay vào đó dùng kỹ năng anh hùng chừng này giây sau khi anh hùng đáp xuống.",
       "between_taps": "Giữa các lần chạm",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "Đóng đến {until}: Windows mở COCFARM cho chiến tranh clan",
       "read_it_s_in_the": "Đã đọc: đã có trong danh sách và đang được chọn",
       "read_for_profile_profile_and": "Đã đọc và lưu cho hồ sơ {profile} (không có ảnh tên để kiểm tra tài khoản)",
-      "cocfarm_couldn_t_save_your": "COCFARM không lưu được cài đặt. Đóng chương trình đang mở các tệp của nó, kiểm tra ổ đĩa chưa đầy, rồi bấm Bắt đầu lại."
+      "cocfarm_couldn_t_save_your": "COCFARM không lưu được cài đặt. Đóng chương trình đang mở các tệp của nó, kiểm tra ổ đĩa chưa đầy, rồi bấm Bắt đầu lại.",
+      "never_spend_below": "Không bao giờ tiêu dưới",
+      "upgrades_only_get_what_s": "Nâng cấp chỉ dùng phần vượt các mức này, nên luôn còn giữ lại ít tài nguyên. Để trống: dùng hết.",
+      "drop_point": "Điểm thả quân",
+      "far_out_at_the_map": "Xa: ở rìa bản đồ, nên quân đi bộ lâu hơn trước (phù thủy gọi thêm nhiều dơi). Gần: ngay cạnh công trình.",
+      "near": "Gần",
+      "far": "Xa"
     },
     "farms_page": {
       "farms": "Farm",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android không cho COCFARM vào",
       "android_asks_before_a_pc": "Android hỏi trước khi PC được điều khiển nó. Bấm Cho phép khi nó hỏi về gỡ lỗi USB, trong trình giả lập hoặc trên điện thoại, rồi thử lại.",
       "it_needs_the_village_showing_2": "Cần hiện làng để tiếp tục. Đóng thứ đang mở trong game, với tài khoản mới thì chơi hết phần hướng dẫn, rồi thử lại.",
-      "it_never_farms_an_account_2": "Nó không bao giờ farm một tài khoản bằng cài đặt của tài khoản khác, nên đã dừng. Hãy thử lại. Nếu tài khoản này chưa có hồ sơ, trước hết bấm Hồ sơ mới ở trang Farm và nhập chính xác tên tài khoản."
+      "it_never_farms_an_account_2": "Nó không bao giờ farm một tài khoản bằng cài đặt của tài khoản khác, nên đã dừng. Hãy thử lại. Nếu tài khoản này chưa có hồ sơ, trước hết bấm Hồ sơ mới ở trang Farm và nhập chính xác tên tài khoản.",
+      "needs_an_update_from_the": "cần cập nhật từ Play Store",
+      "clash_of_clans_needs_an": "Clash of Clans cần cập nhật",
+      "the_game_won_t_play": "Trò chơi không chạy cho đến khi được cập nhật, mà COCFARM chỉ chạm vào trò chơi, nên bạn phải tự cập nhật: mở Play Store, cập nhật Clash of Clans, rồi bấm Bắt đầu."
     },
     "describe_status": {
       "attacking_builder_base": "Đang tấn công (Căn cứ Thợ xây)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "Đang kết nối trình giả lập và mở game.",
       "waiting_until_until": "Đang chờ đến {until}",
       "outside_your_playing_hours": "Ngoài giờ chơi của bạn",
-      "base_group_of_2": ": căn cứ {group} / 2"
+      "base_group_of_2": ": căn cứ {group} / 2",
+      "paused_not_charging": "Tạm dừng: không sạc",
+      "paused_battery_low": "Tạm dừng: pin yếu",
+      "the_battery_is_at_group": "Pin còn {group}%. Sẽ chạy tiếp khi đạt {group2}%, hoặc bấm Tiếp tục.",
+      "plug_the_phone_in_and": "Cắm sạc điện thoại thì sẽ chạy tiếp, hoặc bấm Tiếp tục.",
+      "paused_phone_is_hot": "Tạm dừng: điện thoại nóng",
+      "the_battery_is_at_group_2": "Pin đang ở {group}°C. Sẽ chạy tiếp khi dưới {group2}°C, hoặc bấm Tiếp tục."
     },
     "explain": {
       "something_went_wrong": "Có lỗi xảy ra",

@@ -487,7 +487,7 @@
       "hero_ability": "Hero ability",
       "fired_whenever_the_three_charge": "Fired whenever the three charge bars over its card are full (and by the game when it's about to die).",
       "troop_abilities": "Troop abilities",
-      "taps_the_cards_of_troops": "Taps the cards of troops still on the field, a few at a time.",
+      "taps_the_cards_of_troops": "Taps the cards of troops still on the field, a few at a time. A Power P.E.K.K.A.'s waits until she's down to half health.",
       "if_the_bars_can_t": "If the bars can't be seen",
       "fires_the_hero_s_ability": "Fires the hero's ability once this many seconds after the hero lands instead.",
       "between_taps": "Between taps",
@@ -1289,9 +1289,12 @@
       "read_it_s_in_the": "Read: it's in the list and picked now",
       "read_for_profile_profile_and": "Read for profile {profile} and kept (it has no name picture to check the account by)",
       "cocfarm_couldn_t_save_your": "COCFARM couldn't save your settings. Close any program that has its files open, and make sure the disk isn't full, then press Start again.",
-      "never_spend_below_this_amount": "never spend below this amount. Empty: all of it.",
       "never_spend_below": "Never spend below",
-      "upgrades_only_get_what_s": "Upgrades only get what's above these amounts, so some loot is always kept back. Empty: all of it."
+      "upgrades_only_get_what_s": "Upgrades only get what's above these amounts, so some loot is always kept back. Empty: all of it.",
+      "drop_point": "Drop point",
+      "far_out_at_the_map": "Far: out at the map's edge, so troops walk longer first (witches summon more bats). Near: just off the buildings.",
+      "near": "Near",
+      "far": "Far"
     },
     "farms_page": {
       "farms": "Farms",

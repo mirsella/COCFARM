@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Collection
 
 from farmbot import gameslearn
 
@@ -14,6 +14,9 @@ if TYPE_CHECKING:
 # What each kind of challenge counts for when picking: points times this.
 # Stars and loot come with every battle; buildings of one kind may not all
 # fall in time.
+HOME_HEROES = ("barbarian_king", "archer_queen", "grand_warden", "royal_champion", "minion_prince", "dragon_duke")
+
+
 FIGHT_FOR = ("stars", "destroy", "walls", "unit")  # challenges a battle fought to its end helps
 WORTH = {"stars": 1.0, "loot": 1.0, "unit": 0.9, "builder": 0.9, "destroy": 0.8, "walls": 0.8}
 # Walls fall in number only to these: one of them must be in the army (donate picture names).
@@ -62,6 +65,7 @@ NAMES = {
     "elixir storage raid": "destroy",
     "destroy air defenses": "destroy",
     "destroy x bows": "destroy",
+    "lord of destruction": "destroy",
     "dark spell factory sabotage": "destroy",
     "spell factory sabotage": "destroy",
     "anger management": "unit",
@@ -187,6 +191,14 @@ PER_BATTLE_OF = {"speedy stars": 1.0, "sudden stars": 1.0, "hero level hunter": 
                  "elixir storage raid": 3, "lord of destruction": PERCENT_PER_BATTLE}
 BUILDINGS_PER_BATTLE = {"destroy": 60, "builder": 40}
 GUESS_BATTLES = 5.0  # a challenge whose number didn't read
+FALL = (("destruction", 75.0), ("buildings", 60.0), ("factory", 0.8), ("barracks", 0.8), ("laboratory", 0.8),
+        ("hall", 0.7), ("castle", 0.8), ("eagle", 0.7), ("monolith", 0.7), ("scattershot", 1.4), ("inferno", 2.0),
+        ("tesla", 3.0), ("defense", 3.0), ("defenses", 3.0), ("bow", 3.0), ("bows", 3.0), ("mortar", 3.0),
+        ("mortars", 3.0), ("tower", 5.0), ("towers", 5.0), ("cannon", 5.0), ("cannons", 5.0),
+        ("collector", 5.0), ("collectors", 5.0), ("mine", 5.0), ("mines", 5.0), ("camp", 3.0), ("camps", 3.0),
+        ("drill", 2.0), ("drills", 2.0))
+FALL_BUILDER = (("destruction", 90.0), ("buildings", 30.0), ("laboratory", 0.8), ("hall", 0.7), ("mortar", 0.8),
+                ("mortars", 0.8), ("cannon", 1.5), ("cannons", 1.5), ("stars", 2.5))
 SINGLE_BATTLES = 1.5  # one a single good battle does
 BATTLE_MINUTES = {"home": 3.0, "builder": 3.7}  # a round of each village (see farmbot.timings)
 SAIL_MINUTES = 1.0  # to the Builder Base and back
@@ -226,7 +238,9 @@ def battles_for(tile: "Tile", per_battle: dict | None = None) -> float:
     elif tile.kind in BUILDINGS_PER_BATTLE and _has(_plain(tile.text).split(), "buildings"):
         rate = BUILDINGS_PER_BATTLE[tile.kind]
     else:
-        rate = rates.get(tile.kind, 1.0)
+        words = _plain(f"{tile.name} {tile.text}").split()
+        falls = {"destroy": FALL, "builder": FALL_BUILDER}.get(tile.kind, ())
+        rate = next((many for word, many in falls if _has(words, word)), rates.get(tile.kind, 1.0))
     return max(1.0, need / rate) if rate > 0 else GUESS_BATTLES
 
 
@@ -280,6 +294,14 @@ def loot_for(name: str, text: str = "") -> tuple[str, ...]:
     if _has(words, "gold"):
         return ("gold",)
     return ("gold", "elixir", "dark")
+
+
+def unit_named(text: str, units: Collection[str]) -> str | None:
+    """The unit a challenge's sentence names ("... using at least one Super
+    Yeti": super_yeti), of ``units`` (``templates/donate`` names)."""
+    plain = _plain(text)
+    named = [u for u in units if re.search(rf"\b{re.escape(u.replace('_', ' '))}s?\b", plain)]
+    return max(named, key=len, default=None)  # (the longest: "super yeti", not "yeti")
 
 
 HERO_WORDS = {"king": "king", "queen": "queen", "warden": "warden", "champion": "champion", "prince": "prince",

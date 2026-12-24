@@ -227,9 +227,12 @@ class RecoveryMixin:
         """The display Android uses put back to the standard (an emulator
         the bot sets up), or warned about (manual): another size or density
         draws the game's windows at sizes its pictures don't match. The
-        game, if running, is closed to start again at the right one."""
+        game, if running, is closed to start again at the right one. A phone
+        keeps its own: the game's scale is measured there."""
         from farmbot.config import EMULATORS
 
+        if self.config.device.mode == "phone":
+            return
         emulator = self.config.device.mode in EMULATORS
         try:
             wrong = display.check(self.game.device, fix=emulator)

@@ -162,6 +162,10 @@ class BuilderBaseMixin:
                                {"auto": "Auto", "left": "Left", "top": "Top", "right": "Right"}, width=80)
         yield
         corner.controls[0].setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # Left, Top, Right as on the map
+        self.segments(deploy, "builder.drop_distance", FIF.MOVE, "Drop point",
+                      "Far: out at the map's edge, so troops walk longer first (witches summon more bats). "
+                      "Near: just off the buildings.",
+                      {"close": "Near", "far": "Far"}, width=80)
         self.switch(deploy, "builder.use_hero", Glyph.CROWN, "Hero goes first", "Off: troops only.")
         yield
         self.segments(deploy, "builder.first_hero", Glyph.CROWN, "First hero",
@@ -195,7 +199,7 @@ class BuilderBaseMixin:
                     "about to die).")
         yield
         self.switch(more, "builder.troop_abilities", Glyph.BOLT, "Troop abilities",
-                    "Taps the cards of troops still on the field, a few at a time.")
+                    "Taps the cards of troops still on the field, a few at a time. A Power P.E.K.K.A.'s waits until she's down to half health.")
         yield
         self.number(more, "builder.hero_ability_after", FIF.STOP_WATCH, "If the bars can't be seen",
                     "Fires the hero's ability once this many seconds after the hero lands instead.", "s")

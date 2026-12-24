@@ -170,6 +170,6 @@ def _copy(game: Game, clipboard: Clipboard, now: Callable[[], float]) -> str | N
         if village is not None and (not village.timestamp or village.timestamp >= asked - FRESH):
             return text
         if game.clock() >= deadline:
-            log.info("Village data: the copy didn't reach the PC's clipboard (the emulator's clipboard "
+            log.info("Village data: the copy didn't reach the clipboard (an emulator's clipboard "
                      "sharing may be off)")
             return None

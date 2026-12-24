@@ -323,7 +323,7 @@ class AccountsMixin:
             self.village, self._said_locked, self._said_dark_full = None, set(), False
             self._bb_report, self._bb_started, self._bb_sent_home, self._wake_visit = None, False, False, None
             self._recipe_done, self._recipe_tries = None, 0  # (that account's recipes)
-            self._army_done, self._army_tries = None, 0  # (and army)
+            self._army_done, self._army_tries, self._own_army_tries = None, 0, 0  # (and army)
             self._lab_looks, self._lab_spent = 0, None
             self.game.free_rest_until = 0.0  # (the other village's room, and what it couldn't upgrade)
             self.game.unupgradable = {}

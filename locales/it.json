@@ -487,7 +487,7 @@
       "hero_ability": "Abilità dell'eroe",
       "fired_whenever_the_three_charge": "Attivata quando le tre barre di carica sopra la sua carta sono piene (e dal gioco quando sta per morire).",
       "troop_abilities": "Abilità delle truppe",
-      "taps_the_cards_of_troops": "Tocca le carte delle truppe ancora in campo, qualcuna alla volta.",
+      "taps_the_cards_of_troops": "Tocca le carte delle truppe ancora in campo, qualcuna alla volta. Quella della Power P.E.K.K.A. aspetta che le resti metà della salute.",
       "if_the_bars_can_t": "Se le barre non si vedono",
       "fires_the_hero_s_ability": "Attiva invece l'abilità dell'eroe questo numero di secondi dopo il suo schieramento.",
       "between_taps": "Tra un tocco e l'altro",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "Chiuso fino a {until}: Windows apre COCFARM per la guerra tra clan",
       "read_it_s_in_the": "Letto: è nell'elenco e ora è scelto",
       "read_for_profile_profile_and": "Letto per il profilo {profile} e conservato (non ha un'immagine del nome per controllare l'account)",
-      "cocfarm_couldn_t_save_your": "COCFARM non è riuscito a salvare le impostazioni. Chiudi i programmi che hanno i suoi file aperti, assicurati che il disco non sia pieno, poi premi di nuovo Avvia."
+      "cocfarm_couldn_t_save_your": "COCFARM non è riuscito a salvare le impostazioni. Chiudi i programmi che hanno i suoi file aperti, assicurati che il disco non sia pieno, poi premi di nuovo Avvia.",
+      "never_spend_below": "Non scendere mai sotto",
+      "upgrades_only_get_what_s": "I potenziamenti usano solo ciò che supera questi importi, così resta sempre un po' di bottino. Vuoto: tutto.",
+      "drop_point": "Punto di schieramento",
+      "far_out_at_the_map": "Lontano: al bordo della mappa, così le truppe camminano prima più a lungo (le streghe evocano più pipistrelli). Vicino: subito accanto agli edifici.",
+      "near": "Vicino",
+      "far": "Lontano"
     },
     "farms_page": {
       "farms": "Farm",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android non ha fatto entrare COCFARM",
       "android_asks_before_a_pc": "Android chiede conferma prima che un PC possa controllarlo. Tocca Consenti dove chiede del debug USB, nell'emulatore o sul telefono, poi riprova.",
       "it_needs_the_village_showing_2": "Serve il villaggio a schermo per continuare. Chiudi ciò che è aperto nel gioco, e con un account nuovo gioca il tutorial fino alla fine, poi riprova.",
-      "it_never_farms_an_account_2": "Non fa mai farm su un account con le impostazioni di un altro, quindi si è fermato. Riprova. Se questo account non ha ancora un profilo, premi Nuovo profilo nella pagina Farm e digita prima il nome esatto dell'account."
+      "it_never_farms_an_account_2": "Non fa mai farm su un account con le impostazioni di un altro, quindi si è fermato. Riprova. Se questo account non ha ancora un profilo, premi Nuovo profilo nella pagina Farm e digita prima il nome esatto dell'account.",
+      "needs_an_update_from_the": "ha bisogno di un aggiornamento dal Play Store",
+      "clash_of_clans_needs_an": "Clash of Clans ha bisogno di un aggiornamento",
+      "the_game_won_t_play": "Il gioco non parte finché non è aggiornato, e COCFARM tocca solo il gioco, quindi l'aggiornamento spetta a te: apri il Play Store, aggiorna Clash of Clans, poi premi Avvia."
     },
     "describe_status": {
       "attacking_builder_base": "Attacco (Base del Costruttore)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "Connessione all'emulatore e apertura del gioco.",
       "waiting_until_until": "In attesa fino a {until}",
       "outside_your_playing_hours": "Fuori dalle tue ore di gioco",
-      "base_group_of_2": ": base {group} di 2"
+      "base_group_of_2": ": base {group} di 2",
+      "paused_not_charging": "In pausa: non è in carica",
+      "paused_battery_low": "In pausa: batteria scarica",
+      "the_battery_is_at_group": "La batteria è al {group}%. Riprende al {group2}%, oppure premi Riprendi.",
+      "plug_the_phone_in_and": "Metti il telefono in carica e riprende, oppure premi Riprendi.",
+      "paused_phone_is_hot": "In pausa: il telefono è caldo",
+      "the_battery_is_at_group_2": "La batteria è a {group}°C. Riprende sotto i {group2}°C, oppure premi Riprendi."
     },
     "explain": {
       "something_went_wrong": "Qualcosa è andato storto",

@@ -487,7 +487,7 @@
       "hero_ability": "Habilidade do herói",
       "fired_whenever_the_three_charge": "Ativada sempre que as três barras de carga sobre a carta dele estão cheias (e pelo jogo quando ele está prestes a morrer).",
       "troop_abilities": "Habilidades das tropas",
-      "taps_the_cards_of_troops": "Toca nas cartas das tropas ainda em campo, algumas por vez.",
+      "taps_the_cards_of_troops": "Toca nas cartas das tropas ainda em campo, algumas por vez. A da Power P.E.K.K.A. espera até ela ficar com metade da vida.",
       "if_the_bars_can_t": "Se as barras não puderem ser vistas",
       "fires_the_hero_s_ability": "Ativa a habilidade do herói este número de segundos depois de ele descer.",
       "between_taps": "Entre toques",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "Fechado até {until}: o Windows abre o COCFARM para a guerra de clãs",
       "read_it_s_in_the": "Lido: está na lista e escolhido agora",
       "read_for_profile_profile_and": "Lido para o perfil {profile} e guardado (ele não tem imagem do nome para conferir a conta)",
-      "cocfarm_couldn_t_save_your": "O COCFARM não conseguiu salvar suas configurações. Feche qualquer programa que esteja com os arquivos dele abertos, verifique se o disco não está cheio e pressione Começar de novo."
+      "cocfarm_couldn_t_save_your": "O COCFARM não conseguiu salvar suas configurações. Feche qualquer programa que esteja com os arquivos dele abertos, verifique se o disco não está cheio e pressione Começar de novo.",
+      "never_spend_below": "Nunca gastar abaixo de",
+      "upgrades_only_get_what_s": "As melhorias só usam o que passa dessas quantias, então sempre sobra um pouco do saque. Vazio: tudo.",
+      "drop_point": "Ponto de entrada",
+      "far_out_at_the_map": "Longe: na borda do mapa, então as tropas andam mais antes (as bruxas invocam mais morcegos). Perto: bem ao lado das construções.",
+      "near": "Perto",
+      "far": "Longe"
     },
     "farms_page": {
       "farms": "Fazendas",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "O Android não deixou o COCFARM entrar",
       "android_asks_before_a_pc": "O Android pergunta antes de um PC poder controlá-lo. Toque em Permitir onde ele perguntar sobre a depuração USB, no emulador ou no celular, e tente de novo.",
       "it_needs_the_village_showing_2": "Ele precisa ver a vila para continuar. Feche o que estiver aberto no jogo, e em uma conta nova jogue o tutorial até o fim, e tente de novo.",
-      "it_never_farms_an_account_2": "Ele nunca farma uma conta com as configurações de outra, por isso parou. Tente de novo. Se esta conta ainda não tem perfil, pressione Novo perfil na página Fazendas e digite primeiro o nome exato da conta."
+      "it_never_farms_an_account_2": "Ele nunca farma uma conta com as configurações de outra, por isso parou. Tente de novo. Se esta conta ainda não tem perfil, pressione Novo perfil na página Fazendas e digite primeiro o nome exato da conta.",
+      "needs_an_update_from_the": "precisa de uma atualização da Play Store",
+      "clash_of_clans_needs_an": "O Clash of Clans precisa de uma atualização",
+      "the_game_won_t_play": "O jogo não funciona até ser atualizado, e o COCFARM só mexe no jogo, então a atualização é com você: abra a Play Store, atualize o Clash of Clans e pressione Começar."
     },
     "describe_status": {
       "attacking_builder_base": "Atacando (Base do Construtor)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "Conectando ao emulador e abrindo o jogo.",
       "waiting_until_until": "Esperando até {until}",
       "outside_your_playing_hours": "Fora das suas horas de jogo",
-      "base_group_of_2": ": base {group} de 2"
+      "base_group_of_2": ": base {group} de 2",
+      "paused_not_charging": "Pausado: não está carregando",
+      "paused_battery_low": "Pausado: bateria fraca",
+      "the_battery_is_at_group": "A bateria está em {group}%. Continua em {group2}%, ou pressione Retomar.",
+      "plug_the_phone_in_and": "Ligue o celular no carregador e ele continua, ou pressione Retomar.",
+      "paused_phone_is_hot": "Pausado: o celular está quente",
+      "the_battery_is_at_group_2": "A bateria está a {group}°C. Continua abaixo de {group2}°C, ou pressione Retomar."
     },
     "explain": {
       "something_went_wrong": "Algo deu errado",

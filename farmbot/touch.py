@@ -252,3 +252,6 @@ SYN_REPORT, SYN_MT_REPORT = 0, 2
 ABS_MT_SLOT, ABS_MT_TRACKING_ID, ABS_MT_PRESSURE = 0x2F, 0x39, 0x3A
 ABS_MT_POSITION_X, ABS_MT_POSITION_Y = 0x35, 0x36
 BTN_TOUCH = 0x14A
+# All that's written here; a finger's touch has more to it (how wide it is, for one).
+WRITTEN = {(EV_KEY, BTN_TOUCH), *((EV_ABS, code) for code in (
+    ABS_MT_SLOT, ABS_MT_TRACKING_ID, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_PRESSURE))}

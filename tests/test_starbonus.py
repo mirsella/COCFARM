@@ -71,3 +71,22 @@ def test_the_strip_alone_decides_even_right_after_a_claim(monkeypatch):
     assert starbonus.wanted(object()) is None
     shown["stars"] = None  # no strip (the check on Battle, or covered)
     assert starbonus.wanted(object()) is None
+
+
+@pytest.mark.parametrize("lines, stars", [
+    ([(None, "0/9")], 9), ([(None, "O / 9")], 9), ([(None, "9/9")], 0),
+    ([], 0),  # nothing written over Battle: received
+    ([(None, "x7#")], None), (None, None)])  # misread, or no OCR: not known
+def test_the_builder_bases_count_is_read(make_game, monkeypatch, lines, stars):
+    from types import SimpleNamespace
+
+    from farmbot import redact
+    from conftest import blank_screen
+
+    game, _ = make_game(lambda d: blank_screen())
+    game.refresh()
+    monkeypatch.setattr(game, "find", lambda name, **k: SimpleNamespace(x=145, y=672))
+    monkeypatch.setattr(redact, "read_text", lambda image, zoom: lines)
+    assert starbonus.left(game, "builder") == stars
+    monkeypatch.setattr(game, "find", lambda name, **k: None)
+    assert starbonus.left(game, "builder") is None  # Battle covered (a popup over it): not known

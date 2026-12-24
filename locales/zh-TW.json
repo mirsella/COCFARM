@@ -487,7 +487,7 @@
       "hero_ability": "英雄技能",
       "fired_whenever_the_three_charge": "英雄卡片上方的三條充能條滿時施放（快陣亡時遊戲也會自動施放）。",
       "troop_abilities": "部隊技能",
-      "taps_the_cards_of_troops": "點擊仍在場上的部隊卡片，一次幾張。",
+      "taps_the_cards_of_troops": "點擊仍在場上的部隊卡片，一次幾張。 Power P.E.K.K.A. 的能力會等到她的生命值降到一半。",
       "if_the_bars_can_t": "如果看不到充能條",
       "fires_the_hero_s_ability": "改為在英雄登場這麼多秒後施放一次技能。",
       "between_taps": "點擊間隔",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "關閉至 {until}：Windows 會為部落戰開啟 COCFARM",
       "read_it_s_in_the": "已讀取：已加入清單並選取",
       "read_for_profile_profile_and": "已為設定檔 {profile} 讀取並儲存（它沒有用來核對帳號的名字圖片）",
-      "cocfarm_couldn_t_save_your": "COCFARM 無法儲存你的設定。請關閉開著其檔案的程式，確認磁碟沒滿，然後再按「開始」。"
+      "cocfarm_couldn_t_save_your": "COCFARM 無法儲存你的設定。請關閉開著其檔案的程式，確認磁碟沒滿，然後再按「開始」。",
+      "never_spend_below": "至少保留",
+      "upgrades_only_get_what_s": "升級只動用超出這些數量的部分，始終留下一些資源。留空：全部可用。",
+      "drop_point": "下兵位置",
+      "far_out_at_the_map": "遠：在地圖邊緣，部隊會先走更長的路（女巫能召喚更多蝙蝠）。近：緊挨著建築。",
+      "near": "近",
+      "far": "遠"
     },
     "farms_page": {
       "farms": "農場",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android 不讓 COCFARM 連線",
       "android_asks_before_a_pc": "Android 在電腦控制它之前會先詢問。請在模擬器或手機上詢問 USB 偵錯時點「允許」，然後再試一次。",
       "it_needs_the_village_showing_2": "需要顯示村莊才能繼續。請關閉遊戲中開啟的任何畫面，新帳號請把教學玩到結束，然後再試一次。",
-      "it_never_farms_an_account_2": "它絕不會用另一個帳號的設定來農某個帳號，所以停下來了。請再試一次。若此帳號還沒有設定檔，請先在「農場」頁面按「新增設定檔」，輸入帳號的確切名稱。"
+      "it_never_farms_an_account_2": "它絕不會用另一個帳號的設定來農某個帳號，所以停下來了。請再試一次。若此帳號還沒有設定檔，請先在「農場」頁面按「新增設定檔」，輸入帳號的確切名稱。",
+      "needs_an_update_from_the": "需要在 Play 商店更新",
+      "clash_of_clans_needs_an": "Clash of Clans 需要更新",
+      "the_game_won_t_play": "遊戲更新前無法執行，而 COCFARM 只操作遊戲本身，所以需要你來更新：打開 Play 商店，更新 Clash of Clans，然後按「開始」。"
     },
     "describe_status": {
       "attacking_builder_base": "攻擊中（建築大師基地）",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "正在連線到模擬器並開啟遊戲。",
       "waiting_until_until": "等到 {until}",
       "outside_your_playing_hours": "不在你的遊玩時段",
-      "base_group_of_2": "：第 {group} 個基地，共 2 個"
+      "base_group_of_2": "：第 {group} 個基地，共 2 個",
+      "paused_not_charging": "已暫停：未在充電",
+      "paused_battery_low": "已暫停：電量低",
+      "the_battery_is_at_group": "電量為 {group}%。到 {group2}% 時繼續，或按「繼續」。",
+      "plug_the_phone_in_and": "替手機充電後會繼續，或按「繼續」。",
+      "paused_phone_is_hot": "已暫停：手機過熱",
+      "the_battery_is_at_group_2": "電池溫度為 {group}°C。低於 {group2}°C 時繼續，或按「繼續」。"
     },
     "explain": {
       "something_went_wrong": "出了點問題",

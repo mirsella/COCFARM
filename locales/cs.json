@@ -487,7 +487,7 @@
       "hero_ability": "Schopnost hrdiny",
       "fired_whenever_the_three_charge": "Spustí se, kdykoli jsou plné tři nabíjecí proužky nad jeho kartou (a hrou, když má zemřít).",
       "troop_abilities": "Schopnosti jednotek",
-      "taps_the_cards_of_troops": "Klepe na karty jednotek, které jsou ještě na bojišti, po několika.",
+      "taps_the_cards_of_troops": "Klepe na karty jednotek, které jsou ještě na bojišti, po několika. Schopnost Power P.E.K.K.A. počká, až jí zbude polovina zdraví.",
       "if_the_bars_can_t": "Když nejsou vidět proužky",
       "fires_the_hero_s_ability": "Spustí schopnost hrdiny místo toho tolik sekund po jeho vysazení.",
       "between_taps": "Mezi klepnutími",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "Zavřeno do {until}: Windows otevře COCFARM na klanovou válku",
       "read_it_s_in_the": "Načteno: je v seznamu a vybraná",
       "read_for_profile_profile_and": "Načteno pro profil {profile} a uloženo (nemá obrázek jména, podle kterého by se účet ověřil)",
-      "cocfarm_couldn_t_save_your": "COCFARM nemohl uložit nastavení. Zavři programy, které mají otevřené jeho soubory, a ověř, že disk není plný, pak znovu stiskni Start."
+      "cocfarm_couldn_t_save_your": "COCFARM nemohl uložit nastavení. Zavři programy, které mají otevřené jeho soubory, a ověř, že disk není plný, pak znovu stiskni Start.",
+      "never_spend_below": "Nikdy neutrácet pod",
+      "upgrades_only_get_what_s": "Vylepšení dostanou jen to, co je nad těmito částkami, takže část kořisti vždy zůstane. Prázdné: všechno.",
+      "drop_point": "Místo vysazení",
+      "far_out_at_the_map": "Daleko: u okraje mapy, takže jednotky nejdřív jdou déle (čarodějnice přivolají víc netopýrů). Blízko: hned vedle budov.",
+      "near": "Blízko",
+      "far": "Daleko"
     },
     "farms_page": {
       "farms": "Farmy",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android nepustil COCFARM dovnitř",
       "android_asks_before_a_pc": "Android se ptá, než ho PC smí ovládat. V emulátoru nebo na telefonu klepni u dotazu na ladění USB na Povolit a zkus to znovu.",
       "it_needs_the_village_showing_2": "Pro pokračování potřebuje vidět vesnici. Zavři, co je ve hře otevřené, na novém účtu dohraj tutoriál až do konce a zkus to znovu.",
-      "it_never_farms_an_account_2": "Nikdy nefarmí účet s nastavením jiného, proto se zastavil. Zkus to znovu. Pokud tento účet ještě nemá profil, stiskni na stránce Farmy Nový profil a nejdřív napiš přesné jméno účtu."
+      "it_never_farms_an_account_2": "Nikdy nefarmí účet s nastavením jiného, proto se zastavil. Zkus to znovu. Pokud tento účet ještě nemá profil, stiskni na stránce Farmy Nový profil a nejdřív napiš přesné jméno účtu.",
+      "needs_an_update_from_the": "potřebuje aktualizaci z Obchodu Play",
+      "clash_of_clans_needs_an": "Clash of Clans potřebuje aktualizaci",
+      "the_game_won_t_play": "Hra se bez aktualizace nespustí a COCFARM se dotýká jen hry, takže aktualizace je na tobě: otevři Obchod Play, aktualizuj Clash of Clans a pak stiskni Start."
     },
     "describe_status": {
       "attacking_builder_base": "Útok (Builder Base)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "Připojuji se k emulátoru a otevírám hru.",
       "waiting_until_until": "Čekám do {until}",
       "outside_your_playing_hours": "Mimo tvé hrací hodiny",
-      "base_group_of_2": ": základna {group} ze 2"
+      "base_group_of_2": ": základna {group} ze 2",
+      "paused_not_charging": "Pozastaveno: nenabíjí se",
+      "paused_battery_low": "Pozastaveno: slabá baterie",
+      "the_battery_is_at_group": "Baterie je na {group} %. Pokračuje se při {group2} %, nebo stiskni Pokračovat.",
+      "plug_the_phone_in_and": "Připoj telefon k nabíječce a pokračuje se, nebo stiskni Pokračovat.",
+      "paused_phone_is_hot": "Pozastaveno: telefon je horký",
+      "the_battery_is_at_group_2": "Baterie má {group} °C. Pokračuje se pod {group2} °C, nebo stiskni Pokračovat."
     },
     "explain": {
       "something_went_wrong": "Něco se pokazilo",

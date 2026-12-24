@@ -559,7 +559,8 @@ def _attacks(game: Game, cfg: Config, dry_run: bool) -> int:
             commander.warm(cfg, commander.WAR)
             if not to_battle(game):
                 raise WarError(f"Attack! on base {pick.number} led to no battle")
-            attack.attack_for_keeps(game, cfg, war_map=True)
+            with screens.battling(game):
+                attack.attack_for_keeps(game, cfg, war_map=True)
             starlog.record(game, cfg, "war", note=f"base {pick.number}")
             done += 1
             fought = True

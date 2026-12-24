@@ -29,8 +29,8 @@ is tapped, and the battle goes by what each one is for:
 - a Heal once a hero on the field is hurt (the troops' own health can't be read, so
   the heroes' is taken for the army's) or a little later still, a Poison
   or a Lightning at the Clan Castle (or the middle) once its troops are
-  out (a Lightning with an air army: on the Air Defense nearest the push,
-  straight away, when one was found), and a Revive as soon as a hero falls (or late in the battle);
+  out (a Lightning with an air army: on the Air Defenses found, one after
+  the other, before the troops go in), and a Revive as soon as a hero falls (or late in the battle);
 - a Recall stays in the bar (lifting units off to place again is a step
   of its own), as an Invisibility does.
 

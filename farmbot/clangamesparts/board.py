@@ -109,6 +109,31 @@ def _show_page(game: Game, page: int) -> None:
     _scroll["page"] = page
 
 
+def _drawn(game: Game, match) -> float:
+    """How big the board's tiles are drawn, against the pictures' (a phone's
+    are smaller than its windows): from a picture on them, as found."""
+    pictures = dict(game.vision.library.get(match.name.split("@")[0]))
+    image = pictures.get(match.name)
+    if image is None:
+        return 1.0
+    size = (match.w / image.shape[1] + match.h / image.shape[0]) / 2
+    return size if abs(size - 1.0) > 0.04 else 1.0  # (a pixel or two is the rounding)
+
+
+def _off(at: tuple[int, int], by: tuple[int, int], size: float) -> tuple[int, int]:
+    return at[0] + round(by[0] * size), at[1] + round(by[1] * size)
+
+
+def _picture(screen: np.ndarray, middle: tuple[int, int], size: float) -> np.ndarray:
+    """A tile's picture, at the size the pictures were taken at."""
+    cx, cy = middle
+    half = round(ART_HALF * size)
+    art = screen[max(0, cy - half):cy + half, max(0, cx - half):cx + half]
+    if size == 1.0 or not art.size:
+        return art.copy()
+    return cv2.resize(art, None, fx=1 / size, fy=1 / size, interpolation=cv2.INTER_LINEAR)
+
+
 def read_tiles(game: Game, page: int = 0) -> list[Tile]:
     """The challenges in view that can be started (in colour: with one
     going, or just after one was trashed, they're grey), with their points."""
@@ -119,18 +144,19 @@ def read_tiles(game: Game, page: int = 0) -> list[Tile]:
         x, y = medal.point
         bx, by, bw, bh = POINTS_FROM_MEDAL
         points = font.read_number(screen, Rect(x + bx, y + by, bw, bh))
-        cx, cy = x + TILE_FROM_MEDAL[0], y + TILE_FROM_MEDAL[1]
-        art = screen[max(0, cy - ART_HALF):cy + ART_HALF, max(0, cx - ART_HALF):cx + ART_HALF].copy()
-        tiles.append(Tile((cx, cy), points, art, page=page, builder=is_builder_card(screen, (cx, cy))))
+        size = _drawn(game, medal)
+        middle = _off(medal.point, TILE_FROM_MEDAL, size)
+        tiles.append(Tile(middle, points, _picture(screen, middle, size), page=page,
+                          builder=is_builder_card(screen, middle, size), size=size))
     return tiles
 
 
-def is_builder_card(screen: np.ndarray, middle: tuple[int, int]) -> bool:
+def is_builder_card(screen: np.ndarray, middle: tuple[int, int], size: float = 1.0) -> bool:
     """The card around ``middle`` is a Builder Base challenge's: its frame's
     sides are dark teal (a home card's are light blue; a grey card, on a
     board with one going, is neither)."""
     cx, cy = middle
-    near, far = FRAME_SIDE
+    near, far = (round(side * size) for side in FRAME_SIDE)
     top, bottom = max(0, cy - FRAME_TALL), cy + FRAME_TALL
     sides = [screen[top:bottom, max(0, cx - far):max(0, cx - near)], screen[top:bottom, cx + near:cx + far]]
     sides = [side for side in sides if side.size]
@@ -141,20 +167,37 @@ def is_builder_card(screen: np.ndarray, middle: tuple[int, int]) -> bool:
     return saturation >= BUILDER_FRAME[0] and brightness < BUILDER_FRAME[1]
 
 
+BUTTON_SURE = 0.72
+
+
+EMPTY_FROM_CLOSE = (-61, 70)  # off the board's X: beside the tabs, over the tiles, where no window reaches
+
+
+TAB_SURE = 0.7  # the Challenges tab (0.8 on a phone, whose letters are drawn a little differently)
+
+
 def _popup_button(game: Game):
     for name in (T.CG_START, T.CG_TRASH):
-        found = game.find(name)
+        found = game.find(name, threshold=BUTTON_SURE)
         if found is not None:
             return found
     return None
 
 
 def _close_popup(game: Game) -> None:
-    """Tap the Challenges tab (already open): the challenge's window closes."""
+    """Close the challenge's window, if one is open: a tap on the board's
+    empty corner, then on the Challenges tab (already open; a phone's game
+    doesn't close it there)."""
     game.refresh()
     if _popup_button(game) is None:
         return
-    if game.has(T.CG_CHALLENGES_TAB) and game.click(T.CG_CHALLENGES_TAB):
+    close = game.find(T.CG_CLOSE)
+    empty = _off(close.point, EMPTY_FROM_CLOSE, 1.0) if close is not None else None
+    tab = game.find(T.CG_CHALLENGES_TAB, threshold=TAB_SURE) if game.has(T.CG_CHALLENGES_TAB) else None
+    for at in (empty, tab.point if tab is not None else None):
+        if at is None:
+            continue
+        game.tap(*at)
         for _ in range(6):
             game.wait(LOOK_POLL, exact=True)
             game.refresh()

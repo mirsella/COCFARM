@@ -98,6 +98,7 @@ class T:
     BB_CHANGE_HEROES = "builder/change_heroes"  # the hero picker that opens from the hero card's swap button
     BB_HERO_MACHINE = "builder/hero_machine"  # the Battle Machine's card art
     BB_HERO_COPTER = "builder/hero_copter"  # the Battle Copter's card art
+    BB_PEKKA = "builder/power_pekka"  # the Power P.E.K.K.A.'s card art, once she's on the field
     BB_SPEED = "builder/speed_1x"  # "1x" during a builder battle: tap for 4x
     BB_COLLECT_GOLD = "builder/collect_gold"  # bubbles over full builder base collectors
     BB_COLLECT_ELIXIR = "builder/collect_elixir"  # (the elixir cart's tag looks the same)

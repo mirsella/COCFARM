@@ -487,7 +487,7 @@
       "hero_ability": "Abilitatea eroului",
       "fired_whenever_the_three_charge": "Declanșată oricând cele trei bare de încărcare de pe cartea lui sunt pline (și de joc când e pe cale să moară).",
       "troop_abilities": "Abilitățile trupelor",
-      "taps_the_cards_of_troops": "Apasă cărțile trupelor încă pe teren, câteva odată.",
+      "taps_the_cards_of_troops": "Apasă cărțile trupelor încă pe teren, câteva odată. A Power P.E.K.K.A. așteaptă până când mai are jumătate din viață.",
       "if_the_bars_can_t": "Dacă barele nu se văd",
       "fires_the_hero_s_ability": "Declanșează abilitatea eroului o dată, la atâtea secunde după ce aterizează eroul.",
       "between_taps": "Între apăsări",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "Închis până la {until}: Windows deschide COCFARM pentru războiul clanurilor",
       "read_it_s_in_the": "Citită: e în listă și aleasă acum",
       "read_for_profile_profile_and": "Citită pentru profilul {profile} și păstrată (nu are o imagine a numelui pentru verificarea contului)",
-      "cocfarm_couldn_t_save_your": "COCFARM nu ți-a putut salva setările. Închide orice program care are fișierele lui deschise, asigură-te că discul nu e plin, apoi apasă din nou Start."
+      "cocfarm_couldn_t_save_your": "COCFARM nu ți-a putut salva setările. Închide orice program care are fișierele lui deschise, asigură-te că discul nu e plin, apoi apasă din nou Start.",
+      "never_spend_below": "Nu coborî niciodată sub",
+      "upgrades_only_get_what_s": "Îmbunătățirile primesc doar ce depășește aceste sume, așa că rămâne mereu ceva pradă. Gol: tot.",
+      "drop_point": "Punct de desfășurare",
+      "far_out_at_the_map": "Departe: la marginea hărții, așa că trupele merg întâi mai mult (vrăjitoarele cheamă mai mulți lilieci). Aproape: chiar lângă clădiri.",
+      "near": "Aproape",
+      "far": "Departe"
     },
     "farms_page": {
       "farms": "Ferme",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android nu a lăsat COCFARM să intre",
       "android_asks_before_a_pc": "Android întreabă înainte ca un PC să-l poată controla. Atinge Permite unde te întreabă despre depanarea USB, în emulator sau pe telefon, apoi încearcă din nou.",
       "it_needs_the_village_showing_2": "Are nevoie să se vadă satul ca să continue. Închide ce e deschis în joc, iar pe un cont nou joacă tutorialul până la capăt, apoi încearcă din nou.",
-      "it_never_farms_an_account_2": "Nu farmează niciodată un cont cu setările altuia, așa că s-a oprit. Încearcă din nou. Dacă acest cont nu are încă profil, apasă Profil nou pe pagina Ferme și scrie întâi numele exact al contului."
+      "it_never_farms_an_account_2": "Nu farmează niciodată un cont cu setările altuia, așa că s-a oprit. Încearcă din nou. Dacă acest cont nu are încă profil, apasă Profil nou pe pagina Ferme și scrie întâi numele exact al contului.",
+      "needs_an_update_from_the": "are nevoie de o actualizare din Magazin Play",
+      "clash_of_clans_needs_an": "Clash of Clans are nevoie de o actualizare",
+      "the_game_won_t_play": "Jocul nu pornește până nu e actualizat, iar COCFARM atinge doar jocul, așa că actualizarea e treaba ta: deschide Magazin Play, actualizează Clash of Clans, apoi apasă Start."
     },
     "describe_status": {
       "attacking_builder_base": "Atac (Builder Base)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "Se conectează la emulator și deschide jocul.",
       "waiting_until_until": "Așteaptă până la {until}",
       "outside_your_playing_hours": "În afara orelor tale de joc",
-      "base_group_of_2": ": baza {group} din 2"
+      "base_group_of_2": ": baza {group} din 2",
+      "paused_not_charging": "În pauză: nu se încarcă",
+      "paused_battery_low": "În pauză: baterie descărcată",
+      "the_battery_is_at_group": "Bateria e la {group}%. Continuă la {group2}%, sau apasă Continuă.",
+      "plug_the_phone_in_and": "Pune telefonul la încărcat și continuă, sau apasă Continuă.",
+      "paused_phone_is_hot": "În pauză: telefonul e fierbinte",
+      "the_battery_is_at_group_2": "Bateria e la {group}°C. Continuă sub {group2}°C, sau apasă Continuă."
     },
     "explain": {
       "something_went_wrong": "Ceva a mers prost",

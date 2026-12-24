@@ -33,6 +33,7 @@ class Tile:
     kind: str | None = None
     page: int = 0  # 0: the board as it opens, 1: scrolled to its end (13 challenges don't fit at once)
     builder: bool = False  # a Builder Base challenge (its card's frame is dark teal)
+    size: float = 1.0  # how big it's drawn, against the pictures
 
 
 @dataclass
@@ -59,12 +60,17 @@ class Memory:
     army_read: float | None = None  # game clock when the army was looked at
     heroes: tuple[str, ...] = ()  # the heroes in the last home battle fought for a challenge ("king"...)
     last_heroes: tuple = ()  # the last battle's alone (not kept in the file)
+    hero_levels: dict[str, int] = field(default_factory=dict)  # by the village export ("barbarian_king": 74)
     going: tuple[str, str | None] | None = None  # the challenge going: its name and kind
     going_points: int | None = None  # what it's worth
     sure: bool = False  # ``going`` was seen this run (one kept from before is looked at once: it may be stale)
     score: int | None = None  # your score as last read, plus challenges done since (it doesn't always read)
+    first_score: int | None = None  # the first one read off the board since the bot started (not kept)
     progress: int | None = None  # how far the challenge going was, as last seen (its note, or the board)
     idle: int = 0  # its battles since it last went on (no note after them)
+    unread: bool = False  # it looked stuck, but the board's count didn't read
+    poor: bool = False  # one was just traded in because the board had nothing worth much (``least_rate``)
+    army_due: bool = False  # the one that was going is over (done, trashed or run out), since this was last put back
     completed: bool = False  # its note said "Completed!"
     attempt: dict | None = None  # the challenge going, as it'll be learned: its row so far
     learned: gameslearn.Learned | None = None  # how long challenges took (every account's)
@@ -116,7 +122,8 @@ class Memory:
 
     def new_going(self, what: tuple[str, str | None] | None, points: int | None = None) -> None:
         """Another challenge is going (or none): its progress starts over."""
-        self.going, self.going_points, self.progress, self.idle = what, points, None, 0
+        self.army_due = self.army_due or (self.going is not None and what != self.going)
+        self.going, self.going_points, self.progress, self.idle, self.unread = what, points, None, 0, False
         self.completed = False
 
     def recall(self, tile: Tile) -> bool:

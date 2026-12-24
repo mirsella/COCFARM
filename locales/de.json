@@ -487,7 +487,7 @@
       "hero_ability": "Heldenfähigkeit",
       "fired_whenever_the_three_charge": "Wird ausgelöst, sobald die drei Ladebalken über seiner Karte voll sind (und vom Spiel, wenn er kurz vor dem Tod steht).",
       "troop_abilities": "Truppenfähigkeiten",
-      "taps_the_cards_of_troops": "Tippt die Karten der Truppen, die noch auf dem Feld sind, ein paar auf einmal.",
+      "taps_the_cards_of_troops": "Tippt die Karten der Truppen, die noch auf dem Feld sind, ein paar auf einmal. Die der Power P.E.K.K.A. wartet, bis sie nur noch halbe Lebenspunkte hat.",
       "if_the_bars_can_t": "Wenn die Balken nicht zu sehen sind",
       "fires_the_hero_s_ability": "Löst die Heldenfähigkeit stattdessen so viele Sekunden nach dem Absetzen des Helden aus.",
       "between_taps": "Zwischen Tipps",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "Geschlossen bis {until}: Windows öffnet COCFARM für den Clankrieg",
       "read_it_s_in_the": "Gelesen: steht in der Liste und ist jetzt ausgewählt",
       "read_for_profile_profile_and": "Für das Profil {profile} gelesen und gespeichert (es hat kein Namensbild, um das Konto zu prüfen)",
-      "cocfarm_couldn_t_save_your": "COCFARM konnte deine Einstellungen nicht speichern. Schließe alle Programme, die seine Dateien geöffnet haben, stelle sicher, dass der Datenträger nicht voll ist, und drücke dann erneut Start."
+      "cocfarm_couldn_t_save_your": "COCFARM konnte deine Einstellungen nicht speichern. Schließe alle Programme, die seine Dateien geöffnet haben, stelle sicher, dass der Datenträger nicht voll ist, und drücke dann erneut Start.",
+      "never_spend_below": "Nie weniger übrig lassen als",
+      "upgrades_only_get_what_s": "Verbesserungen bekommen nur, was über diesen Beträgen liegt, so bleibt immer etwas Beute übrig. Leer: alles.",
+      "drop_point": "Absetzpunkt",
+      "far_out_at_the_map": "Fern: draußen am Kartenrand, so laufen die Truppen erst länger (Hexen rufen mehr Fledermäuse). Nah: direkt neben den Gebäuden.",
+      "near": "Nah",
+      "far": "Fern"
     },
     "farms_page": {
       "farms": "Farmen",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android hat COCFARM nicht reingelassen",
       "android_asks_before_a_pc": "Android fragt, bevor ein PC es steuern darf. Tippe auf Zulassen, wo nach USB-Debugging gefragt wird, im Emulator oder auf dem Handy, und versuche es dann erneut.",
       "it_needs_the_village_showing_2": "Es braucht das Dorf auf dem Bildschirm, um weiterzumachen. Schließe, was im Spiel offen ist, spiele bei einem neuen Konto das Tutorial bis zum Ende und versuche es dann erneut.",
-      "it_never_farms_an_account_2": "Er farmt nie ein Konto mit den Einstellungen eines anderen, daher hat er gestoppt. Versuche es erneut. Hat dieses Konto noch kein Profil, drücke auf der Seite Farmen auf Neues Profil und gib zuerst den genauen Kontonamen ein."
+      "it_never_farms_an_account_2": "Er farmt nie ein Konto mit den Einstellungen eines anderen, daher hat er gestoppt. Versuche es erneut. Hat dieses Konto noch kein Profil, drücke auf der Seite Farmen auf Neues Profil und gib zuerst den genauen Kontonamen ein.",
+      "needs_an_update_from_the": "braucht ein Update aus dem Play Store",
+      "clash_of_clans_needs_an": "Clash of Clans braucht ein Update",
+      "the_game_won_t_play": "Das Spiel läuft erst nach dem Update, und COCFARM fasst nur das Spiel an, also ist das Update deine Sache: Öffne den Play Store, aktualisiere Clash of Clans und drücke dann Start."
     },
     "describe_status": {
       "attacking_builder_base": "Angriff (Bauarbeiterbasis)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "Verbinde mit dem Emulator und öffne das Spiel.",
       "waiting_until_until": "Warte bis {until}",
       "outside_your_playing_hours": "Außerhalb deiner Spielzeiten",
-      "base_group_of_2": ": Basis {group} von 2"
+      "base_group_of_2": ": Basis {group} von 2",
+      "paused_not_charging": "Pausiert: lädt nicht",
+      "paused_battery_low": "Pausiert: Akku schwach",
+      "the_battery_is_at_group": "Der Akku ist bei {group} %. Weiter geht es bei {group2} %, oder drücke Fortsetzen.",
+      "plug_the_phone_in_and": "Schließe das Handy ans Ladegerät an, dann geht es weiter, oder drücke Fortsetzen.",
+      "paused_phone_is_hot": "Pausiert: Handy ist heiß",
+      "the_battery_is_at_group_2": "Der Akku hat {group} °C. Weiter geht es unter {group2} °C, oder drücke Fortsetzen."
     },
     "explain": {
       "something_went_wrong": "Etwas ist schiefgelaufen",

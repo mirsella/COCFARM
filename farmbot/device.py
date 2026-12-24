@@ -57,10 +57,10 @@ NO_SERVER = (b"failed to start daemon", b"cannot connect to daemon")
 SERVER_TRIES, SERVER_WAIT = 4, 1.5  # (s between them)
 
 
-def _run(cmd: list[str]) -> bytes:
+def _run(cmd: list[str], timeout: float = 30) -> bytes:
     try:
         for attempt in range(1, SERVER_TRIES + 1):
-            result = subprocess.run(cmd, capture_output=True, timeout=30, check=False, creationflags=NO_WINDOW)
+            result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=False, creationflags=NO_WINDOW)
             # Two farms starting at once (live, 24 Dec, after the PC restarted) both start the adb server, and one
             # is told it couldn't: the other's is up a moment later. The command never got to the emulator.
             if (result.returncode == 0 or attempt == SERVER_TRIES

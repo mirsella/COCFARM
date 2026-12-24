@@ -7,6 +7,7 @@ import pytest
 from farmbot import bot as bot_module
 from farmbot.bot import Bot
 from farmbot.config import Config
+from farmbot.game import GameLeft, GameNotInFront, Stopped
 from farmbot.tasks import attack, search
 from farmbot.vision import TemplateLibrary
 
@@ -146,6 +147,27 @@ def test_lockout_closes_the_game_for_three_to_five_minutes(make_game):
         assert device.started
     assert all(bot_module.BLOCKED_WAIT <= w <= bot_module.BLOCKED_WAIT_MAX + 60 for w in waits)
     assert len({round(w) for w in waits}) > 1  # not the same wait every time
+
+
+@pytest.mark.parametrize("left", [GameLeft("somebody used the phone"), GameNotInFront("the game closed")])
+def test_the_phone_used_as_the_game_reopens_doesnt_end_the_run(make_game, monkeypatch, left):
+    game, _ = make_game(lambda device: blank_screen())
+    bot, rounds = Bot(game, Config()), []
+
+    def played(*args, **kwargs):
+        rounds.append(1)
+        if len(rounds) == 1:
+            raise search.SearchBlocked("unable")
+        raise Stopped()
+
+    def reopened(exc):
+        raise left
+
+    monkeypatch.setattr(bot, "ensure_game_running", lambda: None)
+    monkeypatch.setattr(bot, "_wait_out_blocked", reopened)
+    monkeypatch.setattr(bot, "cycle", played)
+    bot.run()
+    assert len(rounds) == 2
 
 
 def test_no_result_screen_after_a_battle_is_its_own_error(make_game, monkeypatch, tmp_path):

@@ -487,7 +487,7 @@
       "hero_ability": "Sankarin kyky",
       "fired_whenever_the_three_charge": "Laukaistaan aina, kun sen kortin yläpuolella olevat kolme latauspalkkia ovat täynnä (ja peli laukaisee sen, kun sankari on kuolemassa).",
       "troop_abilities": "Joukkojen kyvyt",
-      "taps_the_cards_of_troops": "Napauttaa vielä kentällä olevien joukkojen kortteja muutama kerrallaan.",
+      "taps_the_cards_of_troops": "Napauttaa vielä kentällä olevien joukkojen kortteja muutama kerrallaan. Power P.E.K.K.A:n kyky odottaa, kunnes sen kestosta on puolet jäljellä.",
       "if_the_bars_can_t": "Jos palkkeja ei näe",
       "fires_the_hero_s_ability": "Laukaisee sankarin kyvyn sen sijaan näin monta sekuntia sankarin laskeutumisen jälkeen.",
       "between_taps": "Napautusten välillä",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "Suljettu {until} asti: Windows avaa COCFARMin klaanisotaa varten",
       "read_it_s_in_the": "Luettu: se on luettelossa ja valittuna",
       "read_for_profile_profile_and": "Luettu ja tallennettu profiilille {profile} (sillä ei ole nimikuvaa, jolla tilin voisi tarkistaa)",
-      "cocfarm_couldn_t_save_your": "COCFARM ei voinut tallentaa asetuksiasi. Sulje ohjelmat, joissa sen tiedostot ovat auki, varmista ettei levy ole täynnä, ja paina sitten uudelleen Aloita."
+      "cocfarm_couldn_t_save_your": "COCFARM ei voinut tallentaa asetuksiasi. Sulje ohjelmat, joissa sen tiedostot ovat auki, varmista ettei levy ole täynnä, ja paina sitten uudelleen Aloita.",
+      "never_spend_below": "Älä koskaan käytä alle",
+      "upgrades_only_get_what_s": "Päivitykset saavat vain sen, mikä ylittää nämä määrät, joten saalista jää aina jäljelle. Tyhjä: kaikki.",
+      "drop_point": "Pudotuspaikka",
+      "far_out_at_the_map": "Kaukana: kartan reunalla, joten joukot kävelevät ensin pidempään (noidat kutsuvat enemmän lepakoita). Lähellä: aivan rakennusten vieressä.",
+      "near": "Lähellä",
+      "far": "Kaukana"
     },
     "farms_page": {
       "farms": "Farmit",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android ei päästänyt COCFARMia sisään",
       "android_asks_before_a_pc": "Android kysyy ennen kuin tietokone saa ohjata sitä. Napauta Salli, kun se kysyy USB-virheenkorjauksesta, emulaattorissa tai puhelimessa, ja yritä sitten uudelleen.",
       "it_needs_the_village_showing_2": "Se tarvitsee kylän näkyviin jatkaakseen. Sulje kaikki pelissä avoinna oleva, pelaa uudella tilillä opastus loppuun ja yritä sitten uudelleen.",
-      "it_never_farms_an_account_2": "Se ei koskaan farmaa tiliä toisen tilin asetuksilla, joten se pysähtyi. Yritä uudelleen. Jos tällä tilillä ei ole vielä profiilia, paina Farmit-sivulla Uusi profiili ja kirjoita ensin tilin tarkka nimi."
+      "it_never_farms_an_account_2": "Se ei koskaan farmaa tiliä toisen tilin asetuksilla, joten se pysähtyi. Yritä uudelleen. Jos tällä tilillä ei ole vielä profiilia, paina Farmit-sivulla Uusi profiili ja kirjoita ensin tilin tarkka nimi.",
+      "needs_an_update_from_the": "tarvitsee päivityksen Play Kaupasta",
+      "clash_of_clans_needs_an": "Clash of Clans tarvitsee päivityksen",
+      "the_game_won_t_play": "Peli ei toimi ennen päivitystä, ja COCFARM koskee vain peliin, joten päivitys on sinun: avaa Play Kauppa, päivitä Clash of Clans ja paina sitten Aloita."
     },
     "describe_status": {
       "attacking_builder_base": "Hyökkäys (rakentajan tukikohta)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "Yhdistetään emulaattoriin ja avataan peli.",
       "waiting_until_until": "Odotetaan klo {until} asti",
       "outside_your_playing_hours": "Peliaikojesi ulkopuolella",
-      "base_group_of_2": ": tukikohta {group}/2"
+      "base_group_of_2": ": tukikohta {group}/2",
+      "paused_not_charging": "Tauolla: ei lataudu",
+      "paused_battery_low": "Tauolla: akku vähissä",
+      "the_battery_is_at_group": "Akku on {group} %. Jatkuu, kun akku on {group2} %, tai paina Jatka.",
+      "plug_the_phone_in_and": "Kytke puhelin laturiin, niin se jatkuu, tai paina Jatka.",
+      "paused_phone_is_hot": "Tauolla: puhelin on kuuma",
+      "the_battery_is_at_group_2": "Akku on {group} °C. Jatkuu alle {group2} °C:ssa, tai paina Jatka."
     },
     "explain": {
       "something_went_wrong": "Jokin meni vikaan",

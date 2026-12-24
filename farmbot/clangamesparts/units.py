@@ -13,7 +13,8 @@ from farmbot.geometry import Rect
 UNIT_SIZES = (1.3, 1.4, 1.5, 1.6, 1.7)
 UNIT_SURE = 0.8  # the right unit ~0.9, the next best under 0.75
 UNIT_AHEAD = 0.1  # ...and this far ahead of any other
-ARMY_SIZES = (0.85, 0.9, 0.95)
+ARMY_SIZES = (0.85, 0.9, 0.95, 1.15, 1.2, 1.25)
+ARMY_COUNT = 14  # px at a unit picture's top left out: the army's card has its "x8" there
 ARMY_SURE = 0.72  # in the army: units there 0.77-0.86, others under 0.66
 
 
@@ -41,6 +42,7 @@ def in_army(screen: np.ndarray, area: Rect, picture: np.ndarray) -> bool:
     """Whether the army window's ``area`` (the army's rows, not the Clan
     Castle's) shows the unit ``picture``."""
     part = screen[max(0, area.y):area.y + area.h, max(0, area.x):area.x + area.w]
+    picture = picture[ARMY_COUNT:]
     for size in ARMY_SIZES:
         sized = cv2.resize(picture, None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
         if sized.shape[0] > part.shape[0] or sized.shape[1] > part.shape[1]:

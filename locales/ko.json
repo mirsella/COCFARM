@@ -487,7 +487,7 @@
       "hero_ability": "영웅 능력",
       "fired_whenever_the_three_charge": "카드 위의 충전 막대 3개가 가득 찰 때마다 씁니다(쓰러지기 직전에는 게임이 씁니다).",
       "troop_abilities": "유닛 능력",
-      "taps_the_cards_of_troops": "아직 살아 있는 유닛의 카드를 몇 장씩 누릅니다.",
+      "taps_the_cards_of_troops": "아직 살아 있는 유닛의 카드를 몇 장씩 누릅니다. Power P.E.K.K.A.의 능력은 체력이 절반으로 줄 때까지 기다립니다.",
       "if_the_bars_can_t": "막대가 안 보일 때",
       "fires_the_hero_s_ability": "대신 영웅이 내려간 뒤 이 초가 지나면 능력을 씁니다.",
       "between_taps": "누르기 간격",
@@ -1288,7 +1288,13 @@
       "closed_until_until_windows_opens_2": "{until}까지 닫힘: 클랜전을 위해 Windows가 COCFARM을 엽니다",
       "read_it_s_in_the": "읽음: 목록에 추가되어 선택되었습니다",
       "read_for_profile_profile_and": "프로필 {profile}용으로 읽어 저장했습니다(계정을 확인할 이름 그림이 없습니다)",
-      "cocfarm_couldn_t_save_your": "COCFARM이 설정을 저장하지 못했습니다. 그 파일을 열어 둔 프로그램을 닫고 디스크가 가득 차지 않았는지 확인한 뒤 다시 시작을 누르세요."
+      "cocfarm_couldn_t_save_your": "COCFARM이 설정을 저장하지 못했습니다. 그 파일을 열어 둔 프로그램을 닫고 디스크가 가득 차지 않았는지 확인한 뒤 다시 시작을 누르세요.",
+      "never_spend_below": "이 아래로는 쓰지 않기",
+      "upgrades_only_get_what_s": "업그레이드에는 이 양을 넘는 만큼만 써서 자원이 항상 남습니다. 비워 두면: 전부.",
+      "drop_point": "배치 지점",
+      "far_out_at_the_map": "멀리: 지도 가장자리라서 유닛이 먼저 더 오래 걷습니다(마녀가 박쥐를 더 많이 소환). 가까이: 건물 바로 옆.",
+      "near": "가까이",
+      "far": "멀리"
     },
     "farms_page": {
       "farms": "농장",
@@ -1886,7 +1892,10 @@
       "android_didn_t_let_cocfarm": "Android가 COCFARM의 접속을 막았습니다",
       "android_asks_before_a_pc": "Android는 PC가 제어하기 전에 묻습니다. 에뮬레이터나 휴대폰에서 USB 디버깅을 물으면 \"허용\"을 누른 뒤 다시 시도하세요.",
       "it_needs_the_village_showing_2": "계속하려면 마을이 보여야 합니다. 게임에서 열려 있는 것을 닫고, 새 계정이라면 튜토리얼을 끝까지 진행한 뒤 다시 시도하세요.",
-      "it_never_farms_an_account_2": "다른 계정의 설정으로는 절대 파밍하지 않으므로 멈췄습니다. 다시 시도하세요. 이 계정의 프로필이 아직 없다면 먼저 농장 페이지에서 \"새 프로필\"을 누르고 계정 이름을 정확히 입력하세요."
+      "it_never_farms_an_account_2": "다른 계정의 설정으로는 절대 파밍하지 않으므로 멈췄습니다. 다시 시도하세요. 이 계정의 프로필이 아직 없다면 먼저 농장 페이지에서 \"새 프로필\"을 누르고 계정 이름을 정확히 입력하세요.",
+      "needs_an_update_from_the": "Play 스토어에서 업데이트해야 합니다",
+      "clash_of_clans_needs_an": "Clash of Clans 업데이트가 필요합니다",
+      "the_game_won_t_play": "업데이트하기 전에는 게임을 할 수 없고 COCFARM은 게임만 건드리므로 업데이트는 직접 해야 합니다: Play 스토어를 열어 Clash of Clans를 업데이트한 뒤 \"시작\"을 누르세요."
     },
     "describe_status": {
       "attacking_builder_base": "공격 중 (장인 기지)",
@@ -1934,7 +1943,13 @@
       "connecting_to_the_emulator_and": "에뮬레이터에 연결하고 게임을 여는 중.",
       "waiting_until_until": "{until}까지 기다리는 중",
       "outside_your_playing_hours": "플레이 시간 밖",
-      "base_group_of_2": ": 기지 {group} / 2"
+      "base_group_of_2": ": 기지 {group} / 2",
+      "paused_not_charging": "일시정지: 충전 중이 아님",
+      "paused_battery_low": "일시정지: 배터리 부족",
+      "the_battery_is_at_group": "배터리가 {group}%입니다. {group2}%가 되면 이어 가며, \"계속\"을 눌러도 됩니다.",
+      "plug_the_phone_in_and": "휴대폰을 충전기에 연결하면 이어 가며, \"계속\"을 눌러도 됩니다.",
+      "paused_phone_is_hot": "일시정지: 휴대폰이 뜨거움",
+      "the_battery_is_at_group_2": "배터리가 {group}°C입니다. {group2}°C 아래로 내려가면 이어 가며, \"계속\"을 눌러도 됩니다."
     },
     "explain": {
       "something_went_wrong": "문제가 생겼습니다",
