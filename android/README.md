@@ -169,10 +169,11 @@ when you start, to leave the storage bars and cart close button visible.
 
 ## Build from source
 
-With JDK 17 or later, Gradle 9.9, Android SDK 36 and Python 3.10 installed, run
-from the repository root (`python.path=/path/to/python3.10` in
-`android/local.properties` if it isn't on the PATH; `-Pabis=x86_64` builds for
-an emulator):
+With JDK 17 or later, Gradle 9.9, Android SDK 36 with its NDK, Python 3.10, and
+Rust with its Android target and `cargo-ndk` (`rustup target add
+aarch64-linux-android && cargo install cargo-ndk`) installed, run from the
+repository root (`python.path=/path/to/python3.10` in `android/local.properties`
+if it isn't on the PATH; `-Pabis=x86_64` builds for an emulator):
 
 ```sh
 gradle -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug

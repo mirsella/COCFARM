@@ -9,6 +9,8 @@ def local = new Properties()
 def localFile = rootProject.file('local.properties')
 if (localFile.exists()) localFile.withInputStream { local.load(it) }
 
+def abis = (project.findProperty('abis') ?: 'arm64-v8a').toString().split(',') // (-Pabis=x86_64 for an emulator)
+def nativeLibs = layout.buildDirectory.dir('generated/nativeLibs')
 def assets = layout.buildDirectory.dir('generated/runnerAssets')
 android {
     namespace = 'org.cocfarm.marble'
@@ -20,8 +22,7 @@ android {
         targetSdk = 35
         versionCode = 10
         versionName = '0.10'
-        // (-Pabis=x86_64 for an emulator)
-        ndk { abiFilters(*(project.findProperty('abis') ?: 'arm64-v8a').toString().split(',')) }
+        ndk { abiFilters(*abis) }
     }
 
     compileOptions {
@@ -29,6 +30,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.main.assets.srcDir(assets.get().asFile)
+    sourceSets.main.jniLibs.srcDir(nativeLibs.get().asFile)
 }
 
 chaquopy {
@@ -40,6 +42,18 @@ chaquopy {
             install 'tomli' // reads farmbot.toml (built into Python from 3.11)
         }
     }
+}
+
+// The bot's picture search, in Rust (native/, farmbot/native.py).
+tasks.register('buildNative', Exec) {
+    inputs.files(fileTree('../../native') { include 'Cargo.*', 'src/**' })
+    inputs.property('abis', abis.join(','))
+    outputs.dir(nativeLibs)
+    workingDir '../../native'
+    environment 'CARGO_TARGET_DIR', layout.buildDirectory.dir('rust').get().asFile
+    environment 'ANDROID_HOME', androidComponents.sdkComponents.sdkDirectory.get().asFile
+    commandLine(['cargo', 'ndk', *abis.collectMany { ['-t', it] }, '-P', '33', '-o', nativeLibs.get().asFile,
+                 'build', '--release', '--locked'])
 }
 
 // The bot as LocalBot.java unpacks it: a folder laid out as on a computer.
@@ -75,7 +89,7 @@ tasks.register('stageRunnerAssets', Sync) {
         into 'notices'
     }
 }
-tasks.named('preBuild') { dependsOn 'stageRunnerAssets' }
+tasks.named('preBuild') { dependsOn 'stageRunnerAssets', 'buildNative' }
 
 dependencies {
     implementation 'org.opencv:opencv:4.12.0'
