@@ -278,31 +278,68 @@ def test_a_run_starts_with_its_controls_and_once_for_each_start(monkeypatch, tmp
 
     def play(cfg, device, stop, run, past_full):
         runs.append(controls.ready.is_set())
-        run["lines"] = ["Home village: 2 battles"]
+        run["villages"] = [{"name": "Home village", "battles": 2, "gold": 1_200, "elixir": 0, "dark": 0}]
         controls.start.set()  # (the second tap)
         threading.Timer(1.2, lambda: (leave.set(), stop.set())).start()
-        return "All done"
+        return "Stopped: storage full in both villages"
 
     monkeypatch.setattr(phone, "_play", play)
     device = type("Device", (), {"watch": lambda self: None})()
     threading.Timer(0.7, controls.ready.set).start()
     phone.serve(Config(), tmp_path / "farmbot.toml", device, lambda on_set: controls, stop, leave)
-    assert runs == [True] and controls.alerts == [("Done", "All done\nHome village: 2 battles")]
+    assert runs == [True] and controls.alerts == [
+        ("Done", "Storage full in both villages\nPlayed for 0 min\nHome village: 2 battles, +1,200 gold")]
     kept = controls.told[-1]["run"]
-    assert kept["ended"] == "All done" and kept["start"] <= kept["end"]
+    assert kept["ended"] == "Storage full in both villages" and kept["start"] <= kept["end"]
+
+
+def test_a_run_without_the_controls_ends_like_any_other(monkeypatch, tmp_path):
+    """``phone_panel = false``: no ``serve`` to begin the run's figures."""
+    class Farm:
+        storage_full = False
+
+        def __init__(self, game, cfg, on_status, **_):
+            self.status = on_status
+
+        def run(self):
+            self.status("All done")
+
+        session_fields = staticmethod(lambda: [])
+        games_score = staticmethod(lambda: (None, None))
+
+    ended = []
+    device = SimpleNamespace(panel=None, hold=None, screen_size=lambda: (2400, 1080),
+                             stop_filming=lambda: ended.append("filmed"), close=lambda: ended.append("closed"))
+    monkeypatch.setattr(phone, "Bot", Farm)
+    monkeypatch.setattr(phone, "Sizes", lambda *_: SimpleNamespace(save=lambda: None))
+    monkeypatch.setattr(phone, "make_game", lambda *_: (None, None))
+    monkeypatch.setattr(phone, "open_device", lambda *_: device)
+    monkeypatch.setattr(phone, "_watch_battery", lambda *_: None)
+    monkeypatch.setattr(phone.signal, "signal", lambda *_: None)
+    cfg = Config()
+    cfg.home, cfg.device.phone_panel = tmp_path, False
+    phone.run(cfg, tmp_path / "farmbot.toml")
+    assert ended == ["filmed", "closed"]
 
 
 def test_what_a_run_did_counts_both_villages():
     tally, scores = phone.Tally(), iter(((6300, None), (6700, 6300)))
-    bot = SimpleNamespace(session_fields=lambda: [("Ran for", "42m")], games_score=lambda: next(scores))
-    assert tally.lines(bot) == ["Ran for: 42m", "Clan Games: 6,300 points"]  # (kept from before: not read yet)
+    bot = SimpleNamespace(session_fields=lambda: [("⏱️ Ran for", "42m"), ("🧱 Walls upgraded", "3")],
+                          games_score=lambda: next(scores))
+    assert tally.did(bot) == {"villages": [], "games": {"score": 6300, "gained": None},  # (kept from before: not read)
+                              "other": ["Walls upgraded: 3"]}
     now, nothing = datetime(2026, 12, 24, 9), Loot(0, 0, 0)
     tally.home += [AttackRecord(now, nothing, nothing, Loot(500_000, 0, 10), stars=3, damage=100),
                    AttackRecord(now, nothing, nothing, None, stars=2, damage=70)]  # (its gain wasn't read)
     tally.builder += [Loot(74_000, 0, 0)]
-    assert tally.lines(bot) == [
-        "Ran for: 42m", "Home village: 2 battles · +500,000 gold · +10 dark", "Builder Base: 1 battle · +74,000 gold",
-        "A home battle: 2.5 stars, 85% damage on average", "Clan Games: 6,700 points (+400)"]
+    did = tally.did(bot)
+    assert did["villages"] == [
+        {"name": "Home village", "battles": 2, "gold": 500_000, "elixir": 0, "dark": 10, "stars": 2.5, "damage": 85},
+        {"name": "Builder Base", "battles": 1, "gold": 74_000, "elixir": 0, "dark": 0}]
+    assert did["games"] == {"score": 6700, "gained": 400}
+    assert phone._in_words({"start": 0, "end": 42 * 60_000, **did}) == [
+        "Played for 42 min", "Home village: 2 battles, +500,000 gold, +10 dark", "On average 2.5 stars, 85% damage",
+        "Builder Base: 1 battle, +74,000 gold", "Clan Games: 6,700 points (+400)", "Walls upgraded: 3"]
 
 
 def test_a_setting_changed_on_the_phone_is_kept_where_it_was_read(tmp_path):

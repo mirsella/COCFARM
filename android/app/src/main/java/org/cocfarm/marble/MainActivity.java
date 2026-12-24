@@ -3,131 +3,232 @@ package org.cocfarm.marble;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.format.DateFormat;
+import android.text.format.DateUtils;
+import android.util.Log;
+import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.concurrent.TimeUnit;
 
+import org.json.JSONObject;
+
+/** Starts the bot over the game, and shows its runs. */
 public final class MainActivity extends Activity {
-    private Button overlay;
-    private Button bot;
-    private Runnable afterAsking;
-    private TextView permission;
-    private TextView rootStatus;
+    private static final String TAG = "Cocfarm";
+    private static final String GAME = "com.supercell.clashofclans";
+    private static final int PAGE_SIZE = 10;
+    private LinearLayout setup;
+    private LinearLayout runs;
+    private Button more;
+    private Button second;
+    private Button first;
+    /** What to start once the player has answered whether the app may notify. */
+    private String starting;
+    private boolean rooted;
+    private boolean rootMissing;
+    private int wanted = PAGE_SIZE;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LinearLayout content = Ui.page(this);
+        LinearLayout page = Ui.stack(this);
+        page.setBackgroundColor(Ui.BACK);
+        getWindow().setDecorFitsSystemWindows(false);
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
+            var system = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(system.left, system.top, system.right, system.bottom);
+            return insets;
+        });
+        int side = Ui.dp(this, 20);
 
-        Ui.line(content, Ui.text(this, "MARBLE    /    DEVICE 01", 12, Ui.LIME, true), 8);
-        Ui.line(content, Ui.text(this, getString(R.string.app_name), 46, Ui.TEXT, false), 4);
-        Ui.line(content, Ui.text(this, "Plays Clash of Clans on this phone", 20, Ui.MUTED, false), 1);
-        Ui.line(content, Ui.text(this,
-                "Give COCFARM root in KernelSU Manager. Nothing starts until you tap Start over the game.",
-                16, Ui.TEXT, false), 20);
+        TextView name = Ui.title(this, getString(R.string.app_name), 22);
+        name.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 8));
+        Ui.line(page, name, 0);
 
-        LinearLayout setup = Ui.stack(this);
-        int pad = Ui.dp(this, 14);
-        setup.setPadding(pad, pad, pad, pad);
-        setup.setBackground(Ui.surface(this, Ui.PANEL, Ui.EDGE, 8));
-        Ui.line(content, setup, 22);
-        rootStatus = Ui.text(this, "01  /  ROOT NOT CHECKED", 12, Ui.MUTED, true);
-        Ui.line(setup, rootStatus, 0);
-        row(setup, Ui.button(this, "Check KernelSU", false, v -> checkRoot((Button) v)), 8);
-        permission = Ui.text(this, "", 12, Ui.MUTED, true);
-        Ui.line(setup, permission, 16);
-        row(setup, Ui.button(this, "Manage overlay permission", false, v -> startActivity(new Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))), 8);
+        LinearLayout content = Ui.stack(this);
+        content.setPadding(side, 0, side, side);
+        setup = Ui.stack(this);
+        Ui.line(content, setup, 0);
+        runs = Ui.stack(this);
+        Ui.line(content, runs, 0);
+        more = Ui.button(this, "Show more", false, v -> {
+            wanted += PAGE_SIZE;
+            showRuns();
+        });
+        more.setMinHeight(Ui.dp(this, 44));
+        Ui.line(content, more, 24);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        bot = Ui.button(this, "Farm everything", true, v -> open(RemoteService.class, RemoteService.HERE));
-        row(content, bot, 18);
-        Ui.line(content, Ui.text(this, "Home village, Builder Base and Clan Games. Tap Start on the controls over the game.",
-                14, Ui.MUTED, false), 6);
-        row(content, Ui.button(this, "History", false, v -> startActivity(new Intent(this, RunsActivity.class))), 8);
-        overlay = Ui.button(this, "Builder Base only", false, v -> open(OverlayService.class, OverlayService.SHOW));
-        row(content, overlay, 18);
-        row(content, Ui.button(this, "Open Clash of Clans", false, v -> {
-            Intent game = getPackageManager().getLaunchIntentForPackage(RootDevice.GAME);
-            if (game == null) Toast.makeText(this, "Clash of Clans isn't installed.", Toast.LENGTH_LONG).show();
-            else startActivity(game);
-        }), 8);
-        row(content, Ui.button(this, "Manage run alerts", false, v -> startActivity(new Intent(
-                Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()))), 8);
-        Ui.line(content, Ui.text(this, "Use English and full-screen landscape. Run Check from the overlay before your first battle.",
-                15, Ui.MUTED, false), 16);
-        Ui.line(content, Ui.text(this, "Game automation can get your Supercell account banned.",
-                15, Ui.WARN, false), 10);
+        LinearLayout bar = Ui.row(this);
+        bar.setPadding(side, Ui.dp(this, 12), side, Ui.dp(this, 16));
+        second = Ui.button(this, "", false, v -> {
+            if (RemoteService.playing) RemoteService.press(this, "stop");
+            else start("continue");
+        });
+        first = Ui.button(this, "", true, v -> {
+            if (RemoteService.playing) openGame();
+            else start("start");
+        });
+        for (Button button : new Button[]{second, first}) button.setTextSize(16);
+        Ui.cell(bar, second, 0, 56, 0);
+        Ui.cell(bar, first, 0, 56, 0);
+        Ui.line(page, bar, 0);
+        setContentView(page);
     }
 
     @Override public void onResume() {
         super.onResume();
-        boolean allowed = Settings.canDrawOverlays(this);
-        permission.setText(allowed ? "02  /  OVERLAY ALLOWED" : "02  /  OVERLAY NOT ALLOWED");
-        permission.setTextColor(allowed ? Ui.LIME : Ui.MUTED);
-        for (Button button : new Button[]{bot, overlay}) {
-            button.setEnabled(allowed);
-            button.setAlpha(allowed ? 1f : .45f);
-        }
+        RemoteService.watcher = this::refresh;
+        if (!rooted) checkRoot();
+        refresh();
     }
 
-    /** Shows a service's controls over the game. */
-    private void open(Class<?> service, String action) {
-        if (!Settings.canDrawOverlays(this)) return;
+    @Override public void onPause() {
+        RemoteService.watcher = null;
+        super.onPause();
+    }
+
+    private void refresh() {
+        boolean overlay = Settings.canDrawOverlays(this);
+        setup.removeAllViews();
+        if (!overlay || rootMissing) {
+            Ui.line(setup, Ui.title(this, "Before the first run", 18), 16);
+            if (rootMissing) Ui.line(setup, Ui.text(this, "Give COCFARM root access in KernelSU.", 15, Ui.TEXT), 12);
+            if (!overlay) {
+                LinearLayout row = Ui.row(this);
+                row.addView(Ui.text(this, "Let its controls show over the game.", 15, Ui.TEXT),
+                        new LinearLayout.LayoutParams(0, -2, 1));
+                Ui.cell(row, Ui.button(this, "Allow", false, v -> startActivity(new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))), 80, 44, 12);
+                Ui.line(setup, row, 8);
+            }
+            Ui.line(setup, Ui.text(this, "Set the game's language to English.", 15, Ui.TEXT), 12);
+            Ui.line(setup, Ui.text(this, "Supercell can ban accounts that use a bot.", 15, Ui.WARN), 12);
+        }
+        showRuns();
+        Ui.enable(first, RemoteService.playing || overlay && !rootMissing); // (a computer's bot needs no root here)
+        Ui.enable(second, first.isEnabled());
+    }
+
+    private void showRuns() {
+        runs.removeAllViews();
+        File[] files = Runs.newestFirst(this);
+        boolean endedFull = false;
+        String day = "";
+        for (int n = 0; n < Math.min(files.length, wanted); n++) {
+            JSONObject run = Runs.read(files[n]);
+            if (run == null) continue;
+            if (n == 0) endedFull = run.optBoolean("full");
+            String on = day(run.optLong("start"));
+            if (!on.equals(day)) Ui.line(runs, Ui.title(this, on, 20), day.isEmpty() ? 16 : 32);
+            Ui.line(runs, run(run, n == 0 && RemoteService.playing), on.equals(day) ? 24 : 10);
+            day = on;
+        }
+        if (files.length == 0) Ui.line(runs, Ui.text(this, "What each run earns shows here.", 15, Ui.MUTED), 24);
+        more.setVisibility(wanted < files.length ? View.VISIBLE : View.GONE);
+
+        boolean playing = RemoteService.playing;
+        first.setText(playing ? "Back to the game" : "Start");
+        second.setText(playing ? "Stop" : "Continue");
+        second.setVisibility(playing || endedFull ? View.VISIBLE : View.GONE);
+        ((LinearLayout.LayoutParams) first.getLayoutParams()).leftMargin =
+                second.getVisibility() == View.VISIBLE ? Ui.dp(this, 12) : 0;
+    }
+
+    private String day(long time) {
+        if (DateUtils.isToday(time)) return "Today";
+        if (DateUtils.isToday(time + DateUtils.DAY_IN_MILLIS)) return "Yesterday";
+        return DateUtils.formatDateTime(this, time, DateUtils.FORMAT_SHOW_WEEKDAY | DateUtils.FORMAT_SHOW_DATE);
+    }
+
+    private View run(JSONObject run, boolean going) {
+        LinearLayout shown = Ui.stack(this);
+        LinearLayout top = Ui.row(this);
+        top.addView(Ui.title(this, DateFormat.getTimeFormat(this).format(new Date(run.optLong("start"))), 16));
+        TextView length = Ui.text(this, Runs.length(run), 14, Ui.MUTED);
+        length.setPadding(Ui.dp(this, 10), 0, 0, 0);
+        top.addView(length);
+        Ui.line(shown, top, 0);
+        String ended = run.optString("ended");
+        boolean wrong = ended.isEmpty() || ended.startsWith("Stopped by a problem");
+        Ui.line(shown, Ui.text(this, going ? "Playing now" : ended.isEmpty() ? "Cut short" : ended, 14,
+                going ? Ui.LIME : wrong ? Ui.WARN : Ui.MUTED), 0);
+        Runs.show(shown, run);
+        return shown;
+    }
+
+    /** Opens the game with the controls over it, and has the bot play: "start" or "continue". */
+    private void start(String how) {
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                && !getPreferences(MODE_PRIVATE).getBoolean("notificationAsked", false)) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("notificationAsked", true).apply();
-            afterAsking = () -> show(service, action);
+                && !prefs.getBoolean("notificationAsked", false)) {
+            prefs.edit().putBoolean("notificationAsked", true).apply(); // asked a single time
+            starting = how;
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
             return;
         }
-        show(service, action);
+        try {
+            startForegroundService(new Intent(this, RemoteService.class).setAction(RemoteService.HERE)
+                    .putExtra(RemoteService.THEN, how));
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Couldn't start the controls", e);
+            Toast.makeText(this, "Couldn't show the controls. Reopen COCFARM and try again.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        openGame();
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
-        if (request == 1 && afterAsking != null) afterAsking.run();
+        if (starting != null) start(starting);
+        starting = null;
     }
 
-    private void show(Class<?> service, String action) {
-        try {
-            startForegroundService(new Intent(this, service).setAction(action));
-        } catch (RuntimeException e) {
-            android.util.Log.e("MarbleRunner", "Couldn't start overlay", e);
-            Toast.makeText(this, "Couldn't start the overlay. Reopen COCFARM and try again.",
-                    Toast.LENGTH_LONG).show();
-        }
+    private void openGame() {
+        Intent game = getPackageManager().getLaunchIntentForPackage(GAME);
+        if (game == null) Toast.makeText(this, "Clash of Clans isn't installed.", Toast.LENGTH_LONG).show();
+        else startActivity(game);
     }
 
-    private void checkRoot(Button button) {
-        button.setEnabled(false);
-        rootStatus.setText("01  /  CHECKING ROOT…");
-        rootStatus.setTextColor(Ui.MUTED);
+    private void checkRoot() {
         new Thread(() -> {
-            String error = null;
-            try {
-                RootDevice.checkRoot();
-            } catch (IOException e) {
-                error = e.getMessage();
-            }
-            String result = error;
+            boolean found = hasRoot();
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                rootStatus.setText(result == null ? "01  /  KERNELSU ROOT READY" : result);
-                rootStatus.setTextColor(result == null ? Ui.LIME : Ui.WARN);
-                button.setEnabled(true);
+                rooted = found;
+                rootMissing = !found;
+                refresh();
             });
-        }, "marble-root-check").start();
+        }, "cocfarm-root-check").start();
     }
 
-    private void row(LinearLayout parent, Button button, int margin) {
-        LinearLayout row = Ui.row(this);
-        Ui.cell(row, button, 0, 48, 0);
-        Ui.line(parent, row, margin);
+    private static boolean hasRoot() {
+        Process su = null;
+        try {
+            su = new ProcessBuilder("su", "-c", "id -u").start();
+            return su.waitFor(15, TimeUnit.SECONDS) // it may be asking the player
+                    && new String(su.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim().equals("0");
+        } catch (IOException | InterruptedException e) {
+            Log.i(TAG, "No root: " + e.getMessage());
+            return false;
+        } finally {
+            if (su != null) su.destroy();
+        }
     }
 }

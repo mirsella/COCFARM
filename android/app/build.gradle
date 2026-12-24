@@ -20,8 +20,8 @@ android {
         applicationId = 'org.cocfarm.marble'
         minSdk = 33
         targetSdk = 35
-        versionCode = 10
-        versionName = '0.10'
+        versionCode = 11
+        versionName = '0.11'
         ndk { abiFilters(*abis) }
     }
 
@@ -75,15 +75,6 @@ tasks.register('packBot', Zip) {
 tasks.register('stageRunnerAssets', Sync) {
     into assets
     from tasks.named('packBot')
-    from('../../templates/builder') {
-        include 'battle.png', 'find_now.png', 'marble_attack_cooldown.png', 'battle_starts.png', 'battle_ends.png',
-                'return_home.png', 'cart_world.png', 'cart_world/*.png', 'cart_title.png', 'cart_collect.png',
-                'cart_close.png', 'storage_hud.png', 'hero_machine.png', 'hero_copter.png', 'power_pekka.png',
-                'marble_attacker.png', 'marble_defender.png', 'speed_1x.png',
-                'marble_star_bonus.png', 'marble_star_bonus_medal.png', 'marble_star_bonus_gold.png',
-                'okay.png', 'hero_copter_deployed.png'
-        into 'builder'
-    }
     from('../..') {
         include 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/Apache-2.0.txt'
         into 'notices'
@@ -92,8 +83,6 @@ tasks.register('stageRunnerAssets', Sync) {
 tasks.named('preBuild') { dependsOn 'stageRunnerAssets', 'buildNative' }
 
 dependencies {
-    implementation 'org.opencv:opencv:4.12.0'
     implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
     implementation 'com.google.mlkit:text-recognition:16.0.1'
-    testImplementation 'junit:junit:4.13.2'
 }
