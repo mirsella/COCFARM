@@ -548,7 +548,10 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
                 # None can be started, so it may be going and just not seen: nothing is given up on.
                 log.info("Clan Games: can't tell whether %r is still going; looking again soon", memory.going[0])
                 return Visit(going=True, wait=UNSURE_WAIT, kind=memory.going[1], name=memory.going[0])
-            _over(memory, read_score(game))
+            score = read_score(game)
+            _over(memory, score)
+        if finished and memory is not None and score is not None:  # (it was read before the points of the challenge just done were in)
+            memory.score = max(score[0], memory.score or 0)
         return _from_board(game, cfg, builder, memory, full, per_battle, finished, visit, home)
     finally:
         close_board(game)
