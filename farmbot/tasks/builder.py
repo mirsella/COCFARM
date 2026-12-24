@@ -710,12 +710,14 @@ def collect_elixir_cart(game: Game, full_only: bool = False) -> bool:
 def _empty_cart(game: Game, point: tuple[int, int], screen: np.ndarray | None = None) -> bool:
     """Open the cart at ``point``, press Collect if it's green and close its window. True if it was
     collected. ``screen``: the one it was seen on, to find it by next time."""
-    game.tap(*point, jitter=3)
-    button = game.wait_for(T.BB_CART_COLLECT, timeout=WINDOW_TIMEOUT)
+    for _ in range(2):  # (a tap gets lost now and then)
+        game.tap(*point, jitter=3)
+        button = game.wait_for(T.BB_CART_COLLECT, timeout=WINDOW_TIMEOUT)
+        if button is not None or not game.has(T.BB_CART_TITLE) or game.find(T.BB_CART_TITLE):
+            break
+        log.warning("Elixir cart: its window didn't open")
     if button is not None and screen is not None:
         memory(game).remember_cart(screen, point)
-    if button is None and game.has(T.BB_CART_TITLE) and not game.find(T.BB_CART_TITLE):
-        log.warning("Elixir cart: its window didn't open")
     collected = False
     if button is not None and _is_green(game.screen, button):
         game.tap_match(button)
@@ -739,22 +741,36 @@ CART_DRAGS = 3
 def cart_world(game: Game, sizes: tuple[float, ...] = CART_SIZES) -> Match | None:
     """The elixir cart itself on the current screenshot, whatever its tag shows."""
     w, h = game.size
-    region = game.region([w // 6, 0, w - 2 * (w // 6), h * 2 // 3])
+    region = game.region([w // 6, 0, w - 2 * (w // 6), h * 4 // 5])  # (down to the row of buttons)
     matches = game.find_any_size(T.BB_CART_WORLD, sizes, CART_THRESHOLD, region)
     return matches[0] if matches else None
+
+
+def _drag_to_cart(game: Game) -> tuple[Match | None, int]:
+    """Drag the dock down into view until the cart shows: the cart, and how many drags it took."""
+    cart, drags = cart_world(game), 0  # (in view already if the last visit was cut short)
+    while cart is None and drags < CART_DRAGS:
+        game.swipe(*BOAT_DRAG)
+        game.wait(DRAG_SETTLE)
+        drags += 1
+        game.refresh()
+        cart = cart_world(game)
+    return cart, drags
 
 
 def _collect_by_the_dock(game: Game, view: np.ndarray) -> bool:
     """On a phone's wide screen the zoomed-out view stops short of the dock: drag it down into view,
     empty the cart there, and put the view back as it was in ``view``. True if it was collected."""
-    x1, y1, x2, y2, ms = BOAT_DRAG
-    cart, drags = cart_world(game), 0  # (in view already if the last visit was cut short)
-    while cart is None and drags < CART_DRAGS:
-        game.swipe(x1, y1, x2, y2, ms)
+    cart, drags = _drag_to_cart(game)
+    if cart is None:
+        # The map was left with the dock below the screen, so those drags took it further away. One
+        # drag up from the first base's corner is about the view the builder base opens on.
+        log.info("Elixir cart: not in view; looking again from where the builder base opens")
+        _to_first_base(game)
+        game.swipe(*BOAT_DRAG)
         game.wait(DRAG_SETTLE)
-        drags += 1
-        game.refresh()
-        cart = cart_world(game)
+        view = game.refresh().copy()
+        cart, drags = _drag_to_cart(game)
     collected = False
     if cart is None:
         log.warning("Elixir cart: not found by the dock")
@@ -763,6 +779,7 @@ def _collect_by_the_dock(game: Game, view: np.ndarray) -> bool:
         _close_window(game)  # (still open with its Collect button not seen: the drags back would scroll it)
         if not collected:
             log.info("Elixir cart: nothing to collect")
+    x1, y1, x2, y2, ms = BOAT_DRAG
     for _ in range(drags):  # (the dock and the base share too little for restore_view alone)
         game.swipe(x2, y2, x1, y1, ms)
         game.wait(SHORT_DRAG_SETTLE)

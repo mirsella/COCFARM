@@ -350,7 +350,7 @@ def test_builder_wall_upgrade_button_in_the_home_look(real_vision):
     assert buttons["gold"].x < 400  # under the wall, not in the list
 
 
-COLLECTOR = (890, 620)  # an elixir collector's bubble, where a computer's view has the cart's tag
+COLLECTOR = (890, 1320)  # an elixir collector's bubble, where a computer's view has the cart's tag
 
 
 class Shore:
@@ -358,19 +358,21 @@ class Shore:
 
     phone_name = "a phone"
     SIZE = (773, 1718)
+    CORNER = (228, 1550)  # as far right and down as the view goes
 
-    def __init__(self, library, cart_picture):
+    def __init__(self, library, cart_picture, start=(150, 1200)):
         rng = np.random.default_rng(3)
-        self.map = cv2.resize(rng.integers(30, 130, (120, 200, 3), np.uint8), (2000, 1300), interpolation=cv2.INTER_CUBIC)
+        self.map = cv2.resize(rng.integers(0, 256, (120, 200, 3), np.uint8), (1946, 2323), interpolation=cv2.INTER_CUBIC)
         self.collect, self.close = (library.get(name)[0][1] for name in (T.BB_CART_COLLECT, T.CLOSE))
         self.cart = dict(library.get(T.BB_CART_WORLD))[cart_picture]
         if cart_picture != T.BB_CART_WORLD:  # smaller than its picture, with snow falling over it
             self.cart = cv2.resize(self.cart, None, fx=0.86, fy=0.86, interpolation=cv2.INTER_AREA)
             cv2.circle(self.cart, (45, 12), 5, (235, 235, 235), -1)
-        self._put(self.map, self.cart, 1050, 150)
+        self._put(self.map, self.cart, 1050, 850)
         self._put(self.map, library.get(T.BB_COLLECT_ELIXIR)[0][1], *COLLECTOR)
-        self.start = self.x, self.y = 150, 500
+        self.start = self.x, self.y = start
         self.filled, self.window, self.opened, self.collected = cart_picture == T.BB_CART_WORLD, False, 0, 0
+        self.lost_taps = 0  # how many taps on the cart do nothing
 
     @staticmethod
     def _put(on, picture, x, y):
@@ -392,8 +394,11 @@ class Shore:
                 self.filled, self.collected = False, self.collected + 1
             elif y < 150:
                 self.window = False
-        elif abs(x + self.x - 1090) < 45 and abs(y + self.y - 180) < 40:
-            self.window, self.opened = True, self.opened + 1
+        elif abs(x + self.x - 1090) < 45 and abs(y + self.y - 880) < 40:
+            if self.lost_taps:
+                self.lost_taps -= 1
+            else:
+                self.window, self.opened = True, self.opened + 1
 
     def swipe(self, x1, y1, x2, y2, ms=300):
         assert not self.window
@@ -413,3 +418,16 @@ def test_a_phone_looks_for_the_elixir_cart_by_the_dock_and_comes_back(picture):
     assert builder.collect_elixir_cart(game) is full
     assert shore.opened == 1 and shore.collected == full and not shore.window
     assert abs(shore.x - shore.start[0]) <= VIEW_NEAR and abs(shore.y - shore.start[1]) <= VIEW_NEAR
+
+
+def test_the_elixir_cart_is_found_after_the_player_moved_the_map():
+    clock, library = FakeClock(), TemplateLibrary("templates")
+    shore = Shore(library, T.BB_CART_WORLD, start=(150, 200))  # the cart behind the row of buttons
+    shore.lost_taps = 1
+    game = Game(shore, Vision(library), rng=random.Random(1), clock=clock, sleep=clock.sleep, ui_scale=1.19)
+    game.zoom_out = lambda *a, **k: None
+    game.refresh()
+    assert builder.collect_elixir_cart(game)
+    assert shore.opened == 1 and shore.collected == 1 and not shore.window
+    # Left at the view the builder base opens on, not at the moved one.
+    assert abs(shore.x - Shore.CORNER[0]) <= VIEW_NEAR and abs(shore.y - 1200) <= VIEW_NEAR
