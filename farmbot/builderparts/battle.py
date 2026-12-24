@@ -80,7 +80,7 @@ def _later(game: Game, seconds: float) -> float:
 
 
 TIMING_SPREAD = (0.8, 1.25)
-BANNER_THRESHOLD = 0.8  # "Battle starts in" scores 0.87+ on it, under 0.75 on "Battle ends in"
+BANNER_THRESHOLD = 0.77  # on phones the right banner scores 0.81-0.90 (the base shows through it), the other under 0.70
 BANNER_AREA = (80, 260)  # px from the top; px either side of the middle
 BANNER_SIZES = np.arange(0.84, 1.33, 0.01)
 BANNER_SEARCH_EVERY = 4.0  # seconds (on the same screen: another screen is searched at once)
@@ -103,7 +103,7 @@ def banner(game: Game, name: str, threshold: float | None = None) -> bool:
 
     if not game.has(name):
         return False
-    threshold = game.vision.default_threshold if threshold is None else threshold
+    threshold = BANNER_THRESHOLD if threshold is None else threshold
     screen = game.screen if game.screen is not None else game.refresh()
     middle = screen.shape[1] // 2
     strip = screen[:BANNER_AREA[0], max(middle - BANNER_AREA[1], 0):middle + BANNER_AREA[1]]
