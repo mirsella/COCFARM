@@ -219,6 +219,11 @@ def test_the_game_is_closed_whatever_is_in_front(left):
     assert ran[-1] == f"am force-stop {GAME}"
 
 
+def test_a_phone_that_also_gives_its_wakefulness_as_a_number_is_awake(left):
+    left.shell = lambda *args: "  mWakefulness=Awake\n  mWakefulnessChanging=false\nmWakefulness=1\n"
+    assert not left._asleep()
+
+
 def test_a_phone_that_went_to_sleep_is_woken_to_open_the_game(left, monkeypatch):
     """After a break. Behind a lock with a code, its owner is told, and the game waits."""
     ran, told = [], []
