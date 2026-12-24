@@ -52,7 +52,7 @@ final class HistoryView extends LinearLayout {
             for (var plan : BattleScore.PLANS) {
                 Summary arm = null;
                 for (Summary candidate : summaries) if (plan.equals(candidate.plan())) arm = candidate;
-                var row = card(comparisons, plan.label());
+                var row = Ui.card(comparisons, plan.label());
                 if (arm == null) {
                     detail(row, "No battles recorded");
                 } else {
@@ -83,7 +83,7 @@ final class HistoryView extends LinearLayout {
             before = row.id();
             var battle = row.entry();
             var result = battle.result();
-            var item = card(rounds, "#" + row.id() + "   " + battle.plan().label());
+            var item = Ui.card(rounds, "#" + row.id() + "   " + battle.plan().label());
             Date time = new Date(row.time());
             String origin = battle.partial() ? "Joined / resumed" : row.previousComparison() ? "Compare (old rotation)"
                     : battle.comparison() ? "Compare" : "Manual plan";
@@ -105,17 +105,6 @@ final class HistoryView extends LinearLayout {
             if (battle.heroStages() != null && !battle.heroStages().isEmpty()) detail(item, heroStages(battle.heroStages()));
         }
         more.setVisibility(rows.size() > PAGE_SIZE ? VISIBLE : GONE);
-    }
-
-    private LinearLayout card(LinearLayout parent, String title) {
-        Context ctx = getContext();
-        LinearLayout card = Ui.stack(ctx);
-        int inset = Ui.dp(ctx, 8);
-        card.setPadding(inset, inset, inset, inset);
-        card.setBackground(Ui.surface(ctx, Ui.PANEL, Ui.EDGE, 5));
-        Ui.line(parent, card, 5);
-        Ui.line(card, Ui.text(ctx, title, 13, Ui.TEXT, true), 0);
-        return card;
     }
 
     private void detail(LinearLayout parent, String text) {

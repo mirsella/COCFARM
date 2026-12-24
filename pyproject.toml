@@ -15,6 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+phone = ["av>=14", "rapidocr>=3", "onnxruntime>=1.17"]  # farmbot/phone.py: a real phone, played from this PC
 dev = ["pytest>=7", "pytest-xdist>=3.2", "pytest-testmon>=2.1"]
 
 [project.scripts]

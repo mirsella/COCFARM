@@ -163,10 +163,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         cfg.home = path.parent
         instances.mark(args.farm)
     else:
-        cfg = _config(args)
+        path, cfg = Path(args.config or "farmbot.toml").resolve(), _config(args)
         # The farm's folder, as the window has it: the village data is kept there and read once a
         # day, not again every run (18 Nov: each run from the command line went to Data Export).
-        cfg.home = Path(args.config or "farmbot.toml").resolve().parent
+        cfg.home = path.parent
     if args.max_attacks is not None:
         cfg.bot.max_attacks = args.max_attacks
     missing = [] if cfg.search.maintain_only else catalog.missing(TemplateLibrary(cfg.bot.templates), required_only=True)
@@ -175,6 +175,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
     if not cfg.search.maintain_only and catalog.slow_exit(TemplateLibrary(cfg.bot.templates)):
         print("note: without buttons/return_home and buttons/okay the bot closes the game to leave each battle")
+    if cfg.device.mode == "phone" and not args.serial:
+        from farmbot import phone
+
+        phone.run(cfg, path)
+        return 0
     device = _device(args, cfg, retry=True)
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())

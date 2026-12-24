@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The bundled OCR runs locally. The runner does not need network access. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <queries>
@@ -21,10 +22,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".RunsActivity" android:exported="false" />
         <service android:name=".OverlayService"
             android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started on-screen controls and local Builder Base automation" />
+        </service>
+        <!-- A bot on a computer starts it: adb's shell holds this permission, other apps don't. -->
+        <service android:name=".RemoteService"
+            android:exported="true" android:permission="android.permission.DUMP"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-screen controls for a bot running in the app or on the user's own computer" />
         </service>
     </application>
 </manifest>

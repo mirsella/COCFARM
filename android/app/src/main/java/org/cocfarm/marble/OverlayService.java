@@ -587,6 +587,12 @@ public final class OverlayService extends Service {
 
     private void begin(boolean verify) {
         if (session != null) return;
+        if (RemoteService.playing) {
+            detail = "The other bot is playing. Stop it first.";
+            warning = true;
+            render();
+            return;
+        }
         if (!verify) notifications.cancel(RUN_ALERT);
         control.invalidate();
         Options options = settings(verify);
