@@ -620,7 +620,8 @@ class PhoneDevice(AdbDevice):
 
     def _asleep(self) -> bool:
         """The screen is off, or shows a screen saver: nobody's using the phone."""
-        return bool(re.search(r"\bmWakefulness=(?!Awake)\w", self.shell("dumpsys", "power")))
+        # (Some phones also have it as a number, further down.)
+        return bool(re.search(r"\bmWakefulness=(?!Awake)[A-Z]", self.shell("dumpsys", "power")))
 
     def _wake(self) -> bool:
         """Puts the screen on, at the home screen. False behind a lock that wants its code."""
