@@ -1060,7 +1060,7 @@ class Game:
                 if found:
                     return found
             size, score = best_scale(screen, image, list(sizes if sizes is not None else OWN_SIZES.get(name, ANY_SIZES)),
-                                     region)
+                                     region, threshold - 0.01)
             if score >= threshold:
                 log.debug("%s found at %.2fx its picture's size", tname, size)
                 self._any_sizes[tname] = size

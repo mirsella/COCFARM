@@ -20,7 +20,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from farmbot import imagefile
+from farmbot import imagefile, native
 from farmbot.geometry import Rect
 from farmbot.text import Font, TextStyle
 
@@ -221,13 +221,24 @@ def _half(area: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return small, grey
 
 
+def _scores(image: np.ndarray, picture: np.ndarray, bar: float) -> np.ndarray:
+    """The score of ``picture`` at every place in ``image``; with the Rust search, 0 for those under ``bar``."""
+    search = native.search(image)
+    if search is None:
+        return cv2.matchTemplate(image, picture, cv2.TM_CCOEFF_NORMED)
+    scores = np.zeros((image.shape[0] - picture.shape[0] + 1, image.shape[1] - picture.shape[1] + 1), np.float32)
+    hits = search.hits(picture, bar)
+    scores[hits["y"], hits["x"]] = hits["score"]
+    return scores
+
+
 def _coarse_spots(small: np.ndarray, grey: np.ndarray, tsmall: np.ndarray, bar: float) -> list[tuple[int, int]] | None:
     """Half-size positions ``(x, y)`` where ``tsmall`` scores ``bar`` or
     more in colour, one per neighbourhood; ``None`` for too many."""
     tgrey = cv2.cvtColor(tsmall, cv2.COLOR_BGR2GRAY) if tsmall.ndim == 3 and tsmall.shape[2] == 3 else None
     spots: list[tuple[int, int]] | None = None
     if tgrey is not None and grey is not small and float(tgrey.std()) >= GREY_MIN_CONTRAST:
-        first = cv2.matchTemplate(grey, tgrey, cv2.TM_CCOEFF_NORMED)
+        first = _scores(grey, tgrey, bar - GREY_DROP)
         near = first >= bar - GREY_DROP
         if not near.any():
             return []
@@ -310,13 +321,26 @@ def _score(screen: np.ndarray, template: np.ndarray, region: Rect | None = None)
     return float(cv2.minMaxLoc(cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED))[1])
 
 
-def best_scale(screen: np.ndarray, template: np.ndarray, sizes: list[float], region: Rect | None = None) -> tuple[float, float]:
+def _native_score(search: native.Image, area: np.ndarray, region: Rect | None, template: np.ndarray, floor: float) -> float:
+    """``_score`` by the Rust search of ``area``, ``region`` of ``search``; ``floor`` for less than that."""
+    (h, w), (th, tw) = area.shape[:2], template.shape[:2]
+    if th > h or tw > w or min(th, tw) < 4:
+        return floor
+    x, y = (max(region.x, 0), max(region.y, 0)) if region is not None else (0, 0)
+    return search.best(template, floor, (x, y, w, h))
+
+
+def best_scale(screen: np.ndarray, template: np.ndarray, sizes: list[float], region: Rect | None = None,
+               floor: float | None = None) -> tuple[float, float]:
     """``(scale, score)`` of the template size near one of ``sizes`` that
-    matches ``screen`` best."""
+    matches ``screen`` best. ``floor``: lower scores don't matter, and may
+    come out as it (quicker, with the Rust search)."""
     area, _, _ = _crop(screen, region)
+    search = native.Image(area) if floor is not None and native.LIBRARY is not None else None
 
     def score(scale: float) -> float:
-        return _score(area, _resized(template, scale))
+        small = _resized(template, scale)
+        return _score(area, small) if search is None else _native_score(search, area, None, small, floor)
 
     candidates = sorted({round(size + 0.01 * i, 2) for size in sizes for i in range(-3, 4)})
     # matchTemplate lets go of the GIL: the sizes are tried side by side.
@@ -421,7 +445,8 @@ class Vision:
             learned = cached != 1.0 and tname not in self.fixed_scales
             if not found and self.adaptive and self.window_scale != 1.0 and (
                     relook or tname not in self.scales
-                    or (learned and self._ready(tname, self._near_size(screen, image, region, [cached])[0]))):
+                    or (learned and self._ready(
+                        tname, at_learned := self._near_size(screen, image, region, threshold, [cached])[0]))):
                 sizes, near = None, 0.0
                 if relook:
                     # One look at the window size, between rests.
@@ -430,7 +455,7 @@ class Vision:
                             sizes = [1.0, self.window_scale]
                         else:
                             # ... or at any other size (caught popping in, on a phone).
-                            near, size = self._near_size(screen, image, region)
+                            near, size = self._near_size(screen, image, region, threshold)
                             if near >= threshold - ADAPTIVE_NEAR:
                                 sizes = [size]
                             else:
@@ -441,14 +466,16 @@ class Vision:
                     # them out before the fine search. (Some screens, phones among
                     # them, draw windows a little off these sizes: close to one is
                     # worth the search, around the size that came closest.)
-                    near, size = self._near_size(screen, image, region)
+                    near, size = self._near_size(screen, image, region, threshold)
                     if near >= threshold - ADAPTIVE_NEAR and (
                             self._ready(tname, near) or self._there_now(screen, image, tname, threshold, region)):
                         sizes = [size]
                     elif learned and near < threshold - ADAPTIVE_NEAR:
+                        if native.LIBRARY is not None:  # (near may be higher than it came: _near_size)
+                            near = min(near, at_learned)
                         self._rest[tname] = (ADAPTIVE_REST, near)
                 if sizes:
-                    scale, score = best_scale(screen, image, sizes, region)
+                    scale, score = best_scale(screen, image, sizes, region, threshold - 0.01)
                     if score >= threshold:
                         self.scales[tname] = scale
                         found = match_template(screen, _resized(image, scale), threshold, region, tname)
@@ -458,26 +485,44 @@ class Vision:
             matches.extend(found)
         return sorted(matches, key=lambda m: -m.score)
 
-    def _near_size(self, screen: np.ndarray, image: np.ndarray, region: Rect | None,
+    def _near_size(self, screen: np.ndarray, image: np.ndarray, region: Rect | None, threshold: float,
                    sizes: list[float] | None = None) -> tuple[float, float]:
         """``(score, size)``: the window size (or one of ``sizes``) at which
         ``image`` comes closest to matching, from a half-size copy of
-        ``screen`` (made once per screenshot)."""
+        ``screen`` (made once per screenshot). The best of several sizes
+        may come out higher than it is when it's too far below ``threshold``
+        to be worth a search."""
         sizes = sizes or self.window_sizes()
         if self._half is None or self._half[0] is not screen:
             half = cv2.resize(screen, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
             grey = cv2.cvtColor(half, cv2.COLOR_BGR2GRAY) if half.ndim == 3 and half.shape[2] == 3 else half
             self._half = (screen, half, grey)
-        half, grey = self._half[1], self._half[2]
+        _, half, grey = self._half
         part = region and Rect(region.x // 2, region.y // 2, region.w // 2, region.h // 2)
         # In grey (a third of the work) when the picture has the contrast for it. Grey can
         # score a little under colour (by 0.067 at most over every picture on every phone
         # screenshot, 17 Nov 2026): it gets GREY_DROP back, so nothing near is ruled out.
         tgrey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 and image.shape[2] == 3 else None
         if tgrey is not None and grey is not half and float(tgrey.std()) >= GREY_MIN_CONTRAST:
-            score, size = max((_score(grey, _resized(tgrey, size / 2), part), size) for size in sizes)
+            score, size = self._closest(grey, tgrey, sizes, part, threshold - GREY_DROP)
             return min(score + GREY_DROP, 1.0), size
-        return max((_score(half, _resized(image, size / 2), part), size) for size in sizes)
+        return self._closest(half, image, sizes, part, threshold)
+
+    def _closest(self, half: np.ndarray, image: np.ndarray, sizes: list[float], part: Rect | None,
+                 threshold: float) -> tuple[float, float]:
+        """``(score, size)`` of the best of ``sizes`` on the half-size screen ``half``."""
+        # (One size, the learned one: _ready looks at how much its score rose, however low it is.)
+        search = native.search(half) if len(sizes) > 1 else None
+        if search is None:
+            return max((_score(half, _resized(image, size / 2), part), size) for size in sizes)
+        area, _, _ = _crop(half, part)
+        # find_all makes nothing of a score lower than ADAPTIVE_NEAR below the threshold.
+        best = (threshold - ADAPTIVE_NEAR - ADAPTIVE_NEARER, sizes[0])
+        for size in sizes:
+            score = _native_score(search, area, part, _resized(image, size / 2), best[0])
+            if score > best[0]:
+                best = (score, size)
+        return best
 
     def window_sizes(self) -> list[float]:
         """Sizes a window's picture may show at: the HUD's, the window size,
