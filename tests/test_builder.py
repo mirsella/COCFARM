@@ -364,10 +364,13 @@ class Shore:
         self.map = cv2.resize(rng.integers(30, 130, (120, 200, 3), np.uint8), (2000, 1300), interpolation=cv2.INTER_CUBIC)
         self.collect, self.close = (library.get(name)[0][1] for name in (T.BB_CART_COLLECT, T.CLOSE))
         self.cart = dict(library.get(T.BB_CART_WORLD))[cart_picture]
+        if cart_picture != T.BB_CART_WORLD:  # smaller than its picture, with snow falling over it
+            self.cart = cv2.resize(self.cart, None, fx=0.86, fy=0.86, interpolation=cv2.INTER_AREA)
+            cv2.circle(self.cart, (45, 12), 5, (235, 235, 235), -1)
         self._put(self.map, self.cart, 1050, 150)
         self._put(self.map, library.get(T.BB_COLLECT_ELIXIR)[0][1], *COLLECTOR)
         self.start = self.x, self.y = 150, 500
-        self.filled, self.window, self.collected = cart_picture == T.BB_CART_WORLD, False, 0
+        self.filled, self.window, self.opened, self.collected = cart_picture == T.BB_CART_WORLD, False, 0, 0
 
     @staticmethod
     def _put(on, picture, x, y):
@@ -390,7 +393,7 @@ class Shore:
             elif y < 150:
                 self.window = False
         elif abs(x + self.x - 1090) < 45 and abs(y + self.y - 180) < 40:
-            self.window = True
+            self.window, self.opened = True, self.opened + 1
 
     def swipe(self, x1, y1, x2, y2, ms=300):
         assert not self.window
@@ -408,5 +411,5 @@ def test_a_phone_looks_for_the_elixir_cart_by_the_dock_and_comes_back(picture):
     assert builder._cart_tags(game, game.refresh(), builder.CART_AREA)  # the collector's
     full = picture == T.BB_CART_WORLD
     assert builder.collect_elixir_cart(game) is full
-    assert shore.collected == full and not shore.window
+    assert shore.opened == 1 and shore.collected == full and not shore.window
     assert abs(shore.x - shore.start[0]) <= VIEW_NEAR and abs(shore.y - shore.start[1]) <= VIEW_NEAR

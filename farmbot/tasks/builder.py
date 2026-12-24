@@ -731,8 +731,8 @@ def _empty_cart(game: Game, point: tuple[int, int], screen: np.ndarray | None = 
     return collected
 
 
-CART_SIZES = (1.0, 0.94, 1.07)  # of its pictures, taken on a phone with the view zoomed out
-CART_THRESHOLD = 0.85
+CART_SIZES = (1.0, 0.86, 0.94, 1.07)  # of its pictures, taken on a phone with the view zoomed out
+CART_THRESHOLD = 0.7  # (snow falling over it takes it down to 0.79; nothing else on 80 screens got past 0.4)
 CART_DRAGS = 3
 
 
