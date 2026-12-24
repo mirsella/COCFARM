@@ -19,13 +19,16 @@ picture matched: an earned star is white, the rest grey, brown or olive.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
+from farmbot import redact
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
+from farmbot.text import fraction_by_digits
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +44,10 @@ EARNED_GREY = 40  # ...and this colourless (HSV saturation, 0-255)
 MIDDLE = 3  # px around a star's centre read for its colour
 STARS = 5  # the strip's stars: fewer seen is a strip half covered (by a window, say): not read
 BATTLE_STARS = 3  # a battle wins this many stars at most
+# The builder base's strip, a star and "0/9", from its Battle button's centre.
+COUNT = (-80, -105, 160, 52)
+COUNTED = re.compile(r"(\d{1,2})\s*/\s*(\d{1,2})")
+BUILDER_STARS = range(3, 31)  # a day's stars there, by the builder hall
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,16 @@ def _middle(screen: np.ndarray, x: int, y: int) -> tuple[float, float]:
     return float(hsv[1]), float(hsv[2])
 
 
+def _strip(game: Game) -> Rect | None:
+    """Where the home village's strip may be (the Battle button in sight)."""
+    battle = game.find(T.BATTLE)
+    if battle is None:
+        return None
+    w, h = game.size
+    left, top = max(battle.x + AREA[0], 0), max(battle.y + AREA[1], 0)
+    return Rect(left, top, min(AREA[2], w - left), min(AREA[3], h - top))
+
+
 def read(game: Game) -> Stars | None:
     """The Star Bonus strip's stars on the home village, or None when no
     strip shows (the day's bonus already received, or the Battle button
@@ -77,14 +94,11 @@ def read(game: Game) -> Stars | None:
     battle = game.find(T.BATTLE)
     if battle is None:
         return None
-    w, h = game.size
     if game.has(T.STAR_BONUS_DONE):
         left, top = max(battle.x + BUTTON[0], 0), max(battle.y + BUTTON[1], 0)
         if game.find(T.STAR_BONUS_DONE, region=Rect(left, top, BUTTON[2], BUTTON[3])) is not None:
             return Stars(STARS, STARS)  # the day's bonus received
-    left, top = max(battle.x + AREA[0], 0), max(battle.y + AREA[1], 0)
-    area = Rect(left, top, min(AREA[2], w - left), min(AREA[3], h - top))
-    found = sorted(game.find_all(T.STAR_BONUS, region=area), key=lambda m: -m.score)
+    found = sorted(game.find_all(T.STAR_BONUS, region=_strip(game)), key=lambda m: -m.score)
     stars = []
     for m in found:
         if all(abs(m.x - s.x) > SAME_STAR or abs(m.y - s.y) > SAME_STAR for s in stars):
@@ -107,3 +121,37 @@ def wanted(game: Game) -> Stars | None:
     """The strip's stars when the day's bonus still has some to earn, else None."""
     stars = read(game)
     return stars if stars is not None and not stars.done else None
+
+
+def read_builder(game: Game) -> Stars | None:
+    """The builder base's Star Bonus ("0/9" above its Battle button), or None
+    when it can't be read. Once it's received the strip goes until the next one."""
+    battle = game.find(T.BB_BATTLE)
+    if battle is None:
+        return None
+    w, h = game.size
+    left, top = max(battle.x + COUNT[0], 0), max(battle.y + COUNT[1], 0)
+    part = game._current()[top:min(top + COUNT[3], h), left:min(left + COUNT[2], w)]
+    counted = fraction_by_digits(part, game.vision.font)
+    if counted and counted[1] in BUILDER_STARS:
+        return Stars(*counted)
+    lines = redact.read_text(part, 2.0)
+    if lines is None:
+        return None
+    for _, text in lines:
+        counted = COUNTED.search(text.replace("O", "0").replace("o", "0"))
+        if counted and int(counted[2]) in BUILDER_STARS and int(counted[1]) <= int(counted[2]):
+            return Stars(int(counted[1]), int(counted[2]))
+    return None if lines else Stars(1, 1)  # (nothing written there: received)
+
+
+def left(game: Game, where: str) -> int | None:
+    """How many stars the day's bonus still wants in village ``where`` ("home"
+    or "builder"), or None when that can't be told from this screen."""
+    if game.find(T.BATTLE if where == "home" else T.BB_BATTLE) is None:
+        return None
+    stars = read(game) if where == "home" else read_builder(game)
+    if stars is not None:
+        return stars.total - stars.earned
+    # Home, no star at all: received, on versions of the game whose strip goes then. Some: not all of them read.
+    return 0 if where == "home" and game.find(T.STAR_BONUS, region=_strip(game)) is None else None

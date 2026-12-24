@@ -704,6 +704,18 @@ def test_stop_mid_build_ends_it_and_says_so(_ocr, _window, caplog, monkeypatch):
     assert "half built" in caplog.text and _window == [game]
 
 
+def test_a_phone_taken_mid_build_ends_it(_ocr, _window, monkeypatch):
+    """Whatever shows now isn't My Army: nothing is put back there."""
+    from farmbot.game import GameLeft
+
+    game = _Building({"troop": [("archer", 1)]})
+    _ocr.append(game)
+    monkeypatch.setattr(B, "_fill_row", lambda *a, **k: (_ for _ in ()).throw(GameLeft("another screen")))
+    monkeypatch.setattr(B, "_put_back", lambda *a: pytest.fail("tapped on somebody's screen"))
+    with pytest.raises(GameLeft):
+        B.build_army(game, [{"id": DRAGON, "count": 3}])
+
+
 def test_nothing_buildable_leaves_my_army_alone(_ocr, _window):
     game = _Building({"troop": [("archer", 1)]}, columns=HEROES)
     _ocr.append(game)
@@ -876,3 +888,142 @@ def test_the_cards_size_is_the_largest_in_any_row():
     screen[170:195, 10:90] = (200, 120, 60)  # (a spell card seen only at its top)
     bands = {"troop": Rect(0, 0, 400, 136), "spell": Rect(0, 150, 400, 136)}
     assert A.card_size(screen, bands) == 80
+
+
+def test_past_a_wide_stretch_of_bare_panel_there_are_no_cards():
+    """A phone's troop row: the band reaches over the window's frame at the
+    row's end, which was taken for more cards in the bare panel before it."""
+    screen = np.zeros((175, 857, 3), np.uint8)
+    screen[:] = A.PANEL_BGR
+    for x in (12, 126, 240):
+        screen[19:125, x:x + 106] = (200, 120, 60)
+    screen[:, 800:] = (90, 160, 60)
+    assert [card.x for card, _, _ in A._cards_in(screen, Rect(0, 0, 857, 175))] == [12, 126, 240]
+
+
+def test_a_row_with_an_unknown_unit_is_replaced_when_forced(_ocr, _window):
+    """A challenge's unit the bot has no picture for doesn't keep the player's own army away."""
+    wanted = [{"id": DRAGON, "count": 3}, {"id": RAGE, "count": 2}]
+    noise = np.random.default_rng(1).integers(0, 255, (100, 100, 3), np.uint8)
+    for force, result in ((False, (None, None)), (True, (True, SPACE))):
+        game = _Building({"troop": [("archer", 1)], "spell": [("rage_spell", 2)]})
+        plain = game.refresh
+
+        def refresh(game=game, plain=plain):
+            screen = plain()
+            if game.army["troop"] == [["archer", 1]] and game.picker is None and game.asking is None:
+                _card(screen, noise, 520, 322)  # (the unit there: one with no picture)
+                game.screen = screen
+            return screen
+
+        game.refresh = refresh
+        _ocr.append(game)
+        assert B.build_army(game, wanted, force=force) == result
+        assert game.army["troop"] == ([["dragon", 3]] if force else [["archer", 1]])
+        assert game.army["spell"] == [["rage_spell", 2]]
+
+
+def test_a_pickers_panel_is_found_whole_when_it_covers_rows():
+    """On a phone the troops' picker opens over the spells' row."""
+    screen = np.full((773, 1718, 3), 120, np.uint8)
+    panel = Rect(114, 409, 1491, 346)
+    screen[panel.y:panel.y + panel.h, panel.x:panel.x + panel.w] = PANEL_BGR
+    assert B._panel(screen, 554) == panel
+    assert B._panel(screen, 380) == panel
+
+
+def test_picker_cards_joined_by_a_rough_pictures_noise_are_still_two_cards():
+    """Over Wi-Fi the dark gap between the picker's two rows came out brighter
+    than the panel, and no card was found on the whole page."""
+    screen = _screen()
+    screen[PANEL.y:PANEL.y + PANEL.h, PANEL.x:PANEL.x + PANEL.w] = PANEL_BGR
+    screen[660:890, 45:140] = (85, 85, 85)
+    _card(screen, "electro_dragon", 40, 657, PICK)
+    _card(screen, "yeti", 40, 776, PICK)
+    ids = A.picture_ids()
+    cards = B._picker_cards(screen, PANEL, "troop", A._pictures(TEMPLATES))
+    assert [c.unit for c in cards] == [ids["electro_dragon"], ids["yeti"]]
+
+
+class _PushedUp(_Building):
+    """A phone: the spells' and siege machines' pickers push the window up,
+    its X off the screen; a tap on the dimmed part closes them."""
+
+    UP = 240
+
+    @property
+    def lines(self):
+        return [] if self.pushed else super().lines
+
+    @property
+    def pushed(self):
+        return self.picker in ("spell", "siege")
+
+    def refresh(self):
+        screen = super().refresh()
+        if self.pushed:
+            screen[:PANEL.y - self.UP] = screen[self.UP:PANEL.y].copy()
+            used = dict(zip(("spell", "siege"), [t for _, t in self._labels()[3:5]]))[self.picker]
+            _glyphs(screen, 551 if self.picker == "spell" else 918, 444 - self.UP, used)
+        return screen
+
+    def tap(self, x, y, jitter=0):
+        if self.pushed and y < PANEL.y:
+            self.taps.append((x, y))
+            if y < 440 - self.UP:  # (over the picked row, still lit: nothing)
+                self.picker = None
+            return
+        super().tap(x, y, jitter)
+
+
+def test_a_picker_that_pushes_the_window_up_is_closed_without_its_x(_ocr, _window, caplog):
+    game = _PushedUp({"troop": [("archer", 1)]})
+    game.drop = 1  # (a tap lost: seen on the label, though it moved up)
+    _ocr.append(game)
+    wanted = [{"id": RAGE, "count": 2}, {"id": SKY_WAGON, "count": 1}]
+    with caplog.at_level(logging.INFO, logger="farmbot.tasks.army_build"):
+        assert B.build_army(game, [{"id": ARCHER, "count": 1}] + wanted) == (True, SPACE)
+    assert game.army == {"troop": [["archer", 1]], "spell": [["rage_spell", 2]], "siege": [["sky_wagon", 1]]}
+    assert "didn't take; tapping again" in caplog.text
+    assert game.picker is None and game.window
+
+
+def test_a_card_with_room_beside_it_isnt_cut_off_by_the_rows_end():
+    """A rough picture makes a card a few px taller than it's wide, and the
+    only spell's card then looked cut off: the swipe to see the rest of it
+    opened the spells' picker."""
+    screen = np.full((300, 700, 3), A.PANEL_BGR, np.uint8)
+    band = Rect(10, 50, 600, 150)
+    _card(screen, "rage_spell", 20, 60, 106)
+    screen[166:172, 20:126] = FRAME
+    assert [(shown, cut) for _, shown, cut in A._cards_in(screen, band)] == [(112, False)]
+    screen[:, 85:] = A.PANEL_BGR  # (as cut off, with the band's end right after it)
+    assert [cut for *_, cut in A._cards_in(screen, Rect(10, 50, 80, 150))] == [True]
+
+
+def test_the_village_beside_an_empty_row_isnt_taken_for_cards():
+    """On a wide phone a row's band reaches past the window: with no troops in
+    the row, the village there gave every row's cards a wrong size."""
+    screen = np.full((400, 900, 3), A.PANEL_BGR, np.uint8)
+    screen[20:170, 830:] = (60, 160, 90)
+    _card(screen, "rage_spell", 20, 210, 106)
+    bands = {"troop": Rect(5, 10, 890, 175), "spell": Rect(5, 200, 500, 175)}
+    assert A.card_size(screen, bands) == 106
+    assert A._cards_in(screen, bands["troop"], 106) == []
+
+
+def test_an_army_misread_once_is_looked_at_again_and_kept(_ocr, _window, monkeypatch, caplog):
+    game = _Building({"troop": [("archer", 1)]})
+    _ocr.append(game)
+    read, looks = A.read_army, []
+
+    def misread(*args, **kwargs):
+        looks.append(1)
+        if len(looks) == 2:  # (the look at what was built)
+            raise A.ArmyReadError("the troop row reads 2820 used, its label says 300")
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(A, "read_army", misread)
+    with caplog.at_level(logging.INFO, logger="farmbot.tasks.army_build"):
+        assert B.build_army(game, [{"id": ARCHER, "count": 1}, {"id": RAGE, "count": 1}]) == (True, SPACE)
+    assert len(looks) == 3 and "putting the old army back" not in caplog.text

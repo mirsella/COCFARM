@@ -349,6 +349,7 @@ class Vision:
         # and template name -> the size it matched at.
         self.adaptive = adaptive
         self.window_scale = 1.0
+        self.building_size: float | None = None  # a base's buildings against their pictures (farmbot/buildings.py), once known
         self.scales: dict[str, float] = {}
         self.fixed_scales: set[str] = set()  # set in the config: never second-guessed
         # template name -> (near misses left before its next fine size search, how near the failed one was)
@@ -415,7 +416,12 @@ class Vision:
             # 860 x 672 screen, popping in) mustn't lock that size in. Looked at
             # again now and then (each look costs a match).
             relook = self.scales.get(tname) == 1.0 and tname not in self.fixed_scales
-            if not found and self.adaptive and (tname not in self.scales or relook) and self.window_scale != 1.0:
+            # Nor may a size learned as a window popped in (Find Now! at 1.06x, drawn at 1.10x
+            # once open): it's measured again when the picture comes nearer at it, and now and then.
+            learned = cached != 1.0 and tname not in self.fixed_scales
+            if not found and self.adaptive and self.window_scale != 1.0 and (
+                    relook or tname not in self.scales
+                    or (learned and self._ready(tname, self._near_size(screen, image, region, [cached])[0]))):
                 sizes, near = None, 0.0
                 if relook:
                     # One look at the window size, between rests.
@@ -423,7 +429,12 @@ class Vision:
                         if match_template(screen, _resized(image, self.window_scale), threshold - ADAPTIVE_NEAR, region):
                             sizes = [1.0, self.window_scale]
                         else:
-                            self._rest[tname] = (ADAPTIVE_REST, 0.0)
+                            # ... or at any other size (caught popping in, on a phone).
+                            near, size = self._near_size(screen, image, region)
+                            if near >= threshold - ADAPTIVE_NEAR:
+                                sizes = [size]
+                            else:
+                                self._rest[tname] = (ADAPTIVE_REST, 0.0)
                 else:
                     # Most misses are buttons that simply aren't on screen: a quick
                     # look at each likely size, on a half-size screenshot, rules
@@ -434,6 +445,8 @@ class Vision:
                     if near >= threshold - ADAPTIVE_NEAR and (
                             self._ready(tname, near) or self._there_now(screen, image, tname, threshold, region)):
                         sizes = [size]
+                    elif learned and near < threshold - ADAPTIVE_NEAR:
+                        self._rest[tname] = (ADAPTIVE_REST, near)
                 if sizes:
                     scale, score = best_scale(screen, image, sizes, region)
                     if score >= threshold:
@@ -445,10 +458,12 @@ class Vision:
             matches.extend(found)
         return sorted(matches, key=lambda m: -m.score)
 
-    def _near_size(self, screen: np.ndarray, image: np.ndarray, region: Rect | None) -> tuple[float, float]:
-        """``(score, size)``: the window size at which ``image`` comes
-        closest to matching, from a half-size copy of ``screen`` (made once
-        per screenshot)."""
+    def _near_size(self, screen: np.ndarray, image: np.ndarray, region: Rect | None,
+                   sizes: list[float] | None = None) -> tuple[float, float]:
+        """``(score, size)``: the window size (or one of ``sizes``) at which
+        ``image`` comes closest to matching, from a half-size copy of
+        ``screen`` (made once per screenshot)."""
+        sizes = sizes or self.window_sizes()
         if self._half is None or self._half[0] is not screen:
             half = cv2.resize(screen, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
             grey = cv2.cvtColor(half, cv2.COLOR_BGR2GRAY) if half.ndim == 3 and half.shape[2] == 3 else half
@@ -460,9 +475,9 @@ class Vision:
         # screenshot, 17 Nov 2026): it gets GREY_DROP back, so nothing near is ruled out.
         tgrey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 and image.shape[2] == 3 else None
         if tgrey is not None and grey is not half and float(tgrey.std()) >= GREY_MIN_CONTRAST:
-            score, size = max((_score(grey, _resized(tgrey, size / 2), part), size) for size in self.window_sizes())
+            score, size = max((_score(grey, _resized(tgrey, size / 2), part), size) for size in sizes)
             return min(score + GREY_DROP, 1.0), size
-        return max((_score(half, _resized(image, size / 2), part), size) for size in self.window_sizes())
+        return max((_score(half, _resized(image, size / 2), part), size) for size in sizes)
 
     def window_sizes(self) -> list[float]:
         """Sizes a window's picture may show at: the HUD's, the window size,

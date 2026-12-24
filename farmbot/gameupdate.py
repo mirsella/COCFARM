@@ -23,6 +23,7 @@ import re
 import unicodedata
 from typing import TYPE_CHECKING
 
+from farmbot import hud
 from farmbot.geometry import Rect
 
 if TYPE_CHECKING:
@@ -161,8 +162,8 @@ def update(game: Game, button: Rect, package: str | None = None) -> bool:
     package = package or _foreground(device) or GAME
     if package == STORE:
         package = GAME
-    if getattr(device, "shell", None) is None:
-        # A phone (the Android app): its bot only ever touches the game, so the
+    if hud.on_phone(game):
+        # A phone: its bot only ever touches the game, so the
         # Play Store is the player's to use. It stops and says so.
         from farmbot.device import GameNeedsUpdate
 

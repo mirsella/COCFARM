@@ -262,6 +262,8 @@ PICTURES: list[Picture] = [
             "(below its health bar).", "Builder base"),
     Picture(T.BB_HERO_COPTER, "Battle Copter card", "Builder battle, bottom left: the Battle Copter's hero card "
             "(below its health bar).", "Builder base"),
+    Picture(T.BB_PEKKA, "Power P.E.K.K.A. card", "Builder battle, bottom: the Power P.E.K.K.A.'s troop card "
+            "(below its health bar).", "Builder base"),
     Picture(T.BB_SPEED, "1x speed", "Builder battle, right side: the green \"1x\" button.", "Builder base"),
     Picture(T.BB_COLLECT_GOLD, "Builder gold bubble", "Builder base: the gold bar bubble over a full gold mine.",
             "Builder base"),

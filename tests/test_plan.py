@@ -536,6 +536,39 @@ def test_buildings_are_found_once_each_and_only_with_a_picture(tmp_path):
     assert buildings.find(Vision(TemplateLibrary(str(tmp_path))), screen, "buildings/clan_castle") == []
 
 
+def test_a_building_brought_down_isnt_taken_for_the_one_beside_it(tmp_path):
+    # Some bases stand their Air Defenses in a line, closer than the part looked at.
+    from farmbot import buildings
+    from farmbot.vision import TemplateLibrary, Vision
+    folder = tmp_path / "buildings" / "air_defense"
+    folder.mkdir(parents=True)
+    picture = np.random.default_rng(0).integers(0, 255, (38, 42, 3), np.uint8)
+    cv2.imwrite(str(folder / "one.png"), picture)
+    vision = Vision(TemplateLibrary(str(tmp_path)))
+    screen = np.full((720, 1280, 3), 90, np.uint8)
+    screen[381:419, 679:721] = picture  # the one at (700, 400) stands, the one at (735, 375) is down
+    assert buildings.likeness_at(vision, screen, "buildings/air_defense", (700, 400)) > 0.9
+    assert buildings.likeness_at(vision, screen, "buildings/air_defense", (735, 375)) < attack.ZAP_STANDS
+
+
+def test_a_lone_air_defense_stands_whatever_size_its_drawn_at(tmp_path):
+    from farmbot import buildings
+    from farmbot.vision import TemplateLibrary, Vision
+    folder = tmp_path / "buildings" / "air_defense"
+    folder.mkdir(parents=True)
+    picture = cv2.resize(np.random.default_rng(0).integers(0, 255, (10, 11, 3), np.uint8), (42, 38))
+    cv2.imwrite(str(folder / "one.png"), picture)
+    vision = Vision(TemplateLibrary(str(tmp_path)))
+    screen = np.full((1080, 2400, 3), 90, np.uint8)
+    drawn = cv2.resize(picture, None, fx=1.38, fy=1.38)
+    h, w = drawn.shape[:2]
+    screen[400:400 + h, 700:700 + w] = drawn
+    place = (700 + w // 2, 400 + h // 2)
+    assert buildings.air_defenses(vision, screen) and vision.building_size is None  # (one alone doesn't tell the size)
+    assert buildings.likeness_at(vision, screen, "buildings/air_defense", place) > 0.9
+    assert buildings.likeness_at(vision, screen, "buildings/air_defense", (1500, 600)) < attack.ZAP_STANDS
+
+
 def test_turned_air_defenses_are_found_at_their_own_likeness():
     # Their launchers turn: none of the four passes the usual 0.8, all four
     # pass 0.65 (with the pictures in templates/), and nothing else does.
@@ -546,6 +579,49 @@ def test_turned_air_defenses_are_found_at_their_own_likeness():
     assert buildings.find(vision, screen, "buildings/air_defense") == []
     found = buildings.find(vision, screen, "buildings/air_defense", buildings.AIR_DEFENSE_LIKENESS)
     assert sorted(found) == [(355, 382), (478, 255), (568, 559), (770, 424)]
+
+
+
+def test_air_defenses_no_picture_fits_are_found_by_the_look_of_another(tmp_path):
+    # The picture fits one of the base's Air Defenses; the other two look like that one, not like the picture.
+    from farmbot import buildings
+    from farmbot.vision import TemplateLibrary, Vision
+    random = np.random.default_rng(0)
+
+    def look():
+        art = cv2.GaussianBlur(random.standard_normal((38, 42, 3)), (0, 0), 1.2)
+        return (art - art.mean()) / art.std()
+
+    def drawn(art):
+        return np.clip(128 + 40 * art, 0, 255).astype(np.uint8)
+
+    picture = look()
+    fits = 0.75 * picture + 0.66 * look()
+    folder = tmp_path / "buildings" / "air_defense"
+    folder.mkdir(parents=True)
+    cv2.imwrite(str(folder / "one.png"), drawn(picture))
+    screen = np.full((720, 1280, 3), 90, np.uint8)
+    places = [(400, 300), (700, 200), (900, 500)]
+    for x, y in places:
+        screen[y - 19:y + 19, x - 21:x + 21] = drawn(fits if (x, y) == places[0] else 0.8 * fits + 0.6 * look())
+    vision = Vision(TemplateLibrary(str(tmp_path)))
+    assert buildings.find(vision, screen, "buildings/air_defense", buildings.AIR_DEFENSE_LIKENESS) == places[:1]
+    found = sorted(buildings.air_defenses(vision, screen))
+    assert len(found) == 3 and all(math.dist(a, b) <= 3 for a, b in zip(found, places)), found
+
+
+def test_what_half_the_base_looks_like_is_no_air_defense(tmp_path):
+    # A picture that fits a piece of wall: every other piece looks like it.
+    from farmbot import buildings
+    from farmbot.vision import TemplateLibrary, Vision
+    piece = np.random.default_rng(0).integers(0, 255, (38, 42, 3), np.uint8)
+    screen = np.full((720, 1280, 3), 90, np.uint8)
+    for n in range(buildings.ALIKE_MOST + 1):
+        screen[300:338, 60 + 100 * n:102 + 100 * n] = piece
+    folder = tmp_path / "buildings" / "air_defense"
+    folder.mkdir(parents=True)
+    cv2.imwrite(str(folder / "one.png"), piece)
+    assert buildings.air_defenses(Vision(TemplateLibrary(str(tmp_path))), screen) == []
 
 
 def side_middle(line, side):

@@ -52,9 +52,10 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 CONSOLE_TEXT = {"encoding": "oem" if os.name == "nt" else "utf-8", "errors": "replace"}
 
 
-def _run(cmd: list[str]) -> bytes:
+def _run(cmd: list[str], timeout: float = 30) -> bytes:
     try:
-        result = subprocess.run(cmd, capture_output=True, timeout=30, check=False, creationflags=NO_WINDOW)
+        result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=False,
+                                creationflags=NO_WINDOW)
     except FileNotFoundError as exc:
         raise DeviceError(f"adb not found: {cmd[0]!r}. Install Android platform-tools.") from exc
     except subprocess.TimeoutExpired as exc:

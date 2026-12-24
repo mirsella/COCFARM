@@ -1138,6 +1138,10 @@ def test_bot_stops_once_every_chosen_storage_is_full(make_game):
     bot.run()  # returns instead of farming forever
     assert bot.storage_full and bot.attacks == 0
     assert "Stopped: storage full (gold)" in statuses
+    cfg.bot.stop_when_full, cfg.bot.stop_when_any = ["gold", "elixir"], True
+    statuses.clear()
+    Bot(game, cfg, on_status=statuses.append).run()
+    assert "Stopped: storage full (gold)" in statuses  # (elixir isn't)
 
 
 @pytest.mark.parametrize("mode", ["home", "auto"])
@@ -2871,7 +2875,7 @@ def _cart_bot(make_game, monkeypatch, elixir, since, calls):
     cfg.builder.cart_every_min = cfg.builder.cart_every_max = 5
     bot = Bot(game, cfg)
     bot.read_resources = lambda *a: Loot(0, elixir, 0)
-    bot._since_cart = since
+    bot._since_cart, bot._cart_due = since, 5
     monkeypatch.setattr(builder_tasks, "collect_elixir_cart",
                         lambda g, full_only=False: calls.append(full_only) or full_only)
     return bot
@@ -2896,6 +2900,15 @@ def test_the_elixir_cart_is_emptied_on_its_turn_full_or_not(make_game, monkeypat
     bot = _cart_bot(make_game, monkeypatch, 1_000_000, 5, calls)
     bot._elixir_cart()
     assert calls == [False] and bot._since_cart == 0
+
+
+def test_the_elixir_cart_is_emptied_at_a_runs_first_visit(make_game, monkeypatch):
+    calls = []
+    bot = _cart_bot(make_game, monkeypatch, 1_000_000, 0, calls)
+    bot._cart_due = None
+    bot._elixir_cart()
+    bot._elixir_cart()
+    assert calls == [False, True]  # then in its turn, or full
 
 
 def test_loot_taken_never_counts_more_left_than_scouting_saw():

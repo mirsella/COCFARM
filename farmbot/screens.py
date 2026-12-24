@@ -11,6 +11,8 @@ from __future__ import annotations
 import enum
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import cv2
 import numpy as np
@@ -244,6 +246,31 @@ def _full_check(game: Game) -> Screen:
     if any(_seen(game, name) for name in CAPITAL_EXITS):
         return Screen.CAPITAL
     return Screen.UNKNOWN
+
+
+@contextmanager
+def battling(game: Game) -> Iterator[None]:
+    """While a battle is fought: a phone somebody touched meanwhile goes on with it if it still shows."""
+
+    def shows(picture: np.ndarray) -> bool:
+        kept = game.raw, game.screen, game._has
+        game.raw, game._has = picture, {}
+        game._rescale()
+        try:
+            # (Not its result: the troops still to go in would be tapped onto Return Home, then the village.)
+            return _full_check(game) in (Screen.BATTLE, Screen.REWARD)
+        finally:  # (the step that was waiting has its own picture back)
+            game.raw, game.screen, game._has = kept
+
+    device = getattr(game, "device", None)  # (a stand-in game may have none)
+    if device is None:
+        yield
+        return
+    device.battle_shows = shows
+    try:
+        yield
+    finally:
+        device.battle_shows = None
 
 
 class StuckError(RuntimeError):

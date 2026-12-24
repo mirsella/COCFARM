@@ -12,11 +12,14 @@ plays as it would without it.
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from farmbot.geometry import Point
+from farmbot.game import T
+from farmbot.geometry import Point, Rect
+from farmbot.vision import _resized, match_template
 
 if TYPE_CHECKING:
     from farmbot.vision import Vision
@@ -29,19 +32,101 @@ LIKENESS = 0.8  # a building's picture against the base: lower, and other buildi
 # other building passing (250 kept bases); at 0.6 wall corners pass.
 AIR_DEFENSE_LIKENESS = 0.65
 APART = 0.6  # matches nearer than this share of the picture's size are the same building
+# How large a base is drawn, zoomed all the way out, against the PC's window the pictures
+# were cut from: 1.38x on a 2400 x 1080 phone. A picture fits within about 0.07 of its size.
+SIZES = (1.38, 1.26, 1.5, 1.14)
+SIZE_SURE = 2  # buildings found at a size before it's kept for this screen
+# An Air Defense found is itself looked for on the rest of the base: only its middle (px left, up, right and
+# down at its pictures' own size), as walls behind it make up much of the rest. On 6 phone bases they fit each
+# other from 0.56 up, and nothing else above 0.54.
+MIDDLE = (13, 13, 13, 9)
+ALIKE = 0.6
+ALIKE_MOST = 8  # places; more, and it's a piece of wall or a tree (a base has four Air Defenses)
+SAME_PLACE = 25  # px (likewise): nearer than this, it's the one already found
 
 
-def find(vision: Vision, screen: np.ndarray, name: str, threshold: float = LIKENESS) -> list[Point]:
-    """Where the building ``name`` (a picture folder) stands on ``screen``,
-    one point per building, best match first. [] if none, or no picture."""
-    if screen is None or not vision.library.has(name):
-        return []
+def _at(vision: Vision, screen: np.ndarray, name: str, threshold: float, size: float,
+        region: Rect | None = None) -> list[tuple[float, Point]]:
+    """The likeness and place of each building ``name`` drawn at ``size``, best first."""
+    if size == 1.0:
+        matches = vision.find_all(screen, name, threshold, region)
+    else:
+        matches = [m for tname, image in vision.library.get(name)
+                   for m in match_template(screen, _resized(image, size), threshold, region, tname)]
     found: list[tuple[float, Point, int]] = []
-    for match in sorted(vision.find_all(screen, name, threshold), key=lambda m: -m.score):
+    for match in sorted(matches, key=lambda m: -m.score):
         reach = APART * max(match.w, match.h)
         if all(abs(match.x - x) > reach or abs(match.y - y) > reach for _, (x, y), _ in found):
             found.append((match.score, (match.x, match.y), max(match.w, match.h)))
+    return [(score, place) for score, place, _ in found]
+
+
+def _alike(screen: np.ndarray, found: list[Point], size: float, region: Rect | None) -> list[Point]:
+    """The Air Defenses ``found``, and what looks like one of them: a base's
+    own are mostly of one level, one skin and turned the same way, so they
+    fit each other more closely than any picture kept."""
+    kept, waiting = [], list(found)
+    left, up, right, down = (round(v * size) for v in MIDDLE)
+    while waiting:
+        x, y = here = waiting.pop(0)
+        if left <= x <= screen.shape[1] - right and up <= y <= screen.shape[0] - down:
+            cut = screen[y - up:y + down, x - left:x + right]
+            alike = [(m.x + left - cut.shape[1] // 2, m.y + up - cut.shape[0] // 2)
+                     for m in match_template(screen, cut, ALIKE, region)]
+            if len(alike) > ALIKE_MOST:
+                log.info("What's at %s is no Air Defense: %d places look like it", here, len(alike))
+                continue
+            waiting += [place for place in alike
+                        if all(math.dist(place, known) > SAME_PLACE * size for known in [*kept, here, *waiting])]
+        kept.append(here)
+    return kept
+
+
+def find(vision: Vision, screen: np.ndarray, name: str, threshold: float = LIKENESS,
+         region: Rect | None = None) -> list[Point]:
+    """Where the building ``name`` (a picture folder) stands on ``screen``,
+    one point per building, best match first. [] if none, or no picture. In ``region`` only, if given.
+    Looked for at the size this screen's buildings are known to be drawn at;
+    until one is known, at the pictures' own, then at each of ``SIZES``."""
+    if screen is None or not vision.library.has(name):
+        return []
+    size = vision.building_size or 1.0
+    found = _at(vision, screen, name, threshold, size, region)
+    if not found and vision.building_size is None:
+        size, found = max(((s, _at(vision, screen, name, threshold, s, region)) for s in SIZES),
+                          key=lambda tried: sum(score for score, _ in tried[1]))
+    if vision.building_size is None and len(found) >= SIZE_SURE:
+        vision.building_size = size
+        if size != 1.0:
+            log.info("Buildings are drawn at %.2fx their pictures on this screen", size)
     if found:
         log.info("Found %d %s: %s", len(found), name.split("/")[-1].replace("_", " "),
-                 ", ".join(f"{p}" for _, p, _ in found))
-    return [p for _, p, _ in found]
+                 ", ".join(f"{p}" for _, p in found))
+    return [p for _, p in found]
+
+
+def air_defenses(vision: Vision, screen: np.ndarray, region: Rect | None = None) -> list[Point]:
+    """Where the Air Defenses stand on ``screen``, as :func:`find` has it,
+    with the ones no picture fits but that look like those found."""
+    found = find(vision, screen, T.AIR_DEFENSE, AIR_DEFENSE_LIKENESS, region)
+    alike = _alike(screen, found, vision.building_size or 1.0, region)
+    if alike != found:
+        log.info("Air Defenses by the look of those found: %s", ", ".join(f"{p}" for p in alike))
+    return alike
+
+
+AROUND = 45  # px each way of a building's middle (at its pictures' own size) looked at by likeness_at
+ON_IT = 15  # px (likewise) from there that a match may lie: further off it's the next building's (some bases line them up)
+
+
+def likeness_at(vision: Vision, screen: np.ndarray, name: str, place: Point) -> float:
+    """How much what stands at ``place`` looks like the building ``name``
+    (0 to 1): a building found there that no longer does was destroyed.
+    The best of every size, while this screen's isn't known."""
+    best = 0.0
+    for size in (vision.building_size,) if vision.building_size else (1.0, *SIZES):
+        reach = round(AROUND * size)
+        box = Rect(max(0, place[0] - reach), max(0, place[1] - reach), 2 * reach, 2 * reach)
+        best = max([best, *(score for score, spot in _at(vision, screen, name, 0.0, size, box)
+                            if math.dist(spot, place) <= ON_IT * size)])
+    return best

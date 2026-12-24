@@ -2,6 +2,7 @@
 going in tanks first and Wall Breakers in groups, a Jump on the way in,
 Rage with the troops, and a Freeze, Heal or Poison a while later."""
 
+import contextlib
 import math
 from types import SimpleNamespace
 
@@ -365,14 +366,82 @@ def test_a_heroic_waits_for_a_hurt_hero(monkeypatch):
     assert cast == [heroic] and roles.spell_role(heroic, {heroic: "heroic_spell"}) == roles.HEROIC
 
 
-def test_a_lightning_with_an_air_army_goes_on_the_nearest_air_defense():
-    edges = {"ne": [(1000, 200), (1100, 260)], "sw": [(300, 600), (400, 660)]}
+def _zapping(monkeypatch, make_game, spells, takes):
+    """A Lightning card of ``spells`` and Air Defenses that take ``takes`` (place -> bolts) to go down."""
+    game, _ = make_game([np.zeros((720, 1280, 3), np.uint8)])
+    card = Card(1136, 1231, 640, 750, "spell", 120.0)
+    hit: dict = {}
+    state = {"left": spells}
+
+    def burst(game, card, spot, taps, cfg):
+        hit[spot] = hit.get(spot, 0) + taps
+        state["left"] -= taps
+
+    monkeypatch.setattr(attack, "_spell_burst", burst)
+    monkeypatch.setattr(attack, "_wait", lambda *a, **k: None)
+    monkeypatch.setattr(game, "refresh", lambda: None)
+    monkeypatch.setattr(attack.armybar, "is_spent", lambda *a: state["left"] <= 0)
+    monkeypatch.setattr(attack, "read_count", lambda *a: state["left"])
+    monkeypatch.setattr(attack.buildings, "likeness_at",
+                        lambda vision, screen, name, spot: 0.8 if hit.get(spot, 0) < takes[spot] else 0.2)
+    return game, card, hit
+
+
+def test_lightning_brings_the_air_defenses_down_one_after_the_other(make_game, monkeypatch):
+    near, mid, far, last = (950, 300), (700, 400), (450, 520), (300, 600)
+    game, card, hit = _zapping(monkeypatch, make_game, 11, {near: 3, mid: 4, far: 4, last: 3})
+    assert attack.zap_air_defenses(game, Config(), card, 11, [far, last, near, mid], (1050, 230)) == 0
+    assert hit == {near: 3, mid: 4, far: 4}  # the nearest first, a fourth only where three weren't enough
+
+
+def test_lightning_left_over_is_kept_and_none_is_poured_on_one_that_stays_up(make_game, monkeypatch):
     near, far = (950, 300), (450, 520)
-    air = attack.BaseRead("air", air_defenses=[far, near])
-    assert attack.nearest_air_defense(air, edges, ["ne"]) == near
-    assert attack.nearest_air_defense(air, edges, ["sw"]) == far
-    assert attack.nearest_air_defense(attack.BaseRead("ground", air_defenses=[near]), edges, ["ne"]) is None
-    assert attack.nearest_air_defense(attack.BaseRead("air"), edges, ["ne"]) is None  # none found: the castle
+    game, card, hit = _zapping(monkeypatch, make_game, 11, {near: 99, far: 3})
+    assert attack.zap_air_defenses(game, Config(), card, 11, [far, near], (1050, 230)) == 2
+    assert hit == {near: attack.ZAP_MOST, far: 3}
+
+
+def test_lightning_left_over_goes_on_the_air_defenses_out_of_view(make_game, monkeypatch):
+    """7 of the base's defences behind the troop bar, its four Air Defenses with them (24 Dec)."""
+    known, hidden = (700, 300), (640, 400)
+    game, card, hit = _zapping(monkeypatch, make_game, 8, {hidden: 4})
+    game.screen = np.zeros((773, 1718, 3), np.uint8)
+    pulls, tapped = [], []
+
+    @contextlib.contextmanager
+    def dragged(dx, dy):
+        pulls.append(dy)
+        yield (0, -200) if dy < 0 else None
+        pulls.append("back")
+
+    monkeypatch.setattr(game, "dragged_view", dragged)
+    monkeypatch.setattr(game, "tap", lambda *p, **k: tapped.append(p))
+    monkeypatch.setattr(attack, "_air_defenses_on", lambda game, cfg, region: [(705, 98), hidden])  # (the known one, moved)
+    troop = Card(270, 365, 640, 750, "troop", 120.0)
+    assert attack.zap_out_of_view(game, Config(), card, 8, [known], (650, 500), troop) == 4
+    assert hit == {hidden: 4}
+    assert pulls[0] < 0 < pulls[2] and pulls[1] == pulls[3] == "back"
+    assert tapped == [troop.center] * 3  # before each drag: one with a Lightning picked could cast it
+    pulls.clear()
+    assert attack.zap_out_of_view(game, Config(), card, 2, [known], (650, 500), troop) == 2 and not pulls  # too few left
+
+
+def test_air_defenses_are_looked_for_with_an_air_army_only(make_game, monkeypatch, tmp_path):
+    game, _ = make_game([np.zeros((773, 1718, 3), np.uint8)])
+    game.screen = np.zeros((773, 1718, 3), np.uint8)
+    under_next = (1718 - 300, 773 - 250)
+    monkeypatch.setattr(attack.buildings, "air_defenses", lambda *a, **k: [(700, 300), under_next])
+    kind = {"now": "air"}
+    monkeypatch.setattr(attack.plan, "army_kind", lambda *a: kind["now"])
+    monkeypatch.setattr(attack, "FEW_AIR_DEFENSES_SCREENS", tmp_path / "few")
+    assert attack.air_defenses(game, Config(), []) == [(700, 300)]  # (a tap on the other would press Next)
+    kind["now"] = None
+    assert attack.air_defenses(game, Config(), []) is None
+    kind["now"] = "air"
+    monkeypatch.setattr(attack.buildings, "air_defenses", lambda *a, **k: [])
+    monkeypatch.setattr(attack, "FEW_AIR_DEFENSES_SCREENS", tmp_path / "none")
+    assert attack.air_defenses(game, Config(), []) == []
+    assert len(list((tmp_path / "none").iterdir())) == 1  # the base is kept, for more pictures to be cut
 
 
 def test_a_lightning_goes_on_the_clan_castle():

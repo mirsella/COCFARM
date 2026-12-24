@@ -6693,9 +6693,11 @@ class FarmbotWindow(FluentWindow):
         ups = page.add(SettingCardGroup("Upgrades"))
         self.switch(ups, "upgrade.enabled", FIF.UP, "Upgrade automatically", UPGRADE_HELP)
         self._start_amounts(ups)
-        self._start_amounts(ups, "upgrade.reserve_", "0", "never spend below this amount. Empty: all of it.",
-                            "Never spend below", FIF.SAVE, "Upgrades only get what's above these amounts, so some "
-                            "loot is always kept back. Empty: all of it.")
+        self._amounts_card(ups, "upgrade.reserve_", "0",
+                           "{name}: never spend below this amount. Empty: all of it.",
+                           FIF.SAVE, "Never spend below",
+                           "Upgrades only get what's above these amounts, so some loot is always kept back. "
+                           "Empty: all of it.")
         self.upgrade_list = self.priority(ups, "upgrade.order", "What to upgrade first",
                       ORDER_HELP,
                       {"pets": ("upgrade.pets", FIF.LEAF, "Pets", ("dark",)),
@@ -7852,6 +7854,10 @@ class FarmbotWindow(FluentWindow):
                                "Auto picks the map corner farthest from the enemy buildings.",
                                {"auto": "Auto", "left": "Left", "top": "Top", "right": "Right"}, width=80)
         corner.controls[0].setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # Left, Top, Right as on the map
+        self.segments(deploy, "builder.drop_distance", FIF.MOVE, "Drop point",
+                      "Far: out at the map's edge, so troops walk longer first (witches summon more bats). "
+                      "Near: just off the buildings.",
+                      {"close": "Near", "far": "Far"}, width=80)
         self.switch(deploy, "builder.use_hero", Glyph.CROWN, "Hero goes first", "Off: troops only.")
         self.segments(deploy, "builder.first_hero", Glyph.CROWN, "First hero",
                       "The hero for the first base. Keep: whichever is set in the game.",
@@ -7874,7 +7880,8 @@ class FarmbotWindow(FluentWindow):
                     "Fired whenever the three charge bars over its card are full (and by the game when it's "
                     "about to die).")
         self.switch(abilities, "builder.troop_abilities", Glyph.BOLT, "Troop abilities",
-                    "Taps the cards of troops still on the field, a few at a time.")
+                    "Taps the cards of troops still on the field, a few at a time. A Power "
+                    "P.E.K.K.A.'s waits until she's down to half health.")
         timing = MoreCard("Ability timing", "A fallback for the hero, and the pace of troop taps")
         self.number(timing, "builder.hero_ability_after", FIF.STOP_WATCH, "If the bars can't be seen",
                     "Fires the hero's ability once this many seconds after the hero lands instead.", "s")

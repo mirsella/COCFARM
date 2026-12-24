@@ -11,7 +11,10 @@ from __future__ import annotations
 import logging
 import os
 import re
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10, in the Android app
+    import tomli as tomllib
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -32,6 +35,8 @@ class DeviceConfig:
     # "ldplayer": find LDPlayer 9+ and its instance automatically.
     # "mumu": find MuMu Player 12+ and its instance automatically.
     # "manual": connect to ``serial`` (any emulator or phone).
+    # "phone": play on a real phone from this PC (farmbot/phone.py); ``serial`` is its
+    # hardware serial number (adb shell getprop ro.serialno).
     mode: str = "bluestacks"
     ldplayer: str = ""  # install folder or name ("LDPlayer 9"); empty = the newest found
     ldplayer_index: int = 0  # which LDPlayer instance
@@ -51,6 +56,8 @@ class DeviceConfig:
     serial: str = "127.0.0.1:5555"
     adb_path: str = "adb"  # "adb" = BlueStacks' own HD-Adb.exe when available
     package: str = "com.supercell.clashofclans"
+    phone_screen_off: bool = False  # "phone": the phone's panel stays dark while the bot plays (saves its battery)
+    phone_panel: bool = True  # "phone": its controls over the game there (the app in android/); it waits for Start after a run
     # How much bigger the game draws its buttons than the pictures in
     # templates/ (about 1.2 on a 16:9 BlueStacks window). 0 = work it out.
     ui_scale: float = 0.0
@@ -245,7 +252,10 @@ class AttackConfig:
     # An army by the game's ids (units, spells, siege machines, heroes) and
     # counts, shared in codes and saved with each attack setup: made the army
     # at the bot's next visit home, the recipe above not used (empty: the army
-    # is left as it is). Cleaned in validate (clean_army).
+    # is left as it is). Cleaned in validate (clean_army). On a phone with the Clan
+    # Games on, it's put back each time a challenge ends (one changed for a
+    # challenge doesn't stay on): list the troops, spells and siege machines,
+    # as a kind left out is emptied.
     army: list[dict[str, int]] = field(default_factory=list)
     # The name the army above is saved under in the army list (farmbot/armylist.py): "" if none.
     army_name: str = ""
@@ -651,6 +661,18 @@ class ClanGamesConfig:
     # While a challenge for stars or destroying buildings is going, home
     # battles aren't ended early over loot (as for the Star Bonus).
     fight_on: bool = True
+    # Battles may be fought for a challenge alone (a Builder Base one is
+    # sailed over for in any mode, its storages full or not). Off: challenges
+    # ride along with the battles farmed anyway, and none is started for a
+    # village that's done.
+    extra_battles: bool = True
+    # With nothing on the board worth this many points a battle, one is traded
+    # in (once in a row; 0: never). The 10 minutes after it are about three
+    # battles for no challenge, so it only pays when the board is poor (~45).
+    least_rate: float = 0.0
+    # When the bot stops by itself with no challenge going, one it can't do is
+    # trashed: the 10 minutes pass while it's off.
+    swap_at_end: bool = False
     # Once the games are over, a reward from each tier the clan unlocked:
     # an item first, then gems, then the first one.
     rewards: bool = True
@@ -771,7 +793,7 @@ class NotifyConfig:
 
 @dataclass
 class BatteryConfig:
-    """Android: when the phone itself may farm (Windows ignores it). It pauses
+    """A phone: when it may farm (emulators ignore it). It pauses
     at the next safe point, and carries on once it's all right again."""
 
     only_while_charging: bool = False
@@ -844,6 +866,13 @@ class BotConfig:
     read_village: bool = True
     # Stop farming once all of these storages are full ("gold", "elixir", "dark").
     stop_when_full: list[str] = field(default_factory=list)
+    # ...or once any one of them is.
+    stop_when_any: bool = False
+    # Of what a storage holds, how much counts as full for stopping.
+    full_share: float = 0.99
+    # A village isn't done while its day's Star Bonus has stars to earn,
+    # however full its storages.
+    finish_star_bonus: bool = False
     # ...or, on, only stop attacking: donating, collecting and upgrades go on,
     # and attacks start again once a storage has room (spent on upgrades).
     keep_on_when_full: bool = False
@@ -1029,8 +1058,8 @@ class BuilderConfig:
     # each battle): looking means a trip over to the second base and back, and
     # the collectors fill slowly, by the hour, however many battles go by.
     collect_minutes: int = 30
-    # Empty the elixir cart (defense rewards) every N battles, N picked at
-    # random between these two each time.
+    # Empty the elixir cart (defense rewards) at a run's first visit, then every
+    # N battles, N picked at random between these two each time.
     collect_cart: bool = True
     cart_every_min: int = 5
     cart_every_max: int = 5
@@ -1178,11 +1207,13 @@ class Config:
         self.attack.army_name = " ".join(self.attack.army_name.split())[:RECIPE_NAME_MAX]
         if self.search.settle_reads < 2:
             raise ValueError("search.settle_reads needs at least 2 (two readings must agree)")
-        if self.device.mode not in EMULATORS + ("manual",):
-            raise ValueError('device.mode must be "bluestacks", "ldplayer", "mumu" or "manual"')
+        if self.device.mode not in EMULATORS + ("manual", "phone"):
+            raise ValueError('device.mode must be "bluestacks", "ldplayer", "mumu", "manual" or "phone"')
         bad_kinds = [k for k in self.bot.stop_when_full if k not in RESOURCES]
         if bad_kinds:
             raise ValueError(f"bot.stop_when_full: unknown {bad_kinds}; use {RESOURCES}")
+        if not 0 < self.bot.full_share <= 1:
+            raise ValueError("bot.full_share is a share of a storage: above 0, up to 1")
         if self.bot.mode not in MODES:
             raise ValueError(f"bot.mode must be one of {MODES}")
         if self.bot.mode == "auto" and not self.bot.stop_when_full:
@@ -1517,6 +1548,22 @@ def load_config(path: str | Path | None) -> Config:
     _two_spell_choices(config.attack)
     config.validate()
     return config
+
+
+def new_settings(config: Config, path: Path, shipped: Path) -> list[str]:
+    """Give ``config``, read from ``path``, what the file ``shipped`` sets and ``path`` doesn't.
+    Returns their names."""
+    own = _leaves(tomllib.loads(path.read_text(encoding="utf-8-sig")))
+    added = []
+    for (*tables, key), value in _leaves(tomllib.loads(shipped.read_text(encoding="utf-8-sig"))).items():
+        if (*tables, key) in own:
+            continue
+        data = {key: value}
+        for table in reversed(tables):
+            data = {table: data}
+        _merge(config, data, "")
+        added.append(".".join((*tables, key)))
+    return added
 
 
 def _toml_value(value: Any) -> str:

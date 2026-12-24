@@ -9,6 +9,8 @@ changes in screen scale.
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +19,8 @@ import numpy as np
 
 from farmbot import imagefile
 from farmbot.geometry import Rect
+
+log = logging.getLogger(__name__)
 
 GLYPH_BOX = (12, 18)  # width, height every glyph is compared at
 BASELINE_SHARE = 0.25  # of the tallest piece: how far off the digits' line a piece may end
@@ -294,6 +298,70 @@ class Font:
                 return None
             digits.append(char)
         return int("".join(digits))
+
+
+DIGIT_FONT = "fonts/capital_count"  # the digits most like the game's own, drawn the same way
+SLASH_FONT = "fonts/request"  # its "/" is slash.png
+DIGIT_SURE = 0.65  # likeness of each digit (0.72 and up on a phone's notes)
+SLASH_SURE = 0.7  # (0.82 and up there; no letter or digit over 0.6)
+DIGIT_LOWEST = 9  # px high
+DIGIT_GAP = 0.35  # of the "/"'s height: a wider gap ends the number (its digits stand 1 to 4 px apart)
+
+
+def fraction_by_digits(part: np.ndarray, font: Callable[[str], Font]) -> tuple[int, int] | None:
+    """A white "1/2" told by its digits' own shapes, from its "/" outwards.
+    A phone's text reader sees nothing in one that short, and drops digits
+    of a long one ("5350/10000" read as "350/10000"), so nothing is dropped
+    here: with a piece beside the number that isn't surely a digit, it's ``None``.
+    ``font`` gives a font by its folder (``Vision.font``)."""
+    try:
+        digits, slashes = font(DIGIT_FONT), font(SLASH_FONT)
+    except (OSError, ValueError) as exc:
+        log.warning("A count is left to the text reader: its digits' pictures don't load: %s", exc)
+        return None
+    if not part.size:
+        return None
+    hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
+    white = ((hsv[..., 1] <= 70) & (hsv[..., 2] >= 190)).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(white)
+    found = sorted((*(int(v) for v in stats[i, :4]), i) for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= 8)
+
+    def shape(piece: tuple[int, ...]) -> np.ndarray:
+        x, y, w, h, i = piece
+        return ((labels[y:y + h, x:x + w] == i) * 255).astype(np.uint8)
+
+    def is_slash(piece: tuple[int, ...]) -> bool:
+        char, likeness = slashes.classify(shape(piece))
+        return piece[3] >= DIGIT_LOWEST and char == "slash" and likeness >= SLASH_SURE
+
+    at = [k for k, piece in enumerate(found) if is_slash(piece)]
+    if len(at) != 1:
+        return None
+    _, top, _, tall, _ = found[at[0]]
+
+    def number(side: list[tuple[int, ...]]) -> str:
+        """The digits from the "/" on, up to the first wide gap ("" if one of them doesn't read)."""
+        out, last = "", found[at[0]]
+        for piece in side:
+            x, y, w, h, _ = piece
+            if y >= top + tall or y + h <= top:
+                continue  # (another line)
+            gap = max(x - (last[0] + last[2]), last[0] - (x + w))
+            in_line = abs(h - tall) <= 2 and abs(y - top) <= 2
+            if gap > DIGIT_GAP * tall:
+                if in_line and gap < 2 * tall:
+                    return ""  # (a digit between them didn't show)
+                break
+            char, likeness = digits.classify(shape(piece))
+            if likeness < DIGIT_SURE or not char.isdigit() or not in_line:
+                return ""
+            out, last = out + char, piece
+        return out
+
+    before, after = number(found[:at[0]][::-1])[::-1], number(found[at[0] + 1:])
+    if not before or not after or int(before) > int(after):
+        return None
+    return int(before), int(after)
 
 
 def learn(screen: np.ndarray, region: Rect, text: str, directory: str | Path,

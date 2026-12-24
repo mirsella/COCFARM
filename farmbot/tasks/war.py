@@ -420,7 +420,8 @@ def attacks(game: Game, cfg: Config, dry_run: bool = False) -> int:
                 attacked.add(pick.number)
                 if not to_battle(game):
                     raise WarError(f"Attack! on base {pick.number} led to no battle")
-                attack.attack(game, cfg, for_stars=True, war_map=True)
+                with screens.battling(game):
+                    attack.attack(game, cfg, for_stars=True, war_map=True)
                 starlog.record(game, cfg, "war", note=f"base {pick.number}")
                 done += 1
                 fought = True

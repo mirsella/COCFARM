@@ -203,7 +203,7 @@ def read_text(image: np.ndarray, zoom: float) -> list[tuple[Rect, str]] | None:
         try:
             lines = reader(cv2.resize(image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC))
         except Exception as exc:
-            log.debug("Couldn't read the text: %s", exc)
+            log.warning("Couldn't read the text: %s", exc)
             return None
         if lines is None:
             return None

@@ -24,6 +24,8 @@ class ScheduleMixin:
                 self._daily_summary(self._today)
             self._today, self.attacks_today, self._daily_limit = now.date(), 0, None
         self._upgrades_done(now)
+        if held := self.hold():
+            return held
         if human.day_off(self._seed(), now.date(), sched.day_off_every):
             return "a day off today (plays again tomorrow)"
         if not sched.enabled:
@@ -83,10 +85,10 @@ class ScheduleMixin:
             return 1.0
         return human.day_factor(self._seed(), self._now().date())
 
-    def _go_offline(self, why: str) -> None:
-        """"Close the game when not playing": close it for a break or a
+    def _go_offline(self, why: str, always: bool = False) -> None:
+        """"Close the game when not playing" (or ``always``): close it for a break or a
         pause (once for each); the next round opens it again."""
-        if not self.game.uses("offline_breaks") or self._closed_for == why:
+        if self._closed_for == why or not (always or self.game.uses("offline_breaks")):
             return
         self._closed_for = why
         log.info("Closing the game (%s)", why)

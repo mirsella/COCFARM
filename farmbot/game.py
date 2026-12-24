@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import difflib
 import logging
 import math
 import os
@@ -9,7 +11,7 @@ import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable
+from typing import Callable, Iterator
 
 import cv2
 import numpy as np
@@ -200,6 +202,7 @@ class T:
     BB_CHANGE_HEROES = "builder/change_heroes"  # the hero picker that opens from the hero card's swap button
     BB_HERO_MACHINE = "builder/hero_machine"  # the Battle Machine's card art
     BB_HERO_COPTER = "builder/hero_copter"  # the Battle Copter's card art
+    BB_PEKKA = "builder/power_pekka"  # the Power P.E.K.K.A.'s card art, once she's on the field
     BB_SPEED = "builder/speed_1x"  # "1x" during a builder battle: tap for 4x
     BB_COLLECT_GOLD = "builder/collect_gold"  # bubbles over full builder base collectors
     BB_COLLECT_ELIXIR = "builder/collect_elixir"  # (the elixir cart's tag looks the same)
@@ -392,8 +395,14 @@ WINDOW_SIZES = (0.9, 0.95, 1.05, 1.1)  # each looked at give or take 0.03
 # device: Reload Game) are drawn at its display density and font size, not
 # at the game's UI scale. Where that size is known (Game.dialog_scale), their
 # pictures are looked for at it.
-SYSTEM_DIALOGS = {T.TRY_AGAIN, T.RELOAD}
-ANY_SIZE = {T.UPGRADE, T.UPGRADE_MORE, T.ADD_WALL, T.ARMY_ATTACK, T.LOOT_CART, T.STORAGE_MAX}
+# Phones draw them in fonts of their own too, so a picture that isn't found is
+# looked for by its words, once the middle of the screen is as plain as a dialog.
+SYSTEM_DIALOGS = {T.TRY_AGAIN: "try again", T.RELOAD: "reload game"}
+DIALOG_MIDDLE = (0.3, 0.33, 0.75, 0.68)  # share of the screen (left, top, right, bottom) a dialog covers
+DIALOG_WORDS = (0.1, 0.2, 0.9, 0.85)  # where its words are
+DIALOG_PLAIN = 0.9  # of a dialog's middle is one colour (0.95; the search's clouds 0.85, a village or battle 0.4)
+ANY_SIZE = {T.UPGRADE, T.UPGRADE_MORE, T.ADD_WALL, T.ARMY_ATTACK, T.LOOT_CART, T.STORAGE_MAX, T.CG_NOTE,
+            T.DATA_EXPORT, T.EXPORT_COPY}
 ANY_SIZES = (1.3, 1.2, 1.1, 1.4, 0.85)
 # On a screen narrower than 16:9 (860 x 672, a tablet) the army window is drawn to
 # fit the width: its Attack! about 0.66x the HUD's size. Each size give or take
@@ -402,6 +411,11 @@ OWN_SIZES = {T.ARMY_ATTACK: (0.6, 0.67, 0.74, 0.81),
              # On a phone, labels over the village's buildings are drawn 1.10-1.14 times
              # the PC's pictures once the screen is scaled to the buttons (8 sizes).
              T.LOOT_CART: (1.1, 1.12, 1.14),
+             # "Challenge Progress": 1.04x on a 2400 x 1080 phone, and its small letters fit within 0.02 only.
+             T.CG_NOTE: (1.02, 1.04, 1.06, 1.08),
+             # More Settings: 1.08x on the same phone (a long line of small letters: within 0.01).
+             T.DATA_EXPORT: (1.06, 1.07, 1.08, 1.09, 1.1),
+             T.EXPORT_COPY: (1.06, 1.08, 1.1),
              # The builder base's see-through storage box: 1.06x on a 2340 x 1080 phone, where the
              # buttons are 1.18x (tried after the UI's own size, which the home village's box is at).
              T.STORAGE_MAX: (0.95, 1.01, 1.07, 1.13)}
@@ -496,6 +510,11 @@ class GameNotInFront(RuntimeError):
     would land in that app instead."""
 
 
+class GameLeft(GameNotInFront):
+    """Somebody used the phone meanwhile, and the game shows something else than before: what the
+    bot was doing is void, but nothing failed."""
+
+
 FRONT_CHECK = 3.0  # seconds between checks that the game is still the app in front, before tapping
 PLAY_STORE = "com.android.vending"
 # Google Play's "Update available" screen (the game asks for its update) says one of these, in the
@@ -506,7 +525,9 @@ UPDATE_WORDS = ("update", "actualiz", "atualiz", "mettre à jour", "mise à jour
 
 # Matching two pictures of the map by features (they only need to overlap
 # in part): how far the camera moved between them.
-VIEW_AREA = (150, 240, 1000, 760)  # x0, y0, x1, y1: the map, clear of the buttons, trophies and resource bars
+# x0, y0, x1, y1: the map, clear of the buttons, trophies and resource bars (they stay where they are, and
+# would be taken for a map that didn't move). x1 and y1 below 0 are from the right and the bottom.
+VIEW_AREA = (150, 240, 1000, 760)
 VIEW_FEATURES = 1500
 VIEW_RATIO = 0.75  # Lowe's ratio test
 VIEW_AGREE = 15  # matches that must agree on the shift (within VIEW_NEAR px)
@@ -522,6 +543,13 @@ _view_features: dict[tuple, tuple[bytes, object, object]] = {}
 _view_features_lock = threading.Lock()
 
 
+def view_area(image: np.ndarray) -> tuple[int, int, int, int]:
+    """:data:`VIEW_AREA` on ``image``."""
+    h, w = image.shape[:2]
+    x0, y0, x1, y1 = VIEW_AREA
+    return x0, y0, x1 if x1 > 0 else w + x1, y1 if y1 > 0 else h + y1
+
+
 def _features(image: np.ndarray):
     """ORB keypoints and descriptors of the map area of ``image``."""
     key = (image.__array_interface__["data"][0], image.shape, image.strides)
@@ -530,7 +558,7 @@ def _features(image: np.ndarray):
         kept = _view_features.get(key)
         if kept is not None and kept[0] == sample:
             return kept[1], kept[2]
-    x0, y0, x1, y1 = VIEW_AREA
+    x0, y0, x1, y1 = view_area(image)
     mask = np.zeros(image.shape[:2], np.uint8)
     mask[y0:y1, x0:x1] = 255
     keys, descriptors = cv2.ORB_create(VIEW_FEATURES).detectAndCompute(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), mask)
@@ -608,6 +636,8 @@ SCOUT_NEAR = 6  # px: the view back this close counts as back
 SCOUT_FIXES = 3
 SCOUT_LEAST = 40  # px: a shorter drag could read as a tap
 SCOUT_SETTLE = 0.4
+SCOUT_LOOKS = 6  # at most, until the dragged map stands still
+SCOUT_LOOK_EVERY = 0.2
 CURVE_STEP_MS = 40  # a curved swipe moves the finger about this often
 CURVE_STEPS_LEAST = 6
 CURVE_EXTRA = 0.08  # s a curved swipe takes over a plain one, about (writing it to the touchscreen)
@@ -666,6 +696,7 @@ class Game:
         # Screenshot pixels per picture pixel for the phone's own dialogs (SYSTEM_DIALOGS), set where
         # the display density is known; 0: looked for like the game's buttons.
         self.dialog_scale = 0.0
+        self._dialog_read: tuple[np.ndarray | None, list[tuple[Rect, str]]] = (None, [])
         # The game's package, set by the bot: taps stop if another app comes in front.
         self.package = ""
         self._front_checked = -FRONT_CHECK
@@ -928,6 +959,8 @@ class Game:
                 found = self._find_any_size(screen, name, threshold, region)
             if not found and name in WINDOW_ANCHORS and self._calibrate_window(screen, name, threshold, region):
                 found = self.vision.find_all(self.screen, name, threshold, region)
+            if not found:
+                found = self._find_dialog_words(screen, name, threshold)
             self._seen[key] = found
         if not self._calibration_logged and not first and name in ANCHORS and self._seen[key] and self.raw is not None:
             # The UI scale was known from the start (remembered from the last run, or set): how well it fits.
@@ -958,7 +991,7 @@ class Game:
         pool = find_pool()
         futures = [(key, pool.submit(self.vision.find_all, screen, key[0], key[1], key[2])) for key in todo]
         for key, future in futures:
-            self._seen[key] = future.result()
+            self._seen[key] = future.result() or self._find_dialog_words(screen, key[0], key[1])
 
     def _dialog_size(self, screen: np.ndarray, name: str) -> None:
         """A phone dialog's picture (SYSTEM_DIALOGS) is looked for at the dialog's size on this
@@ -969,6 +1002,36 @@ class Game:
         for tname, _ in self.vision.library.get(name):
             self.vision.scales[tname] = size
             self.vision.fixed_scales.add(tname)
+
+    def _find_dialog_words(self, screen: np.ndarray, name: str, threshold: float | None) -> list[Match]:
+        """The button of a phone's own dialog, found by its words (see SYSTEM_DIALOGS)."""
+        if not self.dialog_scale or name not in SYSTEM_DIALOGS:
+            return []
+        out = []
+        for rect, text in self._dialog_lines(screen):
+            score = difflib.SequenceMatcher(None, text.strip().lower(), SYSTEM_DIALOGS[name]).ratio()
+            if score >= (self.vision.default_threshold if threshold is None else threshold):
+                out.append(Match(name, rect.x + rect.w // 2, rect.y + rect.h // 2, score, rect.w, rect.h))
+        return sorted(out, key=lambda m: -m.score)
+
+    def _dialog_lines(self, screen: np.ndarray) -> list[tuple[Rect, str]]:
+        """What a phone's own dialog says, read once a screenshot; nothing while none covers the game."""
+        if self._dialog_read[0] is screen:
+            return self._dialog_read[1]
+        h, w = screen.shape[:2]
+        left, top, right, bottom = DIALOG_MIDDLE
+        middle = screen[int(h * top):int(h * bottom):4, int(w * left):int(w * right):4].reshape(-1, 3).astype(np.int16)
+        plain = (np.abs(middle - np.median(middle, axis=0)) < 6).all(axis=1).mean()
+        lines: list[tuple[Rect, str]] = []
+        if plain >= DIALOG_PLAIN:
+            from farmbot import wordbuttons
+
+            left, top, right, bottom = DIALOG_WORDS
+            x, y = int(w * left), int(h * top)
+            lines = [(Rect(x + r.x, y + r.y, r.w, r.h), text)
+                     for r, text in wordbuttons.read(screen[y:int(h * bottom), x:int(w * right)]) if r is not None]
+        self._dialog_read = (screen, lines)
+        return lines
 
     def find_any_size(self, name: str, sizes: tuple[float, ...], threshold: float | None = None,
                       region: Rect | None = None) -> list[Match]:
@@ -1347,14 +1410,42 @@ class Game:
         dx, dy = human.scout_drag(self.rng)
         self._drag_view(cx, cy, dx, dy)
         self.wait(human.pause(self.rng, human.SCOUT_LOOK, spread=0.3, shortest=0.5), exact=True)
+        self._drag_back(before, dx, dy)
+        self.note("scout_look", 0.0, self.clock() - began)
+
+    def _drag_back(self, before: np.ndarray, dx: int, dy: int) -> None:
+        """The map, dragged by (dx, dy), back to where it is on ``before``."""
+        w, h = self.size
+        cx, cy = w // 2, round(h * SCOUT_Y)
         self._drag_view(cx, cy, -dx, -dy)
         for _ in range(SCOUT_FIXES):
-            shift = view_shift(before, self.refresh())
-            log.debug("Look around: the view is %s from where it was", shift)
+            shift = self._moved(before)
+            log.debug("The view is %s from where it was", shift)
             if shift is None or max(map(abs, shift)) <= SCOUT_NEAR:
                 break
             self._drag_view(cx, cy, -shift[0], -shift[1])
-        self.note("scout_look", 0.0, self.clock() - began)
+
+    def _moved(self, before: np.ndarray) -> tuple[int, int] | None:
+        """:func:`view_shift` since ``before``, once the map stands still: past its edge it springs back."""
+        shift = view_shift(before, self.refresh())
+        for _ in range(SCOUT_LOOKS):
+            self.wait(SCOUT_LOOK_EVERY, exact=True)
+            last, shift = shift, view_shift(before, self.refresh())
+            if shift == last or (shift and last and math.dist(shift, last) <= VIEW_NEAR):
+                break
+        return shift
+
+    @contextlib.contextmanager
+    def dragged_view(self, dx: int, dy: int) -> Iterator[tuple[int, int] | None]:
+        """The map dragged by about (dx, dy) meanwhile, then put back. Gives how far it went (it stops at
+        its edge), None if that can't be told. In a battle, only with a troop's card picked: a spell's
+        could be cast by the finger."""
+        w, h = self.size
+        before = self.refresh().copy()
+        self._drag_view(w // 2, round(h * SCOUT_Y), dx, dy)
+        shift = self._moved(before)
+        yield shift
+        self._drag_back(before, *(shift or (dx, dy)))
 
     def recentre(self, reference: np.ndarray) -> tuple[int, int] | None:
         """Drag the map back to where it is on ``reference`` (the village as

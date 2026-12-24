@@ -12,8 +12,8 @@ battles keeping the Attack tab's settings.
 
 Picked for what the bot plays well, after the Clash of Titans update
 (16 Nov 2026, squads and Town Hall 19): armies that go in round the base or
-from one side with spells cast after them, never ones that need a spell on
-one building (a Lightning on the Air Defenses), which the bot can't aim.
+from one side with spells cast after them. The one spell aimed at a building is
+an air army's Lightning, on the Air Defenses before the troops go in.
 Every strategy plays its troops and spells by role (``attack.unit_roles``,
 see :mod:`farmbot.roles`): tanks first, Wall Breakers in groups, ranged
 troops last; Rage with the troops, then a Freeze, a Heal and a Poison. The
@@ -70,7 +70,7 @@ STRATEGIES: tuple[Strategy, ...] = (
              "Barbarians and Archers, about half and half; at TH8 and up the Barch Squad too." + BARCH_SPELLS,
              BARCH_HOW, _FARM_BARCH),
     Strategy("TH7-9 War: Mass Dragons", range(7, 10), WAR,
-             "Dragons in every camp; Rage spells (not Lightning: the bot can't aim at the Air Defenses).",
+             "Dragons in every camp; Rage spells, or Lightning (it goes on the Air Defenses first).",
              "The Dragons and heroes from one side; the Rages follow them in.",
              {**_WAR_SIDE, "star_spell_delay": 8.0, "star_spell_depth": 0.35}),
     Strategy("TH10-12 Farming: Barch", range(10, 13), FARM,

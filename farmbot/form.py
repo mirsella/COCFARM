@@ -72,7 +72,6 @@ FIELDS = [
     Field("attack.walk_invisibility_health", "percent", 10, 95),
     Field("attack.walk_fox", "text"),
     Field("attack.walk_spear_early", "bool"),
-    Field("attack.end_when_full", "bool"),
     Field("attack.speed_up", "bool"),
     Field("attack.league_bonus", "bool"),
     Field("attack.league_bonus_damage", "percent", 40, 100),

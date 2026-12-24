@@ -47,17 +47,19 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Collection
+from typing import TYPE_CHECKING, Callable, Collection
 
 import cv2
 import numpy as np
 
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
+from farmbot.text import fraction_by_digits
 
 if TYPE_CHECKING:
     from farmbot.config import ClanGamesConfig
     from farmbot.tasks.search import Loot
+    from farmbot.vision import Match
 
 log = logging.getLogger(__name__)
 
@@ -104,12 +106,15 @@ SCORE_BOX = (-150, 560, 280, 90)
 PROGRESS_FROM_GOING = (-25, 125, 140, 36)  # x, y, w, h off the stopwatch: the going challenge's "2/6"
 
 # Unit pictures: the donate window's, about 1.5 times bigger on a challenge
-# and 0.9 times in the army window.
+# and 0.9 times in the army window (1.2 times on a phone, its buttons drawn
+# bigger).
 UNIT_SIZES = (1.3, 1.4, 1.5, 1.6, 1.7)
 UNIT_SURE = 0.8  # the right unit ~0.9, the next best under 0.75
 UNIT_AHEAD = 0.1  # ...and this far ahead of any other
-ARMY_SIZES = (0.85, 0.9, 0.95)
+ARMY_SIZES = (0.85, 0.9, 0.95, 1.15, 1.2, 1.25)
+ARMY_COUNT = 14  # px at a unit picture's top left out: the army's card has its "x8" there
 ARMY_LEFT = 25  # px left of the Clan Castle row's label where the army's cards begin (the heroes end before)
+HOME_HEROES = ("barbarian_king", "archer_queen", "grand_warden", "royal_champion", "minion_prince", "dragon_duke")
 ARMY_SURE = 0.72  # in the army: units there 0.77-0.86, others under 0.66
 
 # What each kind of challenge counts for when picking: points times this.
@@ -132,6 +137,7 @@ NAMES = {
     "destroy tesla towers": "destroy",
     "destroy air defenses": "destroy",
     "destroy x bows": "destroy",
+    "lord of destruction": "destroy",
     "dark spell factory sabotage": "destroy",
     "spell factory sabotage": "destroy",
     "anger management": "unit",
@@ -139,8 +145,8 @@ NAMES = {
     "lava is love": "unit",
     "rocking along": "unit",
     "icy onslaught": "unit",
-    "battle blimp boogie": "unit",
-    "reigning champion": "unit",  # (a star using the Royal Champion: a hero's isn't told apart)  # (with a Battle Blimp: taken only if the army has the unit it shows)
+    "battle blimp boogie": "unit",  # (with a Battle Blimp: taken only if the army has the unit it shows)
+    "reigning champion": "unit",  # (a star using the Royal Champion)
 }
 # What each loot challenge fills; its storage (near) full, it's skipped: it
 # can hardly go on (a full storage takes nothing in).
@@ -186,6 +192,7 @@ class Tile:
     kind: str | None = None
     page: int = 0  # 0: the board as it opens, 1: scrolled to its end (13 challenges don't fit at once)
     builder: bool = False  # a Builder Base challenge (its card's frame is dark teal)
+    size: float = 1.0  # how big it's drawn, against the pictures
 
 
 @dataclass
@@ -210,16 +217,22 @@ class Memory:
     known: list[tuple[np.ndarray, int | None, str, str, str | None]] = field(default_factory=list)
     army: dict[str, bool] = field(default_factory=dict)
     army_read: float | None = None  # game clock when the army was looked at
+    hero_levels: dict[str, int] = field(default_factory=dict)  # by the village export ("barbarian_king": 74)
     going: tuple[str, str | None] | None = None  # the challenge going: its name and kind
     going_points: int | None = None  # what it's worth
     sure: bool = False  # ``going`` was seen this run (one kept from before is looked at once: it may be stale)
     score: int | None = None  # your score as last read, plus challenges done since (it doesn't always read)
+    first_score: int | None = None  # the first one read off the board since the bot started (not kept)
     progress: int | None = None  # how far the challenge going was, as last seen (its note, or the board)
     idle: int = 0  # its battles since it last went on (no note after them)
+    unread: bool = False  # it looked stuck, but the board's count didn't read
+    poor: bool = False  # one was just traded in because the board had nothing worth much (``least_rate``)
+    ended: bool = False  # the one that was going is over (done, trashed or run out), since this was last put back
 
     def new_going(self, what: tuple[str, str | None] | None, points: int | None = None) -> None:
         """Another challenge is going (or none): its progress starts over."""
-        self.going, self.going_points, self.progress, self.idle = what, points, None, 0
+        self.ended = self.ended or (self.going is not None and what != self.going)
+        self.going, self.going_points, self.progress, self.idle, self.unread = what, points, None, 0, False
 
     def recall(self, tile: Tile) -> bool:
         """Fills in ``tile``'s challenge from one seen before with the same
@@ -273,6 +286,22 @@ class Memory:
         except (KeyError, TypeError, ValueError):
             return cls()
         return memory
+
+
+def left_going(path: Path | None) -> bool:
+    """Whether a challenge was still going when the games it was in were
+    last looked at (they're over now). Said once: it's forgotten then."""
+    if path is None or not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not data.get("going"):
+            return False
+        path.write_text(json.dumps({**data, "going": None}), encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        log.warning("Clan Games: couldn't tell from %s whether a challenge was going: %s", path, exc)
+        return False
+    return True
 
 
 def memory_path(village_path: str | Path | None) -> Path | None:
@@ -348,7 +377,7 @@ def classify(name: str, text: str, unit: str | None = None, builder_card: bool =
     if _has(words, "using"):  # ("... using the Royal Champion", "... using a Battle Blimp"): only with that one
         return "unit"
     builder = _has(words, "builder")
-    if _has(words, "destroy"):
+    if _has(words, "destroy") or _has(words, "destruction"):
         return "builder" if builder else "destroy"
     if builder:
         return "builder" if _has(words, "battles") or _has(words, "stars") else None
@@ -361,13 +390,15 @@ def classify(name: str, text: str, unit: str | None = None, builder_card: bool =
     return None
 
 
-def stuck_after(cfg: ClanGamesConfig) -> int:
+def stuck_after(cfg: ClanGamesConfig, memory: "Memory | None" = None) -> int:
     """Battles with no progress after which the challenge going is traded
-    in (0: never)."""
+    in (0: never). Twice as many when the board didn't say how far it is
+    (``memory.unread``): it may be getting on all the same."""
     try:
-        return max(0, int(getattr(cfg, "stuck_after", 0) or 0))
+        stuck = max(0, int(getattr(cfg, "stuck_after", 0) or 0))
     except (TypeError, ValueError):
         return 0
+    return stuck * 2 if memory is not None and memory.unread else stuck
 
 
 def goal_of(cfg: ClanGamesConfig) -> int:
@@ -383,6 +414,16 @@ def goal_of(cfg: ClanGamesConfig) -> int:
 PER_BATTLE = {"stars": 1.5, "destroy": 2.0, "unit": 1.0, "builder": 2.0,
               "gold": 600_000, "elixir": 600_000, "dark": 4_000}
 GUESS_BATTLES = 5.0  # a challenge whose number didn't read
+# How many of what a "Destroy ..." challenge names fall in one battle (guesses, for a base that mostly
+# falls): the first whose word its sentence has; any other building is PER_BATTLE's "destroy" (or "builder").
+FALL = (("destruction", 75.0), ("buildings", 60.0), ("factory", 0.8), ("barracks", 0.8), ("laboratory", 0.8),
+        ("hall", 0.7), ("castle", 0.8), ("eagle", 0.7), ("monolith", 0.7), ("scattershot", 1.4), ("inferno", 2.0),
+        ("tesla", 3.0), ("defense", 3.0), ("defenses", 3.0), ("bow", 3.0), ("bows", 3.0), ("mortar", 3.0),
+        ("mortars", 3.0), ("tower", 5.0), ("towers", 5.0), ("cannon", 5.0), ("cannons", 5.0),
+        ("collector", 5.0), ("collectors", 5.0), ("mine", 5.0), ("mines", 5.0), ("camp", 3.0), ("camps", 3.0),
+        ("drill", 2.0), ("drills", 2.0))
+FALL_BUILDER = (("destruction", 90.0), ("buildings", 30.0), ("laboratory", 0.8), ("hall", 0.7), ("mortar", 0.8),
+                ("mortars", 0.8), ("cannon", 1.5), ("cannons", 1.5), ("stars", 2.5))
 
 
 def need_of(text: str) -> int | None:
@@ -406,7 +447,9 @@ def battles_for(tile: "Tile", per_battle: dict | None = None) -> float:
     if tile.kind == "loot":
         rate = max(rates.get(k, 0) for k in loot_for(tile.name, tile.text))
     else:
-        rate = rates.get(tile.kind, 1.0)
+        words = _plain(f"{tile.name} {tile.text}").split()
+        falls = {"destroy": FALL, "builder": FALL_BUILDER}.get(tile.kind, ())
+        rate = next((many for word, many in falls if _has(words, word)), rates.get(tile.kind, 1.0))
     return max(1.0, need / rate) if rate > 0 else GUESS_BATTLES
 
 
@@ -457,10 +500,36 @@ def unit_on(art: np.ndarray, pictures: dict[str, np.ndarray]) -> str | None:
     return name if first >= UNIT_SURE and first - second >= UNIT_AHEAD else None
 
 
+def unit_named(text: str, units: Collection[str]) -> str | None:
+    """The unit a challenge's sentence names ("... using at least one Super
+    Yeti": super_yeti), of ``units`` (``templates/donate`` names)."""
+    plain = _plain(text)
+    named = [u for u in units if re.search(rf"\b{re.escape(u.replace('_', ' '))}s?\b", plain)]
+    return max(named, key=len, default=None)  # (the longest: "super yeti", not "yeti")
+
+
+def _name_unit(tile: Tile, pictures: dict[str, np.ndarray]) -> None:
+    """Whom a unit's challenge asks for: the hero its sentence names
+    ("... using Barbarian King": not the Barbarian), else the unit on its
+    picture, else the one named."""
+    if tile.kind == "unit":
+        tile.unit = unit_named(tile.text, HOME_HEROES) or tile.unit or unit_named(tile.text, pictures)
+
+
+def heroes_shown(shown: list[str], levels: dict[str, int]) -> set[str]:
+    """The heroes whose level stands on the army window's hero cards
+    (``shown``: what reads there). Their portraits don't tell them apart:
+    a skin changes them altogether. Heroes at the same level count only
+    when that level shows for each of them."""
+    return {hero for hero, level in levels.items()
+            if shown.count(str(level)) >= sum(other == level for other in levels.values())}
+
+
 def in_army(screen: np.ndarray, area: Rect, picture: np.ndarray) -> bool:
     """Whether the army window's ``area`` (the army's rows, not the Clan
     Castle's) shows the unit ``picture``."""
     part = screen[max(0, area.y):area.y + area.h, max(0, area.x):area.x + area.w]
+    picture = picture[ARMY_COUNT:]
     for size in ARMY_SIZES:
         sized = cv2.resize(picture, None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
         if sized.shape[0] > part.shape[0] or sized.shape[1] > part.shape[1]:
@@ -579,6 +648,31 @@ def read_board(game: Game) -> list[Tile]:
     return tiles + more  # (left at its end: the challenges there are told first, then those at the top)
 
 
+def _drawn(game: Game, match) -> float:
+    """How big the board's tiles are drawn, against the pictures' (a phone's
+    are smaller than its windows): from a picture on them, as found."""
+    pictures = dict(game.vision.library.get(match.name.split("@")[0]))
+    image = pictures.get(match.name)
+    if image is None:
+        return 1.0
+    size = (match.w / image.shape[1] + match.h / image.shape[0]) / 2
+    return size if abs(size - 1.0) > 0.04 else 1.0  # (a pixel or two is the rounding)
+
+
+def _off(at: tuple[int, int], by: tuple[int, int], size: float) -> tuple[int, int]:
+    return at[0] + round(by[0] * size), at[1] + round(by[1] * size)
+
+
+def _picture(screen: np.ndarray, middle: tuple[int, int], size: float) -> np.ndarray:
+    """A tile's picture, at the size the pictures were taken at."""
+    cx, cy = middle
+    half = round(ART_HALF * size)
+    art = screen[max(0, cy - half):cy + half, max(0, cx - half):cx + half]
+    if size == 1.0 or not art.size:
+        return art.copy()
+    return cv2.resize(art, None, fx=1 / size, fy=1 / size, interpolation=cv2.INTER_LINEAR)
+
+
 def read_tiles(game: Game, page: int = 0) -> list[Tile]:
     """The challenges in view that can be started (in colour: with one
     going, or just after one was trashed, they're grey), with their points."""
@@ -589,18 +683,19 @@ def read_tiles(game: Game, page: int = 0) -> list[Tile]:
         x, y = medal.point
         bx, by, bw, bh = POINTS_FROM_MEDAL
         points = font.read_number(screen, Rect(x + bx, y + by, bw, bh))
-        cx, cy = x + TILE_FROM_MEDAL[0], y + TILE_FROM_MEDAL[1]
-        art = screen[max(0, cy - ART_HALF):cy + ART_HALF, max(0, cx - ART_HALF):cx + ART_HALF].copy()
-        tiles.append(Tile((cx, cy), points, art, page=page, builder=is_builder_card(screen, (cx, cy))))
+        size = _drawn(game, medal)
+        middle = _off(medal.point, TILE_FROM_MEDAL, size)
+        tiles.append(Tile(middle, points, _picture(screen, middle, size), page=page,
+                          builder=is_builder_card(screen, middle, size), size=size))
     return tiles
 
 
-def is_builder_card(screen: np.ndarray, middle: tuple[int, int]) -> bool:
+def is_builder_card(screen: np.ndarray, middle: tuple[int, int], size: float = 1.0) -> bool:
     """The card around ``middle`` is a Builder Base challenge's: its frame's
     sides are dark teal (a home card's are light blue; a grey card, on a
     board with one going, is neither)."""
     cx, cy = middle
-    near, far = FRAME_SIDE
+    near, far = (round(side * size) for side in FRAME_SIDE)
     top, bottom = max(0, cy - FRAME_TALL), cy + FRAME_TALL
     sides = [screen[top:bottom, max(0, cx - far):max(0, cx - near)], screen[top:bottom, cx + near:cx + far]]
     sides = [side for side in sides if side.size]
@@ -654,16 +749,19 @@ def read_progress(game: Game) -> tuple[int, int] | None:
     clock = _clock(game)
     if clock is None:
         return None
-    bx, by, bw, bh = PROGRESS_FROM_GOING
+    size = _drawn(game, clock)
+    bx, by, bw, bh = (round(v * size) for v in PROGRESS_FROM_GOING)
     x, y = clock.point
-    return _read_fraction(game.screen[max(0, y + by):y + by + bh, max(0, x + bx):x + bx + bw])
+    return _read_fraction(game, game.screen[max(0, y + by):y + by + bh, max(0, x + bx):x + bx + bw])
 
 
-def _read_fraction(part: np.ndarray) -> tuple[int, int] | None:
-    """A white "8/10" on a bar: the white alone first (the bar's yellow
-    behind it confuses the OCR), then as it is."""
+def _read_fraction(game: Game, part: np.ndarray) -> tuple[int, int] | None:
+    """A white "8/10" on a bar: by its digits, then by the OCR, the white alone
+    first (the bar's yellow behind it confuses it), then as it is."""
     if not part.size:
         return None
+    if by_digits := fraction_by_digits(part, game.vision.font):
+        return by_digits
     hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
     white = ((hsv[..., 1] < 60) & (hsv[..., 2] > 200)).astype(np.uint8) * 255
     plain = cv2.copyMakeBorder(cv2.cvtColor(255 - white, cv2.COLOR_GRAY2BGR), 10, 10, 10, 10,
@@ -674,9 +772,11 @@ def _read_fraction(part: np.ndarray) -> tuple[int, int] | None:
 # The note the home village shows for a few seconds after a battle that
 # helped the challenge going (bottom right): "Challenge Progress" over its
 # bar, "Completed!" on it once it's done (with "New Challenge" under it).
-NOTE_WAIT = 2.0  # s after Return Home: the note slides in within ~1 s (and stays ~3 s)
+NOTE_WAIT = 4.0  # s after Return Home: the note slides in within ~1 s, ~3 s on a phone (and stays ~2 s)
 NOTE_SETTLE = 0.4  # s: it slides in
-NOTE_BAR = (-130, 6, 242, 30)  # its bar, from the title's middle: x, y, w, h
+NOTE_BAR = (-130, 6, 242, 36)  # its bar, from the title's middle: x, y, w, h
+NOTE_TITLE = 6  # px at the top of the bar that can hold the lower edge of its title
+NOTE_SURE = 0.7  # its title: 0.82 on a phone with a count on the bar (the picture has a little of "Completed!")
 
 
 def _completed(lines: list[str]) -> bool:
@@ -698,36 +798,45 @@ def catch_note(game: Game, wait: float = NOTE_WAIT) -> np.ndarray | None:
     deadline = game.clock() + wait
     while True:
         game.refresh()
-        if game.find(T.CG_NOTE) is not None:
+        title = game.find(T.CG_NOTE, threshold=NOTE_SURE)
+        if title is not None:
+            first = _note_bar(game.screen, title)  # (gone again before it has settled: this look is what there is)
             break
         if game.clock() >= deadline:
             return None
         game.wait(LOOK_POLL, exact=True)
     game.wait(NOTE_SETTLE, exact=True)
     game.refresh()
-    title = game.find(T.CG_NOTE)
-    if title is None:
-        return np.zeros((0, 0, 3), np.uint8)
+    title = game.find(T.CG_NOTE, threshold=NOTE_SURE)
+    return first if title is None else _note_bar(game.screen, title)
+
+
+def _note_bar(screen: np.ndarray, title: Match) -> np.ndarray:
     x, y, w, h = NOTE_BAR
-    return game.screen[max(0, title.y + y):title.y + y + h, max(0, title.x + x):title.x + x + w].copy()
+    return screen[max(0, title.y + y):title.y + y + h, max(0, title.x + x):title.x + x + w].copy()
 
 
-def note_says(part: np.ndarray) -> str | tuple[int, int]:
+def note_says(game: Game, part: np.ndarray) -> str | tuple[int, int]:
     """What a note's bar says: "done" ("Completed!"), the progress (3, 10),
     or "" if it doesn't read."""
     if part is None or not part.size:
         return ""
-    lines = _ocr(part, 2.0)
-    if _completed(lines):
-        return "done"
-    return _fraction(lines) or _read_fraction(part) or ""
+    if said := fraction_by_digits(part, game.vision.font):
+        return said
+    for bar in (part, part[NOTE_TITLE:]):  # (the title's lower edge, left in the cut, can hide the line under it)
+        lines = _ocr(bar, 2.0)
+        if _completed(lines):
+            return "done"
+        if said := _fraction(lines) or _read_fraction(game, bar):
+            return said
+    return ""
 
 
 def read_note(game: Game, wait: float = NOTE_WAIT) -> str | tuple[int, int] | None:
     """The challenge's note: "done", its progress, "" for one seen but not
     read, or ``None`` with no note."""
     part = catch_note(game, wait)
-    return None if part is None else note_says(part)
+    return None if part is None else note_says(game, part)
 
 
 def read_score(game: Game) -> tuple[int, int] | None:
@@ -738,23 +847,40 @@ def read_score(game: Game) -> tuple[int, int] | None:
     bx, by, bw, bh = SCORE_BOX
     x, y = title.point
     screen = game.screen
-    return _read_fraction(screen[max(0, y + by):y + by + bh, max(0, x + bx):x + bx + bw])
+    return _read_fraction(game, screen[max(0, y + by):y + by + bh, max(0, x + bx):x + bx + bw])
+
+
+# A challenge's window lies over other tiles, its Start on one's picture: missed there, the tap meant for that
+# tile starts the wrong challenge (seen live: Start scored 0.86 on a phone, against 0.85 asked). A board
+# without a window scores under 0.6.
+BUTTON_SURE = 0.72
+EMPTY_FROM_CLOSE = (-61, 70)  # off the board's X: beside the tabs, over the tiles, where no window reaches
+TAB_SURE = 0.7  # the Challenges tab (0.8 on a phone, whose letters are drawn a little differently)
+TILE_THERE = 14  # a tile's picture against how it looked when the board was read: mean difference, at most
 
 
 def _popup_button(game: Game):
     for name in (T.CG_START, T.CG_TRASH):
-        found = game.find(name)
+        found = game.find(name, threshold=BUTTON_SURE)
         if found is not None:
             return found
     return None
 
 
 def _close_popup(game: Game) -> None:
-    """Tap the Challenges tab (already open): the challenge's window closes."""
+    """Close the challenge's window, if one is open: a tap on the board's
+    empty corner, then on the Challenges tab (already open; a phone's game
+    doesn't close it there)."""
     game.refresh()
     if _popup_button(game) is None:
         return
-    if game.has(T.CG_CHALLENGES_TAB) and game.click(T.CG_CHALLENGES_TAB):
+    close = game.find(T.CG_CLOSE)
+    empty = _off(close.point, EMPTY_FROM_CLOSE, 1.0) if close is not None else None
+    tab = game.find(T.CG_CHALLENGES_TAB, threshold=TAB_SURE) if game.has(T.CG_CHALLENGES_TAB) else None
+    for at in (empty, tab.point if tab is not None else None):
+        if at is None:
+            continue
+        game.tap(*at)
         for _ in range(6):
             game.wait(LOOK_POLL, exact=True)
             game.refresh()
@@ -763,11 +889,25 @@ def _close_popup(game: Game) -> None:
                 return
 
 
+def _uncovered(game: Game, tile: Tile) -> bool:
+    """The tile's picture shows where it was read: nothing lies over it, and
+    the board is scrolled as it was then."""
+    if min(tile.art.shape[:2]) < ART_HALF:  # (the challenge going: its tile was just found by its stopwatch)
+        return True
+    game.refresh()
+    now = _picture(game.screen, tile.point, tile.size)
+    return bool(now.size) and float(np.abs(_signature(now) - _signature(tile.art)).mean()) <= TILE_THERE
+
+
 def _open_tile(game: Game, tile: Tile):
-    """Tap the tile: its window's Start (or Trash), once it shows."""
+    """Tap the tile: its window's Start (or Trash), once it shows. Never
+    tapped unless its picture shows there (another's Start may lie over it)."""
     _close_popup(game)
     _show_page(game, tile.page)
     for _ in range(2):  # once more if the tap was lost (the last window still fading)
+        if not _uncovered(game, tile):
+            log.warning("Clan Games: something lies over a challenge; not tapping there")
+            return None
         game.tap(*tile.point)
         game.screen = None
         deadline = game.clock() + POPUP_WAIT / 2
@@ -800,10 +940,11 @@ def read_going(game: Game) -> tuple[str, str | None] | None:
     clock = _clock(game)
     if clock is None:
         return None
-    cx, cy = clock.x + GOING_TO_TILE[0], clock.y + GOING_TO_TILE[1]
-    art = game.screen[max(0, cy - ART_HALF):cy + ART_HALF, max(0, cx - ART_HALF):cx + ART_HALF].copy()
-    tile = Tile((cx, cy), None, art, unit=unit_on(art, _unit_pictures(game)),
-                builder=is_builder_card(game.screen, (cx, cy)))
+    size = _drawn(game, clock)
+    middle = _off(clock.point, GOING_TO_TILE, size)
+    art = _picture(game.screen, middle, size)
+    tile = Tile(middle, None, art, unit=unit_on(art, _unit_pictures(game)),
+                builder=is_builder_card(game.screen, middle, size), size=size)
     tell(game, tile, None)
     _close_popup(game)
     return (tile.name, tile.kind) if tile.name else None
@@ -821,6 +962,12 @@ def start(game: Game, tile: Tile) -> bool:
         return False
     if not button.name.startswith(T.CG_START):
         return True  # its Trash: it's the one going already
+    name, text = read_popup(game.screen, button.point)
+    if tile.name and difflib.SequenceMatcher(None, _plain(f"{name} {text}"),
+                                             _plain(f"{tile.name} {tile.text}")).ratio() < NAME_ALIKE:
+        log.warning("Clan Games: the window open is %r, not %r; not starting it", name or "?", tile.name)
+        _close_popup(game)
+        return False
     if not _green(game.screen, button):
         log.info("Clan Games: Start is greyed out (a challenge is going, or one was just trashed)")
         return False
@@ -847,18 +994,21 @@ def trash_going(game: Game) -> bool:
     clock = _clock(game)
     if clock is None:
         return False
-    cx, cy = clock.x + GOING_TO_TILE[0], clock.y + GOING_TO_TILE[1]
-    button = _open_tile(game, Tile((cx, cy), None, np.zeros((1, 1, 3), np.uint8)))
+    middle = _off(clock.point, GOING_TO_TILE, _drawn(game, clock))
+    button = _open_tile(game, Tile(middle, None, np.zeros((1, 1, 3), np.uint8)))
     if button is None or not button.name.startswith(T.CG_TRASH):
         _close_popup(game)
         return False
     return trash(game)
 
 
-def army_units(game: Game, wanted: list[str], pictures: dict[str, np.ndarray]) -> dict[str, bool] | None:
-    """Which of ``wanted`` (donate picture names) the army has, from the
-    army window (Battle, Edit Army: its rows above the Clan Castle's);
-    ``None`` if it couldn't be opened. The board is closed first."""
+def army_units(game: Game, wanted: list[str], pictures: dict[str, np.ndarray],
+               hero_levels: dict[str, int] | None = None) -> dict[str, bool] | None:
+    """Which of ``wanted`` (donate picture names, or ``HOME_HEROES``) the
+    army has, from the army window (Battle, Edit Army: its rows above the
+    Clan Castle's, and the hero cards left of them, told by
+    ``hero_levels``); ``None`` if it couldn't be opened. The board is
+    closed first."""
     from farmbot.tasks import clan
 
     close_board(game)
@@ -869,7 +1019,12 @@ def army_units(game: Game, wanted: list[str], pictures: dict[str, np.ndarray]) -
         game.refresh()
         left = band.x - ARMY_LEFT
         area = Rect(left, 0, game.size[0] - left, band.y)
-        return {name: in_army(game.screen, area, pictures[name]) for name in wanted if name in pictures}
+        has = {name: in_army(game.screen, area, pictures[name]) for name in wanted if name in pictures}
+        heroes = [name for name in wanted if name in HOME_HEROES]
+        if heroes:
+            shown = heroes_shown(_ocr(game.screen[:band.y, :max(0, left)], 1.0), hero_levels or {})
+            has.update({name: name in shown for name in heroes})
+        return has
     finally:
         clan._close_army(game)
 
@@ -878,12 +1033,14 @@ ARMY_FRESH = 2 * 60 * 60  # s an army reading is kept
 
 
 def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None = None, full: Collection[str] = (),
-         per_battle: dict | None = None) -> Visit:
+         per_battle: dict | None = None, home: bool = True, ended: Callable[[], None] | None = None) -> Visit:
     """Look at the board (the home village showing) and start the best
     challenge the farm can do; with none, trade one in (``cfg.trade_in``).
-    ``builder``: Builder Base battles count (the builder base is farmed).
+    ``builder``, ``home``: that village's battles count (it's farmed).
     ``full``: the storages full or close to it: loot challenges for them
-    are skipped (and one going is traded in, ``cfg.trade_in``)."""
+    are skipped (and one going is traded in, ``cfg.trade_in``).
+    ``ended``: called from the village once the challenge that was going is
+    found over, before the next is chosen (the player's own army put back)."""
     visit = Visit()
     _scroll.update(page=0, swipe=None)
     if not ready(game):
@@ -898,10 +1055,14 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
         if memory is not None:
             if score is not None:
                 memory.score = score[0]
+                if memory.first_score is None:
+                    memory.first_score = score[0]
             elif memory.score is not None:
                 score = (memory.score, 10000)  # (as counted: it didn't read)
         if score is not None and score[0] >= min(goal_of(cfg), score[1]):
             log.info("Clan Games: your score reached its goal (%d/%d, goal %d)", *score, goal_of(cfg))
+            if memory is not None:
+                memory.new_going(None)
             return Visit(capped=True, wait=24 * 60 * 60)
         done = read_progress(game) if going(game) else None
         if going(game) and ((done is not None and done[0] >= done[1]) or game.find_all(T.CG_MEDAL)):
@@ -917,20 +1078,40 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
             finished = True
             game.wait(MEDALS_WAIT)
             close_board(game)
+            if ended is not None:
+                ended()
             if not open_board(game):
                 return visit
             done = read_progress(game) if going(game) else None
         if going(game):
             return _while_going(game, cfg, memory, done, score, full)
+        if memory is not None and memory.going is not None and not game.find_all(T.CG_MEDAL):
+            # The others are still grey: it's going on, only its stopwatch wasn't found.
+            log.info("Clan Games: no other challenge can be started: %r is taken to be going still", memory.going[0])
+            _keep_board(game)
+            return _while_going(game, cfg, memory, None, score, full)
         if memory is not None and memory.going is not None:
             memory.new_going(None)  # it's over: its points may still be flying to the score
             finished = True
             game.wait(MEDALS_WAIT)
+            if ended is not None:
+                close_board(game)
+                ended()
+                if not open_board(game):
+                    return visit
             game.screen = None
             game.refresh()
-        return _from_board(game, cfg, builder, memory, full, per_battle, finished, visit)
+        return _from_board(game, cfg, builder, memory, full, per_battle, finished, visit, home)
     finally:
         close_board(game)
+
+
+BOARD_SCREENS = Path("screens/clan_games")  # the last few boards whose going challenge wasn't found, for a look later
+
+
+def _keep_board(game: Game) -> None:
+    from farmbot.tasks.village import _keep_screen
+    _keep_screen(BOARD_SCREENS, game.screen)
 
 
 def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] | None,
@@ -944,10 +1125,15 @@ def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] |
         memory.going, memory.sure = what, True
     name, kind = what or ("", None)
     if memory is not None and done is not None:
-        if memory.progress is not None and done[0] > memory.progress:
+        if done[0] > (memory.progress or 0):
             memory.idle = 0  # (it went on: its note was missed)
         memory.progress = done[0]
-    stuck = stuck_after(cfg)
+    if memory is not None:
+        memory.unread = done is None and memory.idle >= stuck_after(cfg) > 0
+    stuck = stuck_after(cfg, memory)
+    if memory is not None and memory.unread and memory.idle < stuck:
+        log.info("Clan Games: %r: no note in %d battles, but how far it is doesn't read: kept until %d",
+                 name or "?", memory.idle, stuck)
     if stuck and memory is not None and memory.idle >= stuck and cfg.trade_in:
         if trash_going(game):
             log.info("Clan Games: traded in %r: no progress in %d of its battles", name or "the challenge",
@@ -971,7 +1157,7 @@ def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] |
 
 
 def _from_board(game: Game, cfg, builder: bool, memory: Memory | None, full, per_battle: dict | None,
-                finished: bool, visit: Visit) -> Visit:
+                finished: bool, visit: Visit, home: bool = True) -> Visit:
     """None going: start the best challenge on the board, or trade one in. ``finished``: one
     was just done (one the farm can't do may be cleared out first); ``visit``: returned when
     nothing happens."""
@@ -982,9 +1168,24 @@ def _from_board(game: Game, cfg, builder: bool, memory: Memory | None, full, per
     pictures = _unit_pictures(game)
     for tile in tiles:
         tile.unit = unit_on(tile.art, pictures)
-    chosen = _choose(game, tiles, builder, memory, pictures, full, per_battle)
-    cant = [t for t in tiles if t.name and cant_do(t, builder, memory)]
-    others = [t for t in tiles if t is not chosen and t.name and not cant_do(t, builder, memory)]
+    chosen = _choose(game, tiles, builder, memory, pictures, full, per_battle, home)
+    # (One for a village that's done for now is kept for another day: it isn't one the farm can't do.)
+    boat = builder or not home
+    cant = [t for t in tiles if t.name and cant_do(t, boat, memory)]
+    others = [t for t in tiles if t is not chosen and t.name and not cant_do(t, boat, memory)]
+    least = getattr(cfg, "least_rate", 0.0)
+    if chosen is not None and cfg.trade_in and least and not (memory is not None and memory.poor):
+        best = rate(chosen, per_battle)
+        if best < least:
+            swap = max(cant, key=lambda t: t.points or 0) if cant else min(
+                [t for t in tiles if t.name], key=lambda t: rate(t, per_battle), default=chosen)
+            if open_board(game) and start(game, swap) and trash(game):
+                log.info("Clan Games: the best challenge, %r, is worth %d points a battle: traded in %r for a new "
+                         "one", chosen.name, best, swap.name)
+                if memory is not None:
+                    memory.poor = True  # (the best one is taken next time, whatever it's worth)
+                return Visit(traded=True, wait=TRASH_WAIT)
+            log.info("Clan Games: couldn't trade in %r", swap.name)
     if (chosen is not None and finished and cant and cfg.trade_in and getattr(cfg, "clear_out", False)
             and len(others) < CLEAR_OUT_BELOW):
         # One the farm can't do takes a place on the board for good: traded in, a new one comes in
@@ -1002,7 +1203,7 @@ def _from_board(game: Game, cfg, builder: bool, memory: Memory | None, full, per
             log.info("Clan Games: started %r for %s points", chosen.name or chosen.unit, chosen.points)
             if memory is not None:
                 memory.new_going((chosen.name, chosen.kind), chosen.points)
-                memory.sure = True
+                memory.sure, memory.poor = True, False
             return Visit(started=chosen.name or chosen.unit or "?", wait=LOOK_EVERY, kind=chosen.kind,
                          name=chosen.name)
         log.info("Clan Games: %r didn't start", chosen.name)
@@ -1015,12 +1216,53 @@ def _from_board(game: Game, cfg, builder: bool, memory: Memory | None, full, per
         return visit
     if not open_board(game):
         return visit
-    swap = min(tiles, key=lambda t: t.points or 0)
+    useless = tiles if home and builder else cant  # (the rest can be done once their village is farmed again)
+    if not useless:
+        log.info("Clan Games: no challenge for the village being farmed; looking again later")
+        return visit
+    swap = min(useless, key=lambda t: t.points or 0)
     if start(game, swap) and trash(game):
         log.info("Clan Games: traded in %r (none could be done) for a new challenge", swap.name or "?")
         return Visit(traded=True, wait=TRASH_WAIT)
     log.info("Clan Games: couldn't trade a challenge in")
     return visit
+
+
+def swap_out(game: Game, cfg: ClanGamesConfig, memory: Memory | None = None) -> bool:
+    """Trash a challenge the farm can't do, none being started after it (the bot is stopping):
+    the one with the most points. True if one was."""
+    _scroll.update(page=0, swipe=None)
+    if not ready(game) or not open_board(game):
+        return False
+    try:
+        if going(game):
+            log.info("Clan Games: a challenge is going: nothing is trashed for the next run")
+            return False
+        tiles = read_board(game)
+        pictures = _unit_pictures(game)
+        for tile in tiles:
+            tile.unit = unit_on(tile.art, pictures)
+            tell(game, tile, memory)
+            _name_unit(tile, pictures)
+        _close_popup(game)
+        # (A unit the army hasn't today may be in it by then: only what's never done.)
+        cant = [t for t in tiles if t.name and not t.kind]
+        if not cant:
+            log.info("Clan Games: nothing on the board to trash for the next run")
+            return False
+        swap = max(cant, key=lambda t: t.points or 0)
+        if start(game, swap) and trash(game):
+            log.info("Clan Games: trashed %r (one the farm can't do): a new one for the next run", swap.name)
+            return True
+        log.info("Clan Games: couldn't trash %r", swap.name)
+        return False
+    finally:
+        close_board(game)
+
+
+def rate(tile: Tile, per_battle: dict | None = None) -> float:
+    """Points a battle, by ``WORTH`` and :func:`battles_for`."""
+    return (tile.points or 0) * WORTH.get(tile.kind or "", 0.8) / battles_for(tile, per_battle)
 
 
 def cant_do(tile: Tile, builder: bool, memory: Memory | None) -> bool:
@@ -1035,7 +1277,8 @@ def cant_do(tile: Tile, builder: bool, memory: Memory | None) -> bool:
 
 
 def _choose(game: Game, tiles: list[Tile], builder: bool, memory: Memory | None,
-            pictures: dict[str, np.ndarray], full=(), per_battle: dict | None = None) -> Tile | None:
+            pictures: dict[str, np.ndarray], full=(), per_battle: dict | None = None,
+            home: bool = True) -> Tile | None:
     """The challenge to start, of those the farm can do: the most points
     (by ``WORTH``) for the battles it takes (:func:`battles_for`). Each is
     opened (or recalled) only as needed, best first."""
@@ -1049,14 +1292,15 @@ def _choose(game: Game, tiles: list[Tile], builder: bool, memory: Memory | None,
 
     for tile in sorted(tiles, key=lambda t: (t.page != here, -worth(t, guess(t)))):
         tell(game, tile, memory)
+        _name_unit(tile, pictures)
     _close_popup(game)
-    doable = [t for t in tiles if t.kind and (t.kind != "builder" or builder)]
+    doable = [t for t in tiles if t.kind and (builder if t.kind == "builder" else home)]
     filled = [t for t in doable if t.kind == "loot" and _filled(t.name, t.text, full)]
     if filled:
         log.info("Clan Games: skipping %s: %s storage is (nearly) full", ", ".join(repr(t.name) for t in filled),
                  "/".join(sorted(full)))
         doable = [t for t in doable if t not in filled]
-    doable.sort(key=lambda t: -worth(t, t.kind) / battles_for(t, per_battle))
+    doable.sort(key=lambda t: -rate(t, per_battle))
     units = [t.unit for t in doable if t.kind == "unit" and t.unit]
     has: dict[str, bool] = {}
     if units:
@@ -1064,7 +1308,7 @@ def _choose(game: Game, tiles: list[Tile], builder: bool, memory: Memory | None,
         if fresh and all(u in memory.army for u in units):
             has = memory.army
         else:
-            read = army_units(game, units, pictures)
+            read = army_units(game, units, pictures, memory.hero_levels if memory is not None else None)
             if read is not None:
                 has = read
                 if memory is not None:

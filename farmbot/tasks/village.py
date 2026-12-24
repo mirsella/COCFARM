@@ -580,7 +580,7 @@ def wait_for_reload(game: Game) -> None:
     log.warning("The game didn't come back within %ds of Reload or Try Again", RELOAD_WAIT)
 
 
-STAR_CHEST_WAIT = 4.0  # s after the Star Bonus's Claim for its chest ("Tap!") to show
+STAR_CHEST_WAIT = 9.0  # s after the Star Bonus's Claim for its chest ("Tap!") to show (it took 5-9 s on a phone)
 
 
 def _await_star_chest(game: Game) -> None:

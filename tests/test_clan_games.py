@@ -1,9 +1,11 @@
 """Clan Games (farmbot/tasks/clan_games.py), on screens recorded on 2026-11-22."""
 
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
@@ -180,6 +182,19 @@ def test_play_stops_at_the_score_cap(repo_vision, monkeypatch):
     assert visit.capped
 
 
+def test_what_a_run_earned_counts_from_the_first_board_read(make_game, monkeypatch):
+    game, _ = make_game(lambda d: np.zeros((1080, 1920, 3), np.uint8))
+    memory, scores = clan_games.Memory(score=3000), iter((None, (3900, 10000), (4300, 10000)))  # (3000: kept)
+    for name, says in (("ready", True), ("open_board", True), ("close_board", None)):
+        monkeypatch.setattr(clan_games, name, lambda *_, says=says: says)
+    monkeypatch.setattr(clan_games, "read_score", lambda _: next(scores))
+    firsts = []
+    for _ in range(3):
+        clan_games.play(game, SimpleNamespace(trade_in=False, goal="1000"), builder=False, memory=memory)
+        firsts.append(memory.first_score)
+    assert firsts == [None, 3900, 3900] and memory.score == 4300
+
+
 def test_play_stops_at_the_goal(repo_vision, monkeypatch):
     """4,000 is the bonus tier some stop at: past it with "Play up to 4,000", no challenge is taken."""
     monkeypatch.setattr(clan_games, "_ocr", lambda image, zoom: ["4100/10000"])
@@ -199,7 +214,7 @@ def test_the_score_is_counted_when_it_doesnt_read(repo_vision, monkeypatch):
     memory = clan_games.Memory(score=3800)
     visit = clan_games.play(showing(repo_vision, "board_free"), SimpleNamespace(trade_in=False, goal="4000"),
                             builder=False, memory=memory)
-    assert not visit.capped
+    assert not visit.capped and memory.first_score is None
     memory.score += 300  # (a 300-point challenge done)
     visit = clan_games.play(showing(repo_vision, "board_free"), SimpleNamespace(trade_in=False, goal="4000"),
                             builder=False, memory=memory)
@@ -299,7 +314,7 @@ def _games_bot(make_game, when, enabled=True):
 
 def test_the_round_plays_the_games_only_while_they_run(make_game, monkeypatch):
     calls = []
-    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None: calls.append(1) or clan_games.Visit(
+    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: calls.append(1) or clan_games.Visit(
         going=True, wait=clan_games.LOOK_EVERY))
     monkeypatch.setattr(clan_games, "collect_rewards", lambda game: calls.append("rewards") or None)
 
@@ -324,7 +339,7 @@ def test_the_round_plays_the_games_only_while_they_run(make_game, monkeypatch):
 
 def test_the_round_doesnt_follow_choose_after_a_trade_in(make_game, monkeypatch):
     calls = []
-    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None: calls.append(1) or clan_games.Visit(
+    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: calls.append(1) or clan_games.Visit(
         traded=True, wait=clan_games.TRASH_WAIT))
     bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
     monkeypatch.setattr(bot.game, "has", lambda name: True)
@@ -439,11 +454,27 @@ def test_battles_fight_on_only_for_challenges_they_help(make_game):
 
 
 def test_the_round_remembers_what_is_going(make_game, monkeypatch):
-    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None: clan_games.Visit(
+    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: clan_games.Visit(
         started="Star Collector", kind="stars", name="Star Collector", wait=clan_games.LOOK_EVERY))
     bot, _, _ = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
     bot._clan_games()
     assert bot._games_going == ("Star Collector", "stars") and bot._fight_for_games()
+
+
+def test_a_going_challenge_whose_stopwatch_isnt_found_is_kept_while_the_others_are_grey(make_game, monkeypatch, tmp_path):
+    """On the phone, Dark Elixir Heist's stopwatch wasn't found once: the bot forgot the challenge."""
+    monkeypatch.chdir(tmp_path)
+    game, _ = make_game(lambda d: np.zeros((720, 1280, 3), np.uint8))
+    for name, says in (("ready", True), ("open_board", True), ("close_board", None), ("read_score", (6300, 10000)),
+                       ("going", False)):
+        monkeypatch.setattr(clan_games, name, lambda *a, says=says: says)
+    monkeypatch.setattr(game, "find_all", lambda name, *a, **k: [])  # no other in colour: none can be started
+    game.refresh()
+    memory = clan_games.Memory(going=("Dark Elixir Heist", "loot"), going_points=300, sure=True, progress=2161)
+    visit = clan_games.play(game, SimpleNamespace(trade_in=True), builder=False, memory=memory)
+    assert visit.going and visit.name == "Dark Elixir Heist"
+    assert memory.going == ("Dark Elixir Heist", "loot") and memory.going_points == 300 and memory.progress == 2161
+    assert list((tmp_path / clan_games.BOARD_SCREENS).glob("*.png"))  # kept, to see why
 
 
 def test_a_done_challenges_medals_are_let_land_before_the_board_is_read(repo_vision, monkeypatch):
@@ -463,9 +494,9 @@ def test_a_done_challenges_medals_are_let_land_before_the_board_is_read(repo_vis
 def test_the_board_waits_for_the_note_while_fighting_on(make_game, monkeypatch):
     """Fighting on, the board is looked at once the note says "Completed!", or after a few battles with no note."""
     calls, notes = [], []
-    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None: calls.append(1) or clan_games.Visit(
+    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: calls.append(1) or clan_games.Visit(
         going=True, kind="stars", name="Star Collector", wait=clan_games.LOOK_EVERY))
-    monkeypatch.setattr(clan_games, "note_says", lambda part: notes.pop(0))
+    monkeypatch.setattr(clan_games, "note_says", lambda game, part: notes.pop(0))
     bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
     bot.config.clan_games.stuck_after = "0"  # (a stuck challenge: its own test)
     real_note = bot._games_note
@@ -701,7 +732,7 @@ def test_one_it_cant_do_is_cleared_out_after_a_challenge_is_done(repo_vision, mo
             trashed.append(1)
             state["now"] = "board_busy"
 
-    def choose(game, tiles, builder, memory, pictures, full=(), per_battle=None):
+    def choose(game, tiles, builder, memory, pictures, full=(), per_battle=None, **_):
         for i, t in enumerate(tiles):
             t.name, t.kind = ("Star Collector", "stars") if i == 0 else ("Winning Streak", None)
         tiles[1].points = 800
@@ -720,7 +751,7 @@ def test_one_it_cant_do_is_cleared_out_after_a_challenge_is_done(repo_vision, mo
     visit = clan_games.play(game, SimpleNamespace(trade_in=True, clear_out=False), builder=False, memory=memory)
     assert visit.started == "Star Collector" and not trashed  # clearing out is off: the next one starts
 
-    def plenty(game, tiles, builder, memory, pictures, full=(), per_battle=None):
+    def plenty(game, tiles, builder, memory, pictures, full=(), per_battle=None, **_):
         for i, t in enumerate(tiles):
             t.name, t.kind = ("Star Collector", "stars") if i < 4 else ("Winning Streak", None)
         return tiles[0]
@@ -760,10 +791,10 @@ def test_a_builder_base_card_is_a_builder_challenge_whatever_it_says():
 def test_a_builder_challenge_going_sends_the_bot_to_builder_battles(make_game, monkeypatch):
     """Mode "home" too: its battles are Builder Base ones, until the note says it's done."""
     seen, notes = [], []
-    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None: seen.append(builder) or
+    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: seen.append(builder) or
                         clan_games.Visit(started="Builder Hall Blow Up", kind="builder", name="Builder Hall Blow Up",
                                          wait=clan_games.LOOK_EVERY))
-    monkeypatch.setattr(clan_games, "note_says", lambda part: notes.pop(0))
+    monkeypatch.setattr(clan_games, "note_says", lambda game, part: notes.pop(0))
     bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
     bot.config.bot.mode = "home"
     assert bot.playing() == "home"
@@ -825,11 +856,43 @@ def test_a_challenge_stuck_for_a_few_battles_is_traded_in(repo_vision, monkeypat
     assert visit.traded and trashed == [1] and memory.going is None and memory.idle == 0
 
 
+def test_a_challenge_whose_progress_is_new_or_unread_isnt_trashed(monkeypatch):
+    """Notes missed: the first count read says it went on; one that doesn't read is kept twice as long."""
+    trashed = []
+    monkeypatch.setattr(clan_games, "trash_going", lambda game: trashed.append(1) or True)
+    monkeypatch.setattr(clan_games, "read_going", lambda game: ("Lord of Destruction", "destroy"))
+    cfg = SimpleNamespace(trade_in=True, stuck_after="5")
+
+    def look(idle, done):
+        memory = clan_games.Memory(going=("Lord of Destruction", "destroy"), sure=True, progress=None, idle=idle)
+        return clan_games._while_going(None, cfg, memory, done, None, ()), memory
+
+    visit, memory = look(5, (240, 300))
+    assert visit.going and not trashed and memory.idle == 0 and memory.progress == 240
+    assert look(5, None)[0].going and look(9, None)[0].going and not trashed
+    assert look(10, None)[0].traded and trashed == [1]
+    assert look(5, (0, 300))[0].traded  # read, and nothing done
+
+
+def test_a_builder_challenge_that_doesnt_read_is_fought_for_until_its_traded(make_game, monkeypatch):
+    """Else its battles stop at half the count that trades it in, and it stays for good."""
+    monkeypatch.setattr(clan_games, "read_going", lambda game: ("Boom", "builder"))
+    bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
+    bot.config.clan_games.stuck_after = "3"
+    memory = bot._games_memory
+    memory.going, memory.sure, memory.idle = ("Boom", "builder"), True, 3
+    assert clan_games._while_going(None, bot.config.clan_games, memory, None, None, ()).going
+    bot._games_going, bot._games_after = memory.going, clock["now"] + timedelta(hours=1)
+    assert bot._games_building() and not bot._games_stuck()
+    memory.idle = 6
+    assert bot._games_stuck()
+
+
 def test_its_battles_with_no_progress_are_counted(make_game, monkeypatch):
     """No note, or one no further: counted (its own village's battles only); then the board is looked at."""
     notes, calls = [], []
-    monkeypatch.setattr(clan_games, "note_says", lambda part: notes.pop(0))
-    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None: calls.append(1) or
+    monkeypatch.setattr(clan_games, "note_says", lambda game, part: notes.pop(0))
+    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: calls.append(1) or
                         clan_games.Visit(going=True, kind="destroy", name="Destroy X-Bows", wait=clan_games.LOOK_EVERY))
     bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
     bot._clan_games()
@@ -857,6 +920,51 @@ def test_its_battles_with_no_progress_are_counted(make_game, monkeypatch):
     assert calls == [1, 1]  # looked at now, not in an hour
     bot.config.clan_games.stuck_after = "0"
     assert not bot._games_stuck()
+
+
+def test_a_note_reads_without_the_edge_of_its_title(repo_vision, monkeypatch):
+    """Seen live: the title's lower edge at the top of the cut kept "Completed!" from being read."""
+    bar = np.zeros((36, 242, 3), np.uint8)
+    monkeypatch.setattr(clan_games, "_ocr", lambda image, zoom: ["Completed!"] if len(image) <= 30 else [])
+    monkeypatch.setattr(clan_games, "_read_fraction", lambda game, image: None)
+    assert clan_games.note_says(SimpleNamespace(vision=repo_vision), bar) == "done"
+    monkeypatch.setattr(clan_games, "_ocr", lambda image, zoom: [])
+    assert clan_games.note_says(SimpleNamespace(vision=repo_vision), bar) == ""
+
+
+@pytest.mark.parametrize("text, says", [("1/2", (1, 2)), ("72/300", (72, 300)), ("9/2", ""), ("12", ""),
+                                        ("5 3/9", "")])  # (a digit that didn't show)
+def test_a_count_the_text_reader_sees_nothing_in_is_read_by_its_digits(repo_vision, monkeypatch, text, says):
+    """A phone's text reader reads nothing in a note's "1/2"."""
+    monkeypatch.setattr(clan_games, "_ocr", lambda image, zoom: [])
+    fonts = Path(__file__).resolve().parents[1] / "templates" / "fonts"
+    bar, x = np.full((36, 242, 3), (150, 70, 40), np.uint8), 100
+    for char in text:
+        if char == " ":
+            x += 13
+            continue
+        picture = fonts / ("request/slash_1.png" if char == "/" else f"capital_count/{char}_1.png")
+        glyph = cv2.imread(str(picture), cv2.IMREAD_GRAYSCALE)
+        glyph = cv2.resize(glyph, (round(glyph.shape[1] * 13 / glyph.shape[0]), 13), interpolation=cv2.INTER_NEAREST)
+        bar[12:25, x:x + glyph.shape[1]][glyph > 0] = 255
+        x += glyph.shape[1] + 2
+    assert clan_games.note_says(SimpleNamespace(vision=repo_vision), bar) == says
+
+
+def test_a_note_that_doesnt_read_has_the_board_looked_at(make_game, monkeypatch, tmp_path):
+    """It may have said "Completed!" (seen live: two battles more for a challenge that was done)."""
+    calls = []
+    monkeypatch.setattr("farmbot.botparts.clan_games.NOTE_SCREENS", tmp_path / "notes")
+    monkeypatch.setattr(clan_games, "note_says", lambda game, part: "")
+    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: calls.append(1) or
+                        clan_games.Visit(going=True, kind="destroy", name="Destroy X-Bows", wait=clan_games.LOOK_EVERY))
+    bot, _, _ = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
+    bot._clan_games()
+    bot.game.games_note = np.zeros((4, 4, 3), np.uint8)
+    bot._games_note("home")
+    bot._clan_games()
+    assert calls == [1, 1]
+    assert len(list((tmp_path / "notes").iterdir())) == 1  # kept, to see why it didn't read
 
 
 # -- picking the quickest points ---------------------------------------------------
@@ -887,3 +995,394 @@ def test_a_count_misread_before_its_x_still_reads():
     assert clan_games.need_of("thstroy GOX B\ufffdldtngs in mailder Battles.") == 60
     assert clan_games.need_of("Destroy lx Buil&'t\ufffd Hatl in Babbles.") == 1
     assert clan_games.need_of("Destroy X\ufffdBow in Mdbiplayer\ufffd") is None
+
+
+def test_a_phones_board_is_told_like_the_pcs():
+    """Challenges as read on a phone's board on 2026-12-22."""
+    lord = "Gather a total of 300% destruction From Multiplayer Battles."
+    assert clan_games.classify("LoRdof Destruction", lord) == "destroy"
+    art = np.zeros((4, 4, 3), np.uint8)
+    battles = lambda kind, text: clan_games.battles_for(clan_games.Tile((0, 0), 600, art, text=text, kind=kind))  # noqa: E731
+    assert battles("destroy", lord) == 4.0  # percent, not buildings
+    assert battles("destroy", "Destroy 300x Buildings in Multiplayer Battles.") == 5.0
+    assert battles("destroy", "Destroy 2x Spell Factory in Multiplayer Battles.") == 2.5  # one on each base
+
+
+def test_the_sentence_names_the_unit():
+    text = "Earn a Star in 5x Multiplayer Battles using at least one Super Yeti."
+    assert clan_games.unit_named(text, ["yeti", "super_yeti", "golem"]) == "super_yeti"
+    assert clan_games.unit_named("Win 3 stars", ["yeti"]) is None
+
+
+def test_a_heros_challenge_is_not_taken_for_a_troops():
+    """Seen live: "using Barbarian King" was skipped, the army having no Barbarian."""
+    tile = clan_games.Tile((0, 0), 500, np.zeros((144, 144, 3), np.uint8), kind="unit",
+                           text="Earn a star in 3x multiplayer battles using Barbarian King.")
+    clan_games._name_unit(tile, {"barbarian": None, "minion": None})
+    assert tile.unit == "barbarian_king"
+
+
+def test_heroes_in_the_army_are_told_by_their_level():
+    levels = {"barbarian_king": 74, "archer_queen": 69, "grand_warden": 50, "royal_champion": 29, "minion_prince": 29}
+    shown = ["MY ArmY", "4/4", "29", "69", "74", "53"]
+    assert clan_games.heroes_shown(shown, levels) == {"barbarian_king", "archer_queen"}  # (one 29 of two: whose?)
+    assert "minion_prince" in clan_games.heroes_shown(shown + ["29"], levels)
+
+
+def _drawn_board(size: float = 1.0) -> np.ndarray:
+    """Two tiles drawn at ``size``: a home one, then a Builder Base one."""
+    import cv2
+
+    from farmbot.vision import TemplateLibrary
+
+    _, medal = TemplateLibrary(REPO_TEMPLATES).get("clan_games/medal")[0]
+    screen = np.full((700, 1177, 3), 225, np.uint8)
+    noise = np.random.default_rng(1)
+    for x, frame in ((400, (235, 190, 150)), (700, (105, 75, 5))):
+        cv2.rectangle(screen, (x - 74, 226), (x + 74, 374), frame, -1)
+        blobs = noise.integers(0, 255, (9, 9, 3), np.uint8)
+        screen[234:366, x - 66:x + 66] = cv2.resize(blobs, (132, 132), interpolation=cv2.INTER_CUBIC)
+        h, w = medal.shape[:2]
+        mx, my = x + 55, 300 + 97
+        screen[my - h // 2:my - h // 2 + h, mx - w // 2:mx - w // 2 + w] = medal[..., :3]
+    return cv2.resize(screen, None, fx=size, fy=size, interpolation=cv2.INTER_AREA) if size != 1.0 else screen
+
+
+@pytest.mark.parametrize("size", [1.0, 0.92])
+def test_tiles_are_read_in_their_place_at_the_size_theyre_drawn(repo_vision, size):
+    """A phone draws the board's tiles at 0.92 of the pictures' size."""
+    screen = _drawn_board(size)
+    game = real_game(repo_vision, lambda d: screen)[0]
+    game.screen = screen
+    from farmbot.vision import Match
+
+    medals = [Match("clan_games/medal", round((x + 55) * size), round(397 * size), 1.0, round(22 * size),
+                    round(28 * size)) for x in (400, 700)]
+    game.find_all = lambda name, **_: medals
+    tiles = clan_games.read_tiles(game)
+    assert [t.builder for t in tiles] == [False, True]
+    for tile, x in zip(tiles, (400, 700)):
+        assert abs(tile.point[0] - x * size) <= 2 and abs(tile.point[1] - 300 * size) <= 2
+        assert abs(tile.art.shape[0] - 144) <= 3  # its picture is kept at the pictures' size
+
+
+def test_a_covered_tile_is_never_tapped(repo_vision, monkeypatch):
+    """Another challenge's window lay over the tile, its Start where the tap
+    went: it started the wrong challenge (seen live)."""
+    board = _drawn_board()
+    game = real_game(repo_vision, lambda d: board)[0]
+    art = clan_games._picture(board, (400, 300), 1.0)
+    tile = clan_games.Tile((400, 300), 600, art)
+    covered = board.copy()
+    covered[150:420, 250:480] = (40, 200, 60)
+    monkeypatch.setattr(clan_games, "_popup_button", lambda game: None)  # (the window wasn't seen)
+    taps, showing_now = [], {"screen": covered}
+    monkeypatch.setattr(game, "refresh", lambda: setattr(game, "screen", showing_now["screen"]))
+    monkeypatch.setattr(game, "tap", lambda *at: taps.append(at))
+    assert clan_games._open_tile(game, tile) is None and not taps
+    showing_now["screen"] = board
+    clan_games._open_tile(game, tile)
+    assert taps[0] == (400, 300)
+
+
+def test_start_isnt_pressed_in_another_challenges_window(repo_vision, monkeypatch):
+    game = real_game(repo_vision, lambda d: _drawn_board())[0]
+    game.screen = _drawn_board()
+    text = "Destroy 300x Buildings in Multiplayer Battles."
+    tile = clan_games.Tile((400, 300), 600, np.zeros((1, 1, 3), np.uint8), name="Building Breakdown", text=text)
+    button = SimpleNamespace(name="clan_games/start", point=(500, 400), x=500, y=400, w=80, h=36)
+    window = {"says": ("Fire All Barrels!", "Destroy 4x Multi Mortar in Builder Battles.")}
+    monkeypatch.setattr(clan_games, "_open_tile", lambda game, tile: button)
+    monkeypatch.setattr(clan_games, "_close_popup", lambda game: None)
+    monkeypatch.setattr(clan_games, "_green", lambda screen, match: True)
+    monkeypatch.setattr(clan_games, "read_popup", lambda *_: window["says"])
+    monkeypatch.setattr(game, "wait_for", lambda *_, **__: object())
+    pressed = []
+    monkeypatch.setattr(game, "tap_match", pressed.append)
+    assert clan_games.start(game, tile) is False and not pressed
+    window["says"] = ("Building BreakdowN", text)
+    assert clan_games.start(game, tile) is True and pressed == [button]
+
+
+# -- challenges that ride along with the farming (extra_battles off) -------------
+def _riding_bot(make_game, monkeypatch, loot, stars=0):
+    from farmbot import starbonus
+    from farmbot.tasks.search import Loot
+
+    bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
+    cfg = bot.config
+    cfg.bot.mode, cfg.bot.stop_when_any, cfg.bot.full_share, cfg.bot.finish_star_bonus = "auto", True, 0.9, True
+    cfg.clan_games.extra_battles = False
+    cfg.storage.gold = cfg.storage.elixir = cfg.storage.builder_gold = cfg.storage.builder_elixir = 1000
+    left = {"home": stars, "builder": stars}
+    monkeypatch.setattr(starbonus, "left", lambda game, where: left[where])
+    return bot, Loot(*loot, 0), left, clock
+
+
+def test_a_village_is_done_with_one_storage_nearly_full_and_its_star_bonus_earned(make_game, monkeypatch):
+    bot, loot, left, _ = _riding_bot(make_game, monkeypatch, (910, 100), stars=2)
+    both = ["gold", "elixir"]
+    assert not bot._farmed("home", both, loot)  # two stars to earn
+    left["home"] = None
+    assert not bot._farmed("home", both, loot)  # couldn't be read: not taken as earned
+    left["home"] = 0
+    assert bot._farmed("home", both, loot)
+    bot.config.bot.stop_when_any = False
+    assert not bot._farmed("home", both, loot)
+
+
+def test_a_full_storage_ends_it_whatever_challenge_is_going(make_game, monkeypatch):
+    bot, loot, _, _ = _riding_bot(make_game, monkeypatch, (910, 100))
+    bot._games_going = ("Star Collector", "stars")
+    assert bot._farmed("home", ["gold", "elixir"], loot)
+
+
+def test_told_to_continue_full_storages_dont_stop_it(make_game, monkeypatch):
+    """Each village's Star Bonus is earned, then it stays in the second one."""
+    bot, loot, left, clock = _riding_bot(make_game, monkeypatch, (1000, 1000), stars=2)
+    both, bot.past_full = ["gold", "elixir"], True
+    assert not bot._farmed("home", both, loot)
+    left["home"] = 0
+    assert bot._farmed("home", both, loot)
+    bot._no_boat = True
+    assert not bot._farmed("home", both, loot)  # nowhere else to go
+    bot._no_boat = False
+    bot._extra_paused["builder"] = clock["now"] + timedelta(hours=1)
+    assert not bot._farmed("home", both, loot)  # not played for a while, after failing
+    bot._extra_paused.clear()
+    assert bot._room(loot, both) is None  # its battles don't end on them either
+    bot.past_full = False
+    assert bot._room(loot, both) == {"gold": 0, "elixir": 0}
+    bot.past_full = True
+    bot.full_villages.add("home")
+    left["builder"] = 0
+    assert not bot._farmed("builder", both, loot)
+
+
+def test_the_last_look_at_the_games_doesnt_hide_why_it_stopped(make_game, monkeypatch):
+    bot, _, _ = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
+    said, bot._on_status = [], lambda text: said.append(text)
+    bot.config.clan_games.swap_at_end = True
+
+    def cycle():
+        bot.storage_full = True
+        bot.status("Stopped: storage full (gold)")
+
+    monkeypatch.setattr(bot, "cycle", cycle)
+    monkeypatch.setattr(bot, "_games_at_end", lambda: bot.status("Clan Games"))
+    bot.run()
+    assert said[-3:] == ["Stopped: storage full (gold)", "Clan Games", "Stopped: storage full (gold)"]
+
+
+def test_no_builder_battles_for_a_challenge_once_that_village_is_done(make_game, monkeypatch):
+    bot, _, _, _ = _riding_bot(make_game, monkeypatch, (0, 0))
+    bot._games_going, bot._games_after = ("Builder Hall Blow Up", "builder"), datetime(2026, 11, 23, 13, 0)
+    assert bot._games_building()
+    bot.full_villages.add("builder")
+    assert not bot._games_building()
+    bot.config.clan_games.extra_battles = True
+    assert bot._games_building()
+
+
+def _told_board(monkeypatch, *told):
+    """A board whose challenges are told already: (name, kind, points, text)."""
+    tiles = [clan_games.Tile((0, 0), points, np.zeros((2, 2, 3), np.uint8), name=name, text=text, kind=kind)
+             for name, kind, points, text in told]
+    done = []
+    monkeypatch.setattr(clan_games, "tell", lambda *a: None)
+    monkeypatch.setattr(clan_games, "_close_popup", lambda game: None)
+    monkeypatch.setattr(clan_games, "read_board", lambda game: tiles)
+    monkeypatch.setattr(clan_games, "_unit_pictures", lambda game: {})
+    monkeypatch.setattr(clan_games, "ready", lambda game: True)
+    monkeypatch.setattr(clan_games, "open_board", lambda game: True)
+    monkeypatch.setattr(clan_games, "close_board", lambda game: None)
+    monkeypatch.setattr(clan_games, "going", lambda game: False)
+    monkeypatch.setattr(clan_games, "start", lambda game, tile: done.append(("start", tile.name)) or True)
+    monkeypatch.setattr(clan_games, "trash", lambda game: done.append(("trash",)) or True)
+    return tiles, done
+
+
+STARS = ("Star Collector", "stars", 400, "Win 6 stars in Multiplayer Battles.")
+BUILDER = ("Builder Hall Blow Up", "builder", 600, "Destroy 3 Builder Halls in Builder Battles.")
+DONATE = ("Helping Hand", None, 300, "Donate 40 housing space")
+
+
+def test_only_challenges_for_the_villages_still_farmed_are_started(monkeypatch):
+    tiles, _ = _told_board(monkeypatch, STARS, BUILDER, DONATE)
+
+    def chosen(**villages):
+        tile = clan_games._choose(None, tiles, villages["builder"], None, {}, home=villages["home"])
+        return tile and tile.name
+
+    assert chosen(builder=False, home=True) == "Star Collector"
+    assert chosen(builder=True, home=False) == "Builder Hall Blow Up"
+    assert chosen(builder=False, home=False) is None
+
+
+def test_one_for_a_village_thats_done_is_kept_not_traded_in(monkeypatch):
+    cfg = SimpleNamespace(trade_in=True, clear_out=False)
+    tiles, done = _told_board(monkeypatch, STARS, BUILDER)
+    visit = clan_games._from_board(None, cfg, False, clan_games.Memory(), (), None, False, clan_games.Visit(), home=False)
+    assert not visit.traded and not visit.started and not done
+
+
+def test_a_poor_board_is_traded_in_once_then_its_best_is_taken(monkeypatch):
+    cfg = SimpleNamespace(trade_in=True, clear_out=False, least_rate=500.0)
+    _, done = _told_board(monkeypatch, STARS, DONATE)
+    memory = clan_games.Memory()
+    visit = clan_games._from_board(None, cfg, False, memory, (), None, False, clan_games.Visit())
+    assert visit.traded and done == [("start", "Helping Hand"), ("trash",)]  # (the one it can't do goes)
+    done.clear()
+    visit = clan_games._from_board(None, cfg, False, memory, (), None, False, clan_games.Visit())
+    assert visit.started == "Star Collector" and done == [("start", "Star Collector")] and not memory.poor
+
+
+def test_one_it_can_never_do_is_swapped_out_as_the_bot_stops(monkeypatch):
+    _, done = _told_board(monkeypatch, STARS, BUILDER, DONATE)
+    assert clan_games.swap_out(None, None) and done == [("start", "Helping Hand"), ("trash",)]
+    done.clear()
+    monkeypatch.setattr(clan_games, "going", lambda game: True)
+    assert not clan_games.swap_out(None, None) and not done  # one going: its progress is kept
+    _, done = _told_board(monkeypatch, STARS, BUILDER)
+    assert not clan_games.swap_out(None, None) and not done
+
+
+OWN = [{"id": 4000059, "count": 10}, {"id": 26000000, "count": 11}]
+
+
+def _own_army_bot(make_game, monkeypatch, tmp_path, going=None, results=(), when=datetime(2026, 11, 23, 12, 0)):
+    """A bot with an army of the player's own set, and what was built. ``going``: the challenge at the start."""
+    from farmbot.tasks import army_build
+
+    built, results = [], list(results)
+
+    def build(game, wanted, fit=None, force=False):
+        assert force
+        built.append(wanted)
+        return (results.pop(0) if results else True), None
+
+    monkeypatch.setattr(army_build, "build_army", build)
+    bot, _, clock = _games_bot(make_game, when)
+    bot.config.attack.army = OWN
+    bot._village_path = lambda name: tmp_path / "Ava.village.json"
+    bot._games_kept, bot._games_memory.going = True, going
+    return bot, built, clock
+
+
+def _looks(monkeypatch, bot, clock, *steps):
+    """A look at the board for each step, an hour or so apart."""
+    steps = list(steps)
+    monkeypatch.setattr(clan_games, "play", lambda *a, memory=None, ended=None, **k: steps.pop(0)(a[3], ended))
+    while steps:
+        bot._clan_games()
+        clock["now"] += timedelta(minutes=61)
+
+
+def _start(name, kind):
+    def step(memory, ended):
+        memory.new_going((name, kind), 100)
+        return clan_games.Visit(started=name, kind=kind, name=name, wait=clan_games.LOOK_EVERY)
+    return step
+
+
+def _on(memory, ended):
+    return clan_games.Visit(going=True, name=memory.going[0], kind=memory.going[1], wait=clan_games.LOOK_EVERY)
+
+
+def test_an_army_in_a_computers_settings_is_left_alone(make_game, monkeypatch, tmp_path):
+    """The army feature is off there (farmbot/army.py): one set long ago mustn't replace today's."""
+    from farmbot import army
+
+    bot, built, _ = _own_army_bot(make_game, monkeypatch, tmp_path)
+    monkeypatch.setattr(army, "ENABLED", False)
+    bot._own_army()
+    assert built == []
+    bot.config.device.mode = "phone"
+    bot._own_army()
+    assert built == [OWN]
+
+
+def test_the_players_own_army_is_put_back_each_time_a_challenge_ends(make_game, monkeypatch, tmp_path):
+    bot, built, clock = _own_army_bot(make_game, monkeypatch, tmp_path)
+    seen = []
+
+    def done_then(name, kind):
+        def step(memory, ended):
+            memory.new_going(None)
+            memory.army["super_yeti"] = True
+            ended()  # (before the next is chosen: it's judged by the player's own army)
+            seen.append((len(built), dict(memory.army)))
+            return _start(name, kind)(memory, ended)
+        return step
+
+    _looks(monkeypatch, bot, clock, _start("Shock Proof", "unit"), _on, _on)
+    assert built == [OWN]  # (when it's first set)
+    _looks(monkeypatch, bot, clock, done_then("Star Collector", "stars"), _on)
+    assert built == [OWN] * 2 and seen == [(2, {})]
+    _looks(monkeypatch, bot, clock, done_then("Rocking Along", "unit"), _on)
+    assert built == [OWN] * 3
+
+    def trashed(memory, ended):
+        memory.new_going(None)
+        return clan_games.Visit(traded=True, wait=clan_games.TRASH_WAIT)
+
+    _looks(monkeypatch, bot, clock, trashed)
+    assert built == [OWN] * 4
+
+
+def test_the_own_army_waits_for_a_unit_challenge_and_survives_a_restart(make_game, monkeypatch, tmp_path):
+    bot, built, clock = _own_army_bot(make_game, monkeypatch, tmp_path, going=("Shock Proof", "unit"))
+    _looks(monkeypatch, bot, clock, _on)
+    assert built == []  # (its unit would be taken out)
+    _own_army_bot(make_game, monkeypatch, tmp_path)[0]._own_army()
+    again, built, clock = _own_army_bot(make_game, monkeypatch, tmp_path)
+    _looks(monkeypatch, again, clock, _start("Star Collector", "stars"))
+    assert built == []  # (on already, before the restart: an army changed by hand since is left alone)
+
+
+def test_an_own_army_that_fails_is_tried_a_few_times_after_each_challenge(make_game, monkeypatch, tmp_path):
+    from farmbot.botparts.clan_games import OWN_ARMY_TRIES
+
+    bot, built, clock = _own_army_bot(make_game, monkeypatch, tmp_path, results=[None] * OWN_ARMY_TRIES)
+    for _ in range(OWN_ARMY_TRIES + 2):
+        bot._own_army()
+    assert len(built) == OWN_ARMY_TRIES
+    bot._games_memory.going = ("Star Collector", "stars")
+    bot._games_memory.new_going(None)
+    bot._own_army()
+    bot._own_army()
+    assert len(built) == OWN_ARMY_TRIES + 1
+
+
+def test_the_own_army_goes_back_when_the_games_end_with_a_challenge_going(make_game, monkeypatch, tmp_path):
+    bot, built, _ = _own_army_bot(make_game, monkeypatch, tmp_path)
+    bot._own_army()
+    kept = clan_games.memory_path(tmp_path / "Ava.village.json")
+    memory = clan_games.Memory(going=("Shock Proof", "unit"))
+    memory.save(kept, datetime(2026, 11, 28, 9, 0))
+    monkeypatch.setattr(clan_games, "collect_rewards", lambda game: [])
+    after, built, _ = _own_army_bot(make_game, monkeypatch, tmp_path, when=datetime(2026, 12, 1, 12, 0))
+    after._clan_games()
+    after._own_army()
+    assert built == [OWN]
+
+
+def test_no_own_army_set_leaves_the_army_alone(make_game, monkeypatch, tmp_path):
+    bot, built, clock = _own_army_bot(make_game, monkeypatch, tmp_path, going=("Shock Proof", "unit"))
+    bot.config.attack.army = []
+    _looks(monkeypatch, bot, clock, lambda memory, ended: memory.new_going(None) or ended() or clan_games.Visit())
+    assert built == []
+
+
+def test_a_done_challenge_puts_the_army_back_before_the_board_is_read_again(repo_vision, monkeypatch):
+    """The board is closed for it, then opened again for the next one."""
+    order = []
+    monkeypatch.setattr(clan_games, "open_board", lambda game: order.append("open") or True)
+    monkeypatch.setattr(clan_games, "close_board", lambda game: order.append("close"))
+    monkeypatch.setattr(clan_games, "going", lambda game: False)
+    monkeypatch.setattr(clan_games, "_from_board", lambda *a, **k: order.append("choose") or clan_games.Visit())
+    monkeypatch.setattr(clan_games, "_ocr", lambda image, zoom: ["120/10000"])
+    memory = clan_games.Memory(going=("Shock Proof", "unit"))
+    clan_games.play(showing(repo_vision, "board_free"), SimpleNamespace(trade_in=True), builder=False, memory=memory,
+                    ended=lambda: order.append(("army", memory.ended)))
+    assert order == ["open", "close", ("army", True), "open", "choose", "close"]

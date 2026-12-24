@@ -467,9 +467,9 @@ def storage_maxes(game: Game, regions: RegionsConfig, kinds: tuple[str, ...] = (
 FULL_AMOUNT = 0.99  # of what a storage holds: a little short of it is full enough
 
 
-def full_by_amount(loot: Loot, maxes: dict[str, int]) -> set[str]:
-    """Which storages are full, from what's in them and what they hold."""
-    return {k for k, most in maxes.items() if getattr(loot, k) >= most * FULL_AMOUNT}
+def full_by_amount(loot: Loot, maxes: dict[str, int], share: float = FULL_AMOUNT) -> set[str]:
+    """Which storages are full (hold ``share`` of what they can), from what's in them and what they hold."""
+    return {k for k, most in maxes.items() if getattr(loot, k) >= most * share}
 
 
 def start_search(game: Game, super_troops: bool = False, dark: int | None = None) -> int:

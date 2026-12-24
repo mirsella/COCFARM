@@ -999,7 +999,13 @@ SPELL_GAP = 0.06  # human-like: about this long between one spell and the next (
 def cast_together(game: Game, card: Card, spot: Point, count: int | None, cfg: Config) -> None:
     """Every spell on ``card`` at once, on one spot: one burst of as many
     taps as the card holds, then more only if some are left."""
-    taps = count or SPELL_BURST
+    _spell_burst(game, card, spot, count or SPELL_BURST, cfg)
+    if not armybar.is_spent(game.refresh(), card, cfg.bar):
+        deploy_card(game, card, itertools.repeat(spot), cfg)
+
+
+def _spell_burst(game: Game, card: Card, spot: Point, taps: int, cfg: Config) -> None:
+    """``taps`` spells from ``card`` on one spot."""
     game.tap(*card.center)
     _wait(game, cfg, 0.1, SETTLE)
     if _rhythm(cfg):  # spells one after another, not all in one instant
@@ -1010,8 +1016,80 @@ def cast_together(game: Game, card: Card, spot: Point, count: int | None, cfg: C
         game.note("battle_rhythm", SPELL_GAP * (taps - 1) + human.pauses_extra(taps, SPELL_GAP))
     game.tap_many([spot] * taps, jitter=4, pause=pause)
     _wait(game, cfg, 0.3, SETTLE)
-    if not armybar.is_spent(game.refresh(), card, cfg.bar):
-        deploy_card(game, card, itertools.repeat(spot), cfg)
+
+
+AIR_DEFENSES_EXPECTED = 3  # a base worth attacking has four: with fewer found, its picture is kept to cut more from
+FEW_AIR_DEFENSES_SCREENS = Path("screens/air_defenses")
+# An Air Defense has 1,100 (level 7) to 2,150 hitpoints (level 17), a Lightning does 400 (level 7) to 760
+# (level 14): three or four of the player's own level bring one down. Its level isn't read: three go on it,
+# then one more at a time while it still stands.
+ZAP_VOLLEY = 3
+ZAP_MOST = 6  # Lightnings on one Air Defense at most (further on, the rest go on the next)
+ZAP_LAND = 1.8  # s from the last tap until the bolts have struck and their flash is gone
+ZAP_STANDS = 0.5  # likeness to an Air Defense's picture above which what's there still is one (rubble: far below)
+
+
+def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air: list[Point], front: Point) -> int:
+    """An air army's Lightning: on one Air Defense after the other, the
+    ones nearest ``front`` (where the troops go in) first, each until it's
+    down. Returns the spells left on the card (0: it's spent, or as good as)."""
+    left = count or SPELL_BURST
+    down = 0
+    for spot in sorted(air, key=lambda a: math.dist(a, front)):
+        on_it, stands = 0, True
+        while stands and left > 0 and on_it < ZAP_MOST:
+            taps = min(ZAP_VOLLEY if not on_it else 1, left)
+            _spell_burst(game, card, spot, taps, cfg)
+            on_it += taps
+            _wait(game, cfg, ZAP_LAND, SETTLE)
+            if armybar.is_spent(game.refresh(), card, cfg.bar):
+                left = 0
+            else:
+                read = read_count(game, card, cfg)
+                left = read if read is not None and read < left else left - taps
+            likeness = buildings.likeness_at(game.vision, game.screen, T.AIR_DEFENSE, spot)
+            stands = likeness >= ZAP_STANDS
+            log.debug("Air Defense at %s after %d Lightning(s): likeness %.2f, %d left", spot, on_it, likeness, left)
+        down += not stands
+        log.info("Lightning: %d on the Air Defense at %s: %s", on_it, spot, "still up" if stands else "down")
+        if left <= 0:
+            break
+    log.info("Lightning: %d of the %d Air Defenses found are down, %d spell(s) left", down, len(air), left)
+    return max(left, 0)
+
+
+AIR_DEFENSES_MOST = 4  # no base has more
+# Where the rest are when fewer show: how far the map is pulled (a share of the screen's height, down the
+# screen), and which part of the screen shows something new then (from, to). On a wide phone a base's
+# bottom corner lies behind the troop bar, and its top one past the screen's edge.
+OUT_OF_VIEW = (("the troop bar", -0.3, (0.4, 1.0)), ("the top edge", 0.2, (0.0, 0.4)))
+SAME_BUILDING = 40  # px: a place this near one already known, the map's move taken off, is the same building
+
+
+def zap_out_of_view(game: Game, cfg: Config, card: Card, left: int, air: list[Point], front: Point,
+                    troop: Card) -> int:
+    """The Lightnings ``left`` after the Air Defenses in view (``air``), on those out of it: the map is
+    pulled over to show them, and put back. ``troop``: a card that casts nothing when a finger drags the
+    map. Returns the spells left."""
+    w, h = game.size
+    known = list(air)
+    for behind, pull, (top, bottom) in OUT_OF_VIEW:
+        if left < ZAP_VOLLEY or len(known) >= AIR_DEFENSES_MOST:
+            break
+        game.tap(*troop.center)
+        with game.dragged_view(0, round(pull * h)) as moved:
+            if moved is None:
+                log.info("Lightning: can't tell how far the map moved to show what's behind %s", behind)
+                continue
+            dx, dy = moved
+            seen = _air_defenses_on(game, cfg, Rect(0, round(top * h), w, round((bottom - top) * h)))
+            new = [(x, y) for x, y in seen if all(math.dist((x - dx, y - dy), a) > SAME_BUILDING for a in known)]
+            log.info("Lightning: %d more Air Defense(s) behind %s", len(new), behind)
+            if new:
+                left = zap_air_defenses(game, cfg, card, left, new, (front[0] + dx, front[1] + dy))
+                known += [(x - dx, y - dy) for x, y in new]
+                game.tap(*troop.center)
+    return left
 
 
 RIM_REACH = 0.45  # league spells: this share of the way from the base's centre out to its deploy diamond (the outer buildings)
@@ -1400,14 +1478,30 @@ def revive(game: Game, cfg: Config, spell: LaterSpell) -> None:
         game.later_spells.remove(spell)
 
 
-def nearest_air_defense(read: BaseRead, troop_edges: dict[str, list[Point]], sides: list[str]) -> Point | None:
-    """The Air Defense nearest where an air army goes in (a Lightning's
-    target), or None: not an air army, or no Air Defense found."""
-    front = [p for s in sides for p in troop_edges.get(s, [])]
-    if read.kind != "air" or not read.air_defenses or not front:
+def _air_defenses_on(game: Game, cfg: Config, region: Rect | None = None) -> list[Point]:
+    """The Air Defenses on the screen, but for those under the game's own
+    buttons (a tap there would press the button)."""
+    h, w = game.screen.shape[:2]
+    covered = [Rect.from_list(r).resolve(w, h) for r in cfg.zone.exclude]
+    found = buildings.air_defenses(game.vision, game.screen, region)
+    return [(x, y) for x, y in found if not any(r.x <= x < r.x + r.w and r.y <= y < r.y + r.h for r in covered)]
+
+
+def air_defenses(game: Game, cfg: Config, troops: list[Card]) -> list[Point] | None:
+    """For Lightning, the Air Defenses on show. None unless most of the
+    ``troops`` cards are air troops."""
+    kind = army_kind(game, troops)
+    if kind != "air":
+        log.info("Lightning: not aimed at the Air Defenses (the army is %s)", kind or "not known to be an air army")
         return None
-    fx, fy = plan.middle(front)
-    return min(read.air_defenses, key=lambda a: math.dist(a, (fx, fy)))
+    found = _air_defenses_on(game, cfg)
+    if len(found) < AIR_DEFENSES_EXPECTED:
+        from farmbot.tasks.village import _keep_screen
+
+        log.info("Lightning: %d Air Defense(s) found on this base (its picture is kept in %s)", len(found),
+                 FEW_AIR_DEFENSES_SCREENS)
+        _keep_screen(FEW_AIR_DEFENSES_SCREENS, game.screen)
+    return found
 
 
 def waits_already(game: Game, name: str | None) -> bool:
@@ -2425,7 +2519,7 @@ def read_army_and_base(game: Game, cfg: Config) -> BaseRead:
     castle = next(iter(buildings.find(game.vision, screen, T.CLAN_CASTLE)), None) if lure else None
     if lure is not None and castle is None:
         log.info("Lure troop brought, but the Clan Castle wasn't found: no lure this battle")
-    air = buildings.find(game.vision, screen, T.AIR_DEFENSE, buildings.AIR_DEFENSE_LIKENESS) if kind == "air" else []
+    air = _air_defenses_on(game, cfg) if kind == "air" else []
     if kind:
         log.info("The army is a%s %s army", "n" if kind == "air" else "", kind)
     return BaseRead(kind, lure if castle else None, castle, air)
@@ -2792,6 +2886,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             rewind_bar(game, cfg)
     waves = 1 if scrolls else acfg.waves  # waves only when the whole army is on show
 
+    air = read.air_defenses  # an air army's Lightning goes on these (looked for below, if it wasn't yet)
     placed: list[Card] = []
     singles_seen = placed_total = 0
     troops_seen = 0
@@ -2868,6 +2963,26 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             cast_together(game, card, next(path_spots(troop_edges, center, sides, game.size[0])), counts.get(card), cfg)
         spells = [c for c in spells if c not in jumps]
 
+        def zap(cards: list[Card]) -> None:
+            """The Lightning among ``cards`` on the Air Defenses; what's left of it is cast as usual."""
+            nonlocal spells
+            for card in cards:
+                front = plan.middle([p for side in sides for p in troop_edges.get(side, [])] or [spot])
+                left = zap_air_defenses(game, cfg, card, counts.get(card), air, front) if air else (
+                    counts.get(card) or SPELL_BURST)
+                if troops and page == 0:  # (nobody's out yet: the view may move)
+                    left = zap_out_of_view(game, cfg, card, left, air, front, troops[0])
+                counts[card] = left
+                if not counts[card]:
+                    spells = [c for c in spells if c is not card]
+
+        zaps = [] if league else [c for c in spells if roles.spell_role(c, found) == roles.ZAP]
+        if zaps and not air:
+            air = air_defenses(game, cfg, troops)
+        if zaps and air is not None and page == 0:
+            log.info("Lightning first, on the Air Defenses: the air army goes in after it")
+            zap(zaps)
+
         walked: list[Card] = []  # the walker: out already, her ability still to fire (if it didn't on the walk)
         if walking and page == 0:
             went = hero_walk.walk(game, cfg, abilities_to_fire(singles), troops,
@@ -2903,7 +3018,6 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             for card in spells:
                 role = roles.REVIVE if card in revives else roles.spell_role(card, found)
                 name = found.get(card) or (roles.REVIVE_NAME if card in revives else None)
-                air_defense = nearest_air_defense(read, troop_edges, sides) if role == roles.ZAP else None
                 if card in quakes and acfg.quake_aim == "ring":
                     # One on a spot: a second Earthquake on the same building does it far less damage.
                     along = ring_sides(sides, league)
@@ -2912,9 +3026,8 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
                     cast_round_rim(game, card, edges, center, counts.get(card), cfg, acfg.totem_reach, along)
                 elif card in quakes:
                     cast_quakes(game, card, quake_at, counts.get(card), cfg)
-                elif air_defense is not None:
-                    log.info("Lightning Spell on the Air Defense nearest the push, %s", air_defense)
-                    cast_together(game, card, air_defense, counts.get(card), cfg)
+                elif card in zaps and air and page > 0:  # (a bar that scrolls: the troops went in already)
+                    zap([card])
                 elif role in (roles.CLONE, roles.SKELETON) and focus:
                     depth = roles.CLONE_DEPTH if role == roles.CLONE else acfg.star_spell_depth + roles.AHEAD
                     at = plan.push_spot(troop_edges, center, sides, min(depth, 0.9))

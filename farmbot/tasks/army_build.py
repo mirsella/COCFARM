@@ -22,6 +22,7 @@ picker's X and the hero columns' portraits.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 from dataclasses import dataclass
@@ -47,12 +48,16 @@ PICKER_SWIPE_MS = 800
 PICKER_SETTLE = 1.0  # s for the picker to stop after a swipe
 PICKER_POLLS = 6  # looks for a picker opening or closing,
 POLL = 0.5  # s apart
-DARK = 75  # a picker's panel is darker than this (its brightest channel), its cards brighter
+DARK = 75  # a picker's panel is darker than this (its brightest channel)
+CARD_BRIGHT = 100  # ...and its cards brighter than this (a rough picture's noise between two cards can pass DARK)
 CARD_MIN = 60  # px: a picker card is at least this wide and tall
 WHOLE = 0.9  # of the widest card: a card this wide shows whole (one cut by the panel's edge is narrower)
 TALL = 1.35  # of its width: a card is no taller than this (a siege machine's is ~1.2; two cards run together ~2)
 CARD_TAP = 0.6  # of a card's height: where it is tapped (its "i" is in the top right)
 TAP_GAP = 0.15  # s between taps on a card
+OVER_LABEL = 4  # label heights over the spells' or siege machines' label: the troops' row
+READ_LOOKS = 3  # at My Army, when it can't be read
+STILL = 2  # px: the window moved no more than this between two looks
 TOP_UPS = 2  # times a unit that didn't all take is tapped again
 BIN_LINE = 1.5  # label heights: a row's bin stands this close to its label's line
 CONFIRM_POLLS = 6  # looks for the bin's "Remove ...?" Okay
@@ -155,6 +160,20 @@ def _window_shows(game: Game) -> bool:
     return game.find(T.CASTLE_ROW) is not None
 
 
+def _dimmed_spot(game: Game) -> tuple[int, int] | None:
+    """Where a tap closes a picker whose window's X is off the screen (on a
+    phone, the spells' and siege machines' pickers push the window up): in
+    the troops' row, dimmed, just over the picked row's label (the only one
+    still lit). None unless a picker's panel and one lit label show."""
+    w, h = game.size
+    lit = A._glyph_labels(game.screen, getattr(game, "vision", None))
+    if len(lit) != 1 or _panel(game.screen, h // 2) is None:
+        return None
+    label = lit[0][0]
+    y = label.y - OVER_LABEL * label.h
+    return (int(w * 0.6), y) if y > 0 else None
+
+
 def _close_picker(game: Game) -> None:
     """A picker (or a bin's question) closed by the window's red X, when one
     is open: the army window's Clan Castle row then shows again. Never taps
@@ -163,12 +182,21 @@ def _close_picker(game: Game) -> None:
         return
     w, h = game.size
     close = game.find(T.CLOSE, region=Rect(w // 2, 0, w - w // 2, int(h * CLOSE_AREA)))
-    if close is None:
+    spot = (close.x, close.y) if close is not None else _dimmed_spot(game)
+    if spot is None:
         raise BuildError("the army window isn't showing, and no picker's X is (not tapping)")
-    game.tap(close.x, close.y)
+    game.tap(*spot)
     game.screen = None
-    if _poll(game, T.CASTLE_ROW, PICKER_POLLS) is None:
+    shown = _poll(game, T.CASTLE_ROW, PICKER_POLLS)
+    if shown is None:
         raise BuildError("the picker didn't close")
+    if close is None:  # (the window slides back down: read or tapped only once it stands still)
+        for _ in range(PICKER_POLLS):
+            game.wait(POLL)
+            before, shown = shown, _poll(game, T.CASTLE_ROW, 1)
+            if before is not None and shown is not None and abs(shown.y - before.y) <= STILL:
+                return
+        raise BuildError("the army window doesn't stand still")
 
 
 # ---------------------------------------------------------------------------
@@ -205,16 +233,21 @@ def _empty_row(game: Game, row: str, label: Rect, band: Rect, holds: bool) -> No
 
 
 def _panel(screen: np.ndarray, below: int) -> Rect | None:
-    """The open picker's panel: the widest dark area under the rows."""
-    area = screen[below:]
-    if area.size == 0:
+    """The open picker's panel: the widest dark area under the rows, all of
+    it (on a phone it covers the rows under the troops)."""
+    dark = (screen.max(axis=2) < DARK).astype(np.uint8)
+    if dark[below:].size == 0:
         return None
-    dark = (area.max(axis=2) < DARK).astype(np.uint8)
-    count, _, stats, _ = cv2.connectedComponentsWithStats(dark)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(dark[below:])
     if count < 2:
         return None
     i = 1 + int(np.argmax(stats[1:, 4]))
     x, y, w, h = (int(v) for v in stats[i, :4])
+    if y == 0:  # (it goes on above)
+        _, labels_all, stats_all, _ = cv2.connectedComponentsWithStats(dark)
+        whole = labels_all[below, int(np.argmax(labels[0] == i))]
+        x, y, w, h = (int(v) for v in stats_all[whole, :4])
+        y -= below
     return Rect(x, below + y, w, h) if w >= screen.shape[1] // 2 else None
 
 
@@ -222,7 +255,7 @@ def _picker_cards(screen: np.ndarray, panel: Rect, row: str, pictures) -> list[_
     """The picker's cards that show whole, left to right: each one's unit
     (by its picture, among the row's kind) and whether it's grey."""
     area = screen[panel.y:panel.y + panel.h, panel.x:panel.x + panel.w]
-    count, _, stats, _ = cv2.connectedComponentsWithStats((area.max(axis=2) >= DARK).astype(np.uint8))
+    count, _, stats, _ = cv2.connectedComponentsWithStats((area.max(axis=2) >= CARD_BRIGHT).astype(np.uint8))
     boxes = [tuple(int(v) for v in stats[i, :4]) for i in range(1, count)
              if CARD_MIN <= stats[i, 2] < panel.w // 2 and stats[i, 3] >= CARD_MIN]
     if not boxes:
@@ -317,20 +350,24 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
     game.screen = None
     panel, cards, screen = None, [], None
     for i in range(PICKER_POLLS):
-        screen = game.refresh()
+        before, screen = screen, game.refresh()
         if game.find(T.CASTLE_ROW) is None:
             panel = _panel(screen, below)
             cards = _picker_cards(screen, panel, row, pictures) if panel is not None else []
-            if cards:
-                break
+            if cards and before is not None and not _moved(before, screen, panel):
+                break  # (open, and no longer sliding in)
         if i + 1 < PICKER_POLLS:
             game.wait(POLL)
     if not cards:
         raise BuildError(f"the {row} picker didn't open")
+    lit = [rect for rect, _ in A._glyph_labels(screen, getattr(game, "vision", None))]
+    if not any(_overlap(rect, label) for rect in lit):  # (on a phone the picker may push the window up, labels and all)
+        label = next((r for r in lit if r.x < label.x + label.w and label.x < r.x + r.w), label)
     try:
         todo = dict(wanted)
         towards_end, swipes, turned = True, 0, False
         while True:
+            left = len(todo)
             for unit in list(todo):
                 card = next((c for c in cards if c.unit == unit), None)
                 if card is None:
@@ -347,6 +384,8 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
                 cards = _picker_cards(screen, panel, row, pictures)
             if not todo:
                 return
+            if len(todo) < left:
+                continue  # (looked at afresh since: one missed before may show now)
             if swipes >= PICKER_SWIPES * (2 if turned else 1):
                 moved = False
             else:
@@ -369,10 +408,10 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
         _close_picker(game)
 
 
-def _build_rows(game: Game, have: dict[str, dict[int, int]] | None, want: dict[str, dict[int, int]],
+def _build_rows(game: Game, have: dict[str, dict[int, int] | None] | None, want: dict[str, dict[int, int]],
                 skipped: set[int] | None = None) -> None:
-    """Each row that isn't what's wanted emptied and filled (``have`` None:
-    what the rows hold isn't known; every row is emptied and filled).
+    """Each row that isn't what's wanted emptied and filled (``have`` None,
+    or None for a row: what it holds isn't known; it's emptied and filled).
     ``skipped``: as ``_fill_row``'s."""
     pictures = A._library_pictures(game)
     for row in A.ROWS:
@@ -385,8 +424,9 @@ def _build_rows(game: Game, have: dict[str, dict[int, int]] | None, want: dict[s
             continue
         label, band = read[row][0], bands[row]
         below = max(b.y + b.h for b in bands.values())
-        if have is None or have[row]:
-            _empty_row(game, row, label, band, have is not None)
+        holds = None if have is None else have[row]
+        if holds is None or holds:
+            _empty_row(game, row, label, band, holds is not None)
         if want[row]:
             _fill_row(game, row, want[row], label, band, below, pictures, skipped)
             log.info("Army: the %s row filled", row)
@@ -492,7 +532,7 @@ def _set_heroes(game: Game, columns: list[int], wanted: list[int], changes: list
 # ---------------------------------------------------------------------------
 
 
-def _build(game: Game, have: dict[str, dict[int, int]] | None, wanted: list[Entry],
+def _build(game: Game, have: dict[str, dict[int, int] | None] | None, wanted: list[Entry],
            columns: list[int] | None, changes: list, skipped: set[int] | None = None) -> None:
     if _wants_rows(wanted):  # (heroes alone: the rows aren't touched)
         _build_rows(game, have, _rows_of(wanted), skipped)
@@ -503,14 +543,37 @@ def _build(game: Game, have: dict[str, dict[int, int]] | None, wanted: list[Entr
 
 def _game_gone() -> tuple[type[BaseException], ...]:
     """What ends the build with nothing left to tap (Stop pressed, the
-    game or the emulator gone, the game logged out or on its break)."""
+    game or the emulator gone, the game logged out or on its break, a phone
+    somebody uses)."""
     from farmbot import screens
     from farmbot.device import DeviceError, GameNotInstalled, GaveUp
-    from farmbot.game import Stopped
+    from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import village
 
-    return (Stopped, DeviceError, GameNotInstalled, GaveUp, screens.NotLoggedIn, screens.MaintenanceBreak,
+    return (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp, screens.NotLoggedIn, screens.MaintenanceBreak,
             village.OtherDevice)
+
+
+def _read_army(game: Game, heroes: bool, unread: set[str] | None = None) -> tuple[list[Entry], dict[str, int]]:
+    """``army.read_army``, looked at again when it couldn't be read: one bad
+    picture isn't worth taking a whole army down for."""
+    for look in range(1, READ_LOOKS + 1):
+        missed: set[str] = set()
+        try:
+            read = A.read_army(game, heroes=heroes, unread=None if unread is None else missed)
+        except A.ArmyReadError as exc:
+            if look == READ_LOOKS:
+                raise
+            log.info("Army: My Army couldn't be read (%s): looking again", exc)
+        else:
+            if not missed or look == READ_LOOKS:
+                if unread is not None:
+                    unread |= missed
+                return read
+        with contextlib.suppress(BuildError):
+            _close_picker(game)
+        game.wait(POLL)
+    raise AssertionError("unreachable")
 
 
 def _put_back(game: Game, old: list[Entry], changes: list[tuple[int, int, int]], heroes: bool, rows: bool) -> bool:
@@ -520,7 +583,7 @@ def _put_back(game: Game, old: list[Entry], changes: list[tuple[int, int, int]],
     _close_picker(game)
     if rows:
         try:
-            have = _rows_of(A.read_army(game, heroes=False)[0])
+            have = _rows_of(_read_army(game, heroes=False)[0])
         except A.ArmyReadError as exc:
             log.info("Army: My Army can't be read before putting the old army back (%s): emptying every row", exc)
             have = None
@@ -528,11 +591,12 @@ def _put_back(game: Game, old: list[Entry], changes: list[tuple[int, int, int]],
     pictures = A._library_pictures(game)
     for n, before, _ in reversed(changes):
         _pick_hero(game, n, before, pictures)
-    now, _ = A.read_army(game, heroes=heroes)
+    now, _ = _read_army(game, heroes=heroes)
     return _matches(now, old, heroes)
 
 
-def build_army(game: Game, wanted: list[Entry], fit=None) -> tuple[bool | None, dict[str, int] | None]:
+def build_army(game: Game, wanted: list[Entry], fit=None,
+               force: bool = False) -> tuple[bool | None, dict[str, int] | None]:
     """My Army made ``wanted`` (an army that fits: ``army.fit``'s), the
     army window opened and closed again after. ``fit``: given each row's
     room as My Army shows it, the army that fits it (called once My Army
@@ -547,7 +611,9 @@ def build_army(game: Game, wanted: list[Entry], fit=None) -> tuple[bool | None, 
     the window didn't open, My Army couldn't be read, or the old army
     couldn't be put back either (logged as a warning). Anything else that
     goes wrong once the rows are changed puts the old army back too; Stop,
-    or the game gone, ends it where it is (said in the log)."""
+    or the game gone, ends it where it is (said in the log). ``force``: a
+    row holding a unit the bot has no picture for is emptied and filled too
+    (it can't be put back then: None if the build fails)."""
     from farmbot.tasks import clan
 
     if clan._open_army(game) is None:
@@ -556,7 +622,8 @@ def build_army(game: Game, wanted: list[Entry], fit=None) -> tuple[bool | None, 
     heroes, rows = bool(_heroes_of(wanted)), _wants_rows(wanted)
     try:
         try:
-            old, space = A.read_army(game, heroes=heroes)
+            unread: set[str] = set()
+            old, space = _read_army(game, heroes=heroes, unread=unread if force else None)
         except A.ArmyReadError as exc:
             log.warning("Army: My Army can't be read (%s); the army is left as it is", exc)
             return None, None
@@ -572,7 +639,7 @@ def build_army(game: Game, wanted: list[Entry], fit=None) -> tuple[bool | None, 
             wanted = fitted
             rows = _wants_rows(wanted)
             heroes = heroes and bool(_heroes_of(wanted))
-        if not wanted or _matches(old, wanted, heroes, rows):
+        if not wanted or (not unread and _matches(old, wanted, heroes, rows)):
             return True, space
 
         log.info("Army: building %s (My Army has %s)", army.describe(wanted), army.describe(old))
@@ -581,14 +648,15 @@ def build_army(game: Game, wanted: list[Entry], fit=None) -> tuple[bool | None, 
         skipped: set[int] = set()
         gone = _game_gone()
         try:
-            _build(game, _rows_of(old), wanted, columns, changes, skipped)
+            have = {row: None if row in unread else units for row, units in _rows_of(old).items()}
+            _build(game, have, wanted, columns, changes, skipped)
             built = [e for e in wanted if e["id"] not in skipped]
             if rows and not _wants_rows(built):
                 raise BuildError("none of its troops, spells or siege machines could be added")
             if _rows_of(wanted)["troop"] and not _rows_of(built)["troop"]:
                 raise BuildError("none of its troops could be added (no army to attack with)")
             _close_picker(game)
-            now, _ = A.read_army(game, heroes=heroes)
+            now, _ = _read_army(game, heroes=heroes)
             if _matches(now, built, heroes, rows):
                 log.info("Army: My Army is %s", army.describe(now))
                 if skipped:
@@ -604,6 +672,10 @@ def build_army(game: Game, wanted: list[Entry], fit=None) -> tuple[bool | None, 
         except Exception as exc:  # noqa: BLE001 - whatever it was, the old army goes back
             problem = f"{type(exc).__name__}: {exc}"
             log.debug("Army: the build failed", exc_info=True)
+        if unread:
+            log.warning("Army: the army couldn't be built (%s), nor the old one put back (its %s row couldn't be read)",
+                        problem, " and ".join(sorted(unread)))
+            return None, space
         log.warning("Army: the army couldn't be built (%s); putting the old army back", problem)
         try:
             if _put_back(game, old, changes, heroes, rows):

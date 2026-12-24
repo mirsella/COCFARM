@@ -76,9 +76,11 @@ SAME_COLUMN = 3.0  # label heights: the spell label stands this close under the 
 CARDS_LEFT = 2.5  # label heights: a row's cards start this far left of its label (its icon)
 SIEGE_LEFT = 5  # troop labels' heights: the siege row's start, left of its label's right end
 RIGHT_EDGE = 0.94  # of the width: the rows end here (then the window's edge and the village)
-LABEL_AREA = (0.25, 0.70)  # of the height: where the rows' labels are
+LABEL_AREA = (0.15, 0.70)  # of the height: where the rows' labels are (0.32 on the PC, 0.21 on a wide phone)
 FRAME_HEIGHT = 920  # the game's frame (Game normalizes every screen to 1177x920)
 GLYPH_HEIGHT = (7, 16)  # px: a label's digit
+LOOSE_BOX = 1.5  # of its digits' height: an OCR box taller than this is loose (the phone's: 1.85; the PC's: 1.2)
+BOX_PAD = 0.1  # of the digits' height, on each side: the box they're given then, as the PC's OCR draws it
 SLASH_LIKENESS = 0.6
 DIGIT_LIKENESS = 0.45
 DIGIT_WIDTH = 0.75  # of its height: a digit's width (a "1" is narrower)
@@ -539,9 +541,25 @@ def card_size(screen: np.ndarray, bands: dict[str, Rect]) -> int | None:
     for band in bands.values():
         area = screen[band.y:band.y + band.h, band.x:band.x + band.w]
         if area.size:
-            card = np.abs(area.astype(np.int16) - np.array(PANEL_BGR, np.int16)).max(axis=2) > PANEL_TOLERANCE
-            sizes.append(_card_rows(card)[1])
+            sizes.append(_card_rows(_card_mask(area))[1])
     return max(sizes, default=0) or None
+
+
+ROW_END = 0.35  # of the band's height (about half a card): bare panel wider than this ends a row
+
+
+def _card_mask(area: np.ndarray) -> np.ndarray:
+    """Which pixels of a row's band are a card's. Past a wide stretch of bare
+    panel are none (an empty row has none at all): what's there is the
+    window's frame and the village, where the band reaches over them."""
+    card = np.abs(area.astype(np.int16) - np.array(PANEL_BGR, np.int16)).max(axis=2) > PANEL_TOLERANCE
+    end = -1
+    for x in np.where(card.mean(axis=0) > CARD_COLUMN)[0]:
+        if x - end > ROW_END * area.shape[0]:
+            break
+        end = int(x)
+    card[:, end + 1:] = False
+    return card
 
 
 def _cards_in(screen: np.ndarray, band: Rect, size_hint: int | None = None) -> list[tuple[Rect, int, bool]]:
@@ -553,17 +571,19 @@ def _cards_in(screen: np.ndarray, band: Rect, size_hint: int | None = None) -> l
     area = screen[band.y:band.y + band.h, band.x:band.x + band.w]
     if area.size == 0:
         return []
-    card = np.abs(area.astype(np.int16) - np.array(PANEL_BGR, np.int16)).max(axis=2) > PANEL_TOLERANCE
+    card = _card_mask(area)
     top, size = _card_rows(card, size_hint)
     if size == 0:
         return []
     columns = np.where(card[top:top + size].mean(axis=0) > CARD_COLUMN)[0]
     first, last = int(columns[0]), int(columns[-1])
     lefts = _lefts(_edges(area, top, size), first, last, size)
+    # (With room for one more card, the row's end cuts none off; swiped along, such a row opens its picker.)
+    full = area.shape[1] - (last + 1) < size
     out = []
     for i, x in enumerate(lefts):
         shown = (lefts[i + 1] - x) if i + 1 < len(lefts) else size
-        cut = i + 1 == len(lefts) and x + size > last + 1 + EDGE_SLACK
+        cut = full and i + 1 == len(lefts) and x + size > last + 1 + EDGE_SLACK
         if cut:
             shown = last + 1 - x
         out.append((Rect(band.x + x, band.y + top, size, size), min(shown, size), cut))
@@ -710,7 +730,9 @@ def _check_row(row: str, entries: list[Entry], used: int) -> None:
 
 def _glyph_counts(read: dict[str, tuple[Rect, int, int]], screen: np.ndarray, vision) -> dict[str, tuple[Rect, int, int]]:
     """The labels' n as their digits read, where they read whole: the OCR
-    misreads a label's n more often than its room ("53/11" for "10/11")."""
+    misreads a label's n more often than its room ("53/11" for "10/11").
+    A box much taller than its digits (the phone's OCR) is made theirs: the
+    window's distances are in label heights."""
     def _overlap(a: Rect, b: Rect) -> bool:
         return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 
@@ -721,6 +743,9 @@ def _glyph_counts(read: dict[str, tuple[Rect, int, int]], screen: np.ndarray, vi
             m = LABEL.match(t)
             if m and _overlap(r, rect) and int(m.group(2)) == room and int(m.group(1)) <= room:  # ("395/352": a 4 misread)
                 n = int(m.group(1))
+                if rect.h > LOOSE_BOX * r.h:
+                    pad = round(r.h * BOX_PAD)
+                    rect = Rect(r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad)
                 break
         out[row] = (rect, n, room)
     return out
@@ -829,13 +854,15 @@ def _library_pictures(game: Game):
     return _pictures(str(library_root(game)))
 
 
-def read_army(game: Game, heroes: bool = True) -> tuple[list[Entry], dict[str, int]]:
+def read_army(game: Game, heroes: bool = True, unread: set[str] | None = None) -> tuple[list[Entry], dict[str, int]]:
     """The army on My Army (the army window open on it, with no picker or
     Select Hero window open: an open one dims the rest of the window, and
     the heroes' taps would close it rather than open theirs): its troops,
     spells and siege machines with their counts, then its heroes (one
     each; left out with ``heroes=False``, which taps nothing), and each
-    row's room. Raises ArmyReadError naming what couldn't be read."""
+    row's room. Raises ArmyReadError naming what couldn't be read; with
+    ``unread`` given, a row whose cards can't be read is left out and noted
+    there instead."""
     if game.find(T.CASTLE_ROW) is None:  # (the Clan Castle's row, under the army: what clan._open_army waits for)
         raise ArmyReadError("the army window isn't open")
     screen, lines, read, bands = _layout(game)
@@ -845,8 +872,15 @@ def read_army(game: Game, heroes: bool = True) -> tuple[list[Entry], dict[str, i
     army: list[Entry] = []
     size = card_size(screen, bands)
     for row, band in bands.items():
-        entries = _read_row(game, screen, band, row, lines, vision, pictures, size)
-        _check_row(row, entries, read[row][1])
+        try:
+            entries = _read_row(game, screen, band, row, lines, vision, pictures, size)
+            _check_row(row, entries, read[row][1])
+        except ArmyReadError as exc:
+            if unread is None:
+                raise
+            log.info("My Army: the %s row can't be read (%s)", row, exc)
+            unread.add(row)
+            continue
         army += entries
     if not heroes:
         log.info("My Army: %s", army)

@@ -91,6 +91,7 @@ def copy_village(game: Game, clipboard: Clipboard | None = None, now: Callable[[
     # A device with a clipboard of its own (the phone app's) is read from that.
     clipboard = clipboard or getattr(getattr(game, "device", None), "clipboard", None) or default_clipboard()
     if not clipboard.available():
+        log.info("Village data: no clipboard here to read the export from")
         return None
     with _one_at_a_time(lock) as mine:
         if not mine:
@@ -167,6 +168,6 @@ def _copy(game: Game, clipboard: Clipboard, now: Callable[[], float]) -> str | N
         if village is not None and (not village.timestamp or village.timestamp >= asked - FRESH):
             return text
         if game.clock() >= deadline:
-            log.info("Village data: the copy didn't reach the PC's clipboard (the emulator's clipboard "
+            log.info("Village data: the copy didn't reach the clipboard (an emulator's clipboard "
                      "sharing may be off)")
             return None

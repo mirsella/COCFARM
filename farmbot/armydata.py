@@ -22,11 +22,20 @@ def load(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def army_file(village: object) -> Path:
+    """Kept beside the village export: ``x.village.json`` -> ``x.army.json``."""
+    p = Path(village)
+    return p.with_name(p.name[:-len("village.json")] + "army.json" if p.name.endswith("village.json")
+                       else p.stem + ".army.json")
+
+
 def save(path: Path, *, army: list[Entry] | None = None, space: dict[str, int] | None = None,
-         given_up: list | None = None, today: date) -> None:
+         given_up: list | None = None, own: list | None = None, today: date) -> None:
     """Merges into the file: what isn't passed stays as it was.
     ``given_up``: the shared army (attack.army as [id, count] pairs) the
-    bot stopped trying to build on this account; [] forgets it."""
+    bot stopped trying to build on this account; [] forgets it. ``own``: the
+    army (as those pairs) put back since a Clan Games challenge last ended;
+    [] forgets it (it's put back again)."""
     path = Path(path)
     kept = load(path)
     if army is not None:
@@ -37,6 +46,10 @@ def save(path: Path, *, army: list[Entry] | None = None, space: dict[str, int] |
         kept["given_up"] = given_up
     elif given_up is not None:
         kept.pop("given_up", None)
+    if own:
+        kept["own"] = own
+    elif own is not None:
+        kept.pop("own", None)
     kept["read_on"] = today.isoformat()
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
