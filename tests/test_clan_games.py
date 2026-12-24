@@ -195,6 +195,19 @@ def test_what_a_run_earned_counts_from_the_first_board_read(make_game, monkeypat
     assert firsts == [None, 3900, 3900] and memory.score == 4300
 
 
+def test_the_score_is_read_again_once_a_done_challenges_points_are_in(make_game, monkeypatch):
+    game, _ = make_game(lambda d: np.zeros((1080, 1920, 3), np.uint8))
+    scores = iter(((7200, 10000), (7800, 10000)))
+    for name, says in (("ready", True), ("open_board", True), ("close_board", None), ("going", False)):
+        monkeypatch.setattr(clan_games, name, lambda *_, says=says: says)
+    monkeypatch.setattr(clan_games, "read_score", lambda _: next(scores))
+    monkeypatch.setattr(clan_games, "_from_board", lambda *_: clan_games.Visit())
+    monkeypatch.setattr(game, "find_all", lambda *_, **__: [1])  # the others in colour: none is going
+    memory = clan_games.Memory(going=("Bombs Away!", "builder"))
+    clan_games.play(game, SimpleNamespace(trade_in=False), builder=False, memory=memory)
+    assert (memory.first_score, memory.score) == (7200, 7800)
+
+
 def test_play_stops_at_the_goal(repo_vision, monkeypatch):
     """4,000 is the bonus tier some stop at: past it with "Play up to 4,000", no challenge is taken."""
     monkeypatch.setattr(clan_games, "_ocr", lambda image, zoom: ["4100/10000"])
@@ -1157,6 +1170,30 @@ def test_told_to_continue_full_storages_dont_stop_it(make_game, monkeypatch):
     bot.full_villages.add("home")
     left["builder"] = 0
     assert not bot._farmed("builder", both, loot)
+
+
+def test_told_to_continue_a_village_isnt_left_before_its_challenge_is_done(make_game, monkeypatch):
+    """24 Dec: a Builder Base challenge was started, sailed over for, and left at once, its Star Bonus earned."""
+    bot, loot, _, _ = _riding_bot(make_game, monkeypatch, (1000, 1000))
+    both, bot.past_full = ["gold", "elixir"], True
+    bot._games_going = ("Clock Towers", "builder")
+    assert not bot._farmed("builder", both, loot) and bot._farmed("home", both, loot)
+    bot._games_going = ("Star Collector", "stars")
+    assert not bot._farmed("home", both, loot) and bot._farmed("builder", both, loot)
+    bot._games_going = None
+    assert bot._farmed("home", both, loot)
+
+
+def test_a_done_challenge_doesnt_get_a_done_village_another_one(make_game, monkeypatch):
+    offered = []
+    monkeypatch.setattr(clan_games, "play", lambda *a, home, **_: offered.append(home) or clan_games.Visit())
+    bot, _, left, _ = _riding_bot(make_game, monkeypatch, (0, 0), stars=2)
+    bot.past_full = True
+    for stars in (2, 0):
+        left["home"] = stars
+        bot._games_going, bot._games_after = ("Star Collector", "stars"), None  # (done by now)
+        bot._clan_games()
+    assert offered == [True, False]
 
 
 def test_the_last_look_at_the_games_doesnt_hide_why_it_stopped(make_game, monkeypatch):

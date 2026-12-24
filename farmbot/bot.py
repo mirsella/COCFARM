@@ -1292,13 +1292,16 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         loot = loot or self.read_resources()
         return set() if loot is None else search.full_by_amount(loot, maxes)
 
-    def _farmed(self, village: str, wanted: list[str], loot: Loot | None = None) -> bool:
+    def _farmed(self, village: str, wanted: list[str], loot: Loot | None = None, games: bool = True) -> bool:
         """Whether ``village`` is done: the ``wanted`` storages are full (any one, with
         ``bot.stop_when_any``) and, with ``bot.finish_star_bonus``, its day's Star Bonus is earned.
         With ``past_full`` it's never done, but that mode "auto" goes on to the other village once
-        this one's Star Bonus is earned, and stays there."""
+        this one's Star Bonus is earned and no Clan Games challenge is going in it, and stays there.
+        ``games`` False: whatever challenge is going."""
         cfg = self.config
         if self.past_full:
+            if games and self._games_here(village):
+                return False
             if cfg.bot.mode != "auto" or self.full_villages - {village} or (
                     village == "home" and (self._no_boat or "builder_base" in self.locked()
                                            or self._extra_off("builder"))):

@@ -50,6 +50,11 @@ class ClanGamesMixin:
             return False  # (the look is made at home)
         return self._games_on()
 
+    def _games_here(self, village: str) -> bool:
+        """A Clan Games challenge going that this village's battles go on with."""
+        return bool(self.config.clan_games.enabled and self._games_going and self._games_going[1]
+                    and (self._games_going[1] == "builder") == (village == "builder") and self._games_on())
+
     def _still_farmed(self, where: str) -> bool:
         """Whether battles are fought in this village whatever the Clan Games."""
         return (self.config.bot.mode in (where, "auto") and where not in self.full_villages
@@ -200,8 +205,10 @@ class ClanGamesMixin:
             builder_too, home_too = "builder_base" not in self.locked() and not self._no_boat, True
             if not cfg.extra_battles:  # (only for the villages still farmed)
                 builder_too = builder_too and self._still_farmed("builder")
-                # (Full already, no battle follows this visit: it's known only after it, otherwise.)
-                home_too = self._still_farmed("home") and not self._farmed("home", self.config.bot.stop_when_full)
+                # (Full already, no battle follows this visit: it's known only after it, otherwise. The challenge
+                # going may be done by now: it doesn't keep the village farmed for another one.)
+                home_too = self._still_farmed("home") and not self._farmed("home", self.config.bot.stop_when_full,
+                                                                           games=False)
             self._games_save = lambda: self._games_memory.save(kept, ends)  # (after each battle too)
             export = townhall.load(self._village_path(self._account))
             self._games_memory.hero_levels = {} if export is None else {

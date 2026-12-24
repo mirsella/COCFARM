@@ -1101,6 +1101,9 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
                     return visit
             game.screen = None
             game.refresh()
+        score = read_score(game) if finished and memory is not None else None
+        if score is not None:  # (it was read before the points of the challenge just done were in)
+            memory.score = max(score[0], memory.score or 0)
         return _from_board(game, cfg, builder, memory, full, per_battle, finished, visit, home)
     finally:
         close_board(game)
