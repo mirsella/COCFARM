@@ -1,23 +1,68 @@
 # COCFARM for Android
 
-A standalone Builder Base runner for a physical `marble` phone running
-Android 13 or newer with KernelSU. The APK bundles its screen recognition and
-templates. It uses on-device `su` for screenshots, taps and map swipes. It
-does not need an ADB connection, an emulator, or a computer after installation.
+For a rooted phone (KernelSU) running Android 13 or newer. The app offers two
+bots, and neither needs a computer once it's installed:
+
+- **Farm everything**: the same Python bot as on a computer, packed into the
+  app. It plays Clan Games, the home village and the Builder Base.
+- **Builder Base only**: a separate, smaller runner for a physical `marble`.
+
+The same app also shows the controls of a bot running on a computer
+(`farmbot run` with `[device] mode = "phone"`).
 
 **Supercell can ban accounts for automation.** This is an experimental build.
 The app completed both stages and returned to Builder Base on a physical `marble`
 in a live test. Still watch the first battle on your setup: screen recognition
 and deployment can vary with the layout.
 
-## Install and check
+## Farm everything
+
+1. Install the APK, grant **COCFARM** superuser access in KernelSU, and allow it
+   to display over other apps (**Manage overlay permission**).
+2. Tap **Farm everything**, then open Clash of Clans. The controls appear over
+   the game: tap **▶** to start.
+3. Tap the status to open the settings. The bot stands still while they're open,
+   and folds them itself after a minute.
+
+It plays a Clan Games challenge that's already going first, then the home
+village, then the Builder Base. A village is done when its gold or elixir is 90%
+full; **Earn the Star Bonus first** on the controls has it wait for that too. With
+both villages done, the bot stops. It never spends gems.
+
+After a stop for full storages, **Continue** plays on until you press **Stop**: the
+home village until its Star Bonus is earned, then the Builder Base. To stay in one
+village, pick it at **Play in** first.
+
+- Pulling down the notifications, opening another app or pressing **Pause** makes
+  it wait. It carries on by itself once the game is back in front.
+- Touching the game makes it wait too, until 10 seconds after your last touch.
+- It closes the game for breaks, between 01:00 and 08:00, and below 20% battery or
+  above 45 °C. If the screen went off meanwhile, it wakes the phone to carry on; a
+  phone locked with a code has to be unlocked first (a notification says so).
+- Once a run stops, the controls show how long it took, its battles, loot, average stars
+  and Clan Games points. **History** in the app keeps this for every run.
+- **Close** in the notification ends it. Only one bot plays at a time: a computer
+  can't start one while the app's own is up (with `phone_panel = false` in its
+  settings it doesn't check).
+- If you set your own army as `army` under `[attack]` in its `farmbot.toml` (there's an
+  example in it), it's put back each time a Clan Games challenge ends, before the next
+  one is chosen. The bot never changes the army for a challenge itself.
+- What isn't on the controls is in `files/cocfarm/farmbot.toml` in the app's data
+  (it starts as `android/phone.toml`); logs are in `files/cocfarm/logs`. An update
+  of the app keeps both, and adds settings that are new in it.
+
+It has played Clan Games, the home village and the Builder Base on a POCO F5. It's
+slower there than from a computer. Putting the army back hasn't run on a phone yet:
+watch the first time.
+
+## Builder Base only: install and check
 
 1. Copy the signed COCFARM APK to the phone and install it. If Android asks, allow
    installs from the app you use to open the APK.
 2. In KernelSU Manager, grant **COCFARM** (`org.cocfarm.marble`)
    superuser access. Open COCFARM and tap **Check KernelSU**.
 3. Use **Manage overlay permission** to allow COCFARM to display over
-   other apps. Return to the app and tap **Show field controls**. You can also
+   other apps. Return to the app and tap **Builder Base only**. You can also
    allow notifications for a Pause and Stop shortcut.
 4. Open Clash of Clans in English and full-screen landscape. Sail to Builder
    Base and dismiss any dialogs yourself. Drag the overlay by its status if
@@ -27,7 +72,7 @@ and deployment can vary with the layout.
    **Start** on the compact bar and watch the first battle. Check does not
    validate troop placement.
 
-## Field controls
+## Builder Base only: field controls
 
 Tap the status to open all settings directly. Changes save automatically,
 including across app restarts. Opening the panel during a run pauses the
@@ -124,8 +169,10 @@ when you start, to leave the storage bars and cart close button visible.
 
 ## Build from source
 
-With JDK 17 or later, Gradle 9.9, and Android SDK 36 installed, run from the
-repository root:
+With JDK 17 or later, Gradle 9.9, Android SDK 36 and Python 3.10 installed, run
+from the repository root (`python.path=/path/to/python3.10` in
+`android/local.properties` if it isn't on the PATH; `-Pabis=x86_64` builds for
+an emulator):
 
 ```sh
 gradle -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug

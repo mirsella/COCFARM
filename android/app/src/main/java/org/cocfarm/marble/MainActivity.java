@@ -7,10 +7,8 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -18,29 +16,18 @@ import java.io.IOException;
 
 public final class MainActivity extends Activity {
     private Button overlay;
+    private Button bot;
+    private Runnable afterAsking;
     private TextView permission;
     private TextView rootStatus;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        ScrollView page = new ScrollView(this);
-        page.setFillViewport(true);
-        page.setBackgroundColor(Ui.BACK);
-        LinearLayout content = Ui.stack(this);
-        int inset = Ui.dp(this, 22);
-        getWindow().setDecorFitsSystemWindows(false);
-        page.setOnApplyWindowInsetsListener((view, insets) -> {
-            var system = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            content.setPadding(inset + system.left, inset + system.top,
-                    inset + system.right, inset + system.bottom);
-            return insets;
-        });
-        page.addView(content);
-        setContentView(page);
+        LinearLayout content = Ui.page(this);
 
         Ui.line(content, Ui.text(this, "MARBLE    /    DEVICE 01", 12, Ui.LIME, true), 8);
         Ui.line(content, Ui.text(this, getString(R.string.app_name), 46, Ui.TEXT, false), 4);
-        Ui.line(content, Ui.text(this, "Builder Base field controls", 20, Ui.MUTED, false), 1);
+        Ui.line(content, Ui.text(this, "Plays Clash of Clans on this phone", 20, Ui.MUTED, false), 1);
         Ui.line(content, Ui.text(this,
                 "Give COCFARM root in KernelSU Manager. Nothing starts until you tap Start over the game.",
                 16, Ui.TEXT, false), 20);
@@ -58,7 +45,12 @@ public final class MainActivity extends Activity {
         row(setup, Ui.button(this, "Manage overlay permission", false, v -> startActivity(new Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))), 8);
 
-        overlay = Ui.button(this, "Show field controls", true, v -> openOverlay());
+        bot = Ui.button(this, "Farm everything", true, v -> open(RemoteService.class, RemoteService.HERE));
+        row(content, bot, 18);
+        Ui.line(content, Ui.text(this, "Home village, Builder Base and Clan Games. Tap Start on the controls over the game.",
+                14, Ui.MUTED, false), 6);
+        row(content, Ui.button(this, "History", false, v -> startActivity(new Intent(this, RunsActivity.class))), 8);
+        overlay = Ui.button(this, "Builder Base only", false, v -> open(OverlayService.class, OverlayService.SHOW));
         row(content, overlay, 18);
         row(content, Ui.button(this, "Open Clash of Clans", false, v -> {
             Intent game = getPackageManager().getLaunchIntentForPackage(RootDevice.GAME);
@@ -78,29 +70,33 @@ public final class MainActivity extends Activity {
         boolean allowed = Settings.canDrawOverlays(this);
         permission.setText(allowed ? "02  /  OVERLAY ALLOWED" : "02  /  OVERLAY NOT ALLOWED");
         permission.setTextColor(allowed ? Ui.LIME : Ui.MUTED);
-        overlay.setEnabled(allowed);
-        overlay.setAlpha(allowed ? 1f : .45f);
+        for (Button button : new Button[]{bot, overlay}) {
+            button.setEnabled(allowed);
+            button.setAlpha(allowed ? 1f : .45f);
+        }
     }
 
-    private void openOverlay() {
+    /** Shows a service's controls over the game. */
+    private void open(Class<?> service, String action) {
         if (!Settings.canDrawOverlays(this)) return;
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 && !getPreferences(MODE_PRIVATE).getBoolean("notificationAsked", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("notificationAsked", true).apply();
+            afterAsking = () -> show(service, action);
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
             return;
         }
-        showOverlay();
+        show(service, action);
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
-        if (request == 1 && Settings.canDrawOverlays(this)) showOverlay();
+        if (request == 1 && afterAsking != null) afterAsking.run();
     }
 
-    private void showOverlay() {
+    private void show(Class<?> service, String action) {
         try {
-            startForegroundService(new Intent(this, OverlayService.class).setAction(OverlayService.SHOW));
+            startForegroundService(new Intent(this, service).setAction(action));
         } catch (RuntimeException e) {
             android.util.Log.e("MarbleRunner", "Couldn't start overlay", e);
             Toast.makeText(this, "Couldn't start the overlay. Reopen COCFARM and try again.",

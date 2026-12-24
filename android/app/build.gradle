@@ -1,6 +1,13 @@
 plugins {
     id 'com.android.application' version '9.4.0'
+    id 'com.chaquo.python' version '17.2.0'
 }
+
+// The bot (farmbot/onphone.py) runs in the app's own Python. "python.path" in local.properties names
+// this computer's Python 3.10, which prepares its packages, if it isn't on the PATH.
+def local = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) localFile.withInputStream { local.load(it) }
 
 def assets = layout.buildDirectory.dir('generated/runnerAssets')
 android {
@@ -11,9 +18,10 @@ android {
         applicationId = 'org.cocfarm.marble'
         minSdk = 33
         targetSdk = 35
-        versionCode = 1
-        versionName = '0.1'
-        ndk { abiFilters 'arm64-v8a' }
+        versionCode = 10
+        versionName = '0.10'
+        // (-Pabis=x86_64 for an emulator)
+        ndk { abiFilters(*(project.findProperty('abis') ?: 'arm64-v8a').toString().split(',')) }
     }
 
     compileOptions {
@@ -23,8 +31,36 @@ android {
     sourceSets.main.assets.srcDir(assets.get().asFile)
 }
 
+chaquopy {
+    defaultConfig {
+        version = '3.10' // the newest Python with an Android build of OpenCV
+        if (local['python.path']) buildPython(local['python.path'].toString())
+        pip {
+            install 'opencv-python' // brings NumPy
+            install 'tomli' // reads farmbot.toml (built into Python from 3.11)
+        }
+    }
+}
+
+// The bot as LocalBot.java unpacks it: a folder laid out as on a computer.
+tasks.register('packBot', Zip) {
+    archiveFileName = 'bot.zip'
+    destinationDirectory = layout.buildDirectory.dir('generated/bot')
+    from('../../farmbot') {
+        exclude '**/__pycache__/**', 'gui.py', 'gui_lang.py', 'glyphs.py', 'icons.py', 'splash.py', 'tour.py'
+        into 'farmbot'
+    }
+    from('../../templates') {
+        exclude 'redact/**' // the player's own clan castle
+        into 'templates'
+    }
+    from('../../locales') { into 'locales' }
+    from('../phone.toml') { rename { 'farmbot.toml' } }
+}
+
 tasks.register('stageRunnerAssets', Sync) {
     into assets
+    from tasks.named('packBot')
     from('../../templates/builder') {
         include 'battle.png', 'find_now.png', 'marble_attack_cooldown.png', 'battle_starts.png', 'battle_ends.png',
                 'return_home.png', 'cart_world.png', 'cart_world/*.png', 'cart_title.png', 'cart_collect.png',
@@ -43,6 +79,7 @@ tasks.named('preBuild') { dependsOn 'stageRunnerAssets' }
 
 dependencies {
     implementation 'org.opencv:opencv:4.12.0'
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     testImplementation 'junit:junit:4.13.2'
 }

@@ -9,7 +9,8 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from farmbot import human
+from farmbot import game as game_module
+from farmbot import human, phone
 from farmbot.bot import Bot
 from farmbot.config import Config, SearchConfig
 from farmbot.human import HABIT_KEYS, HABITS
@@ -254,6 +255,30 @@ def test_look_around_drags_away_and_back(make_game):
     assert device.taps == []
     part = game.ledger.take()[("home", "battle")]
     assert part["added"] > 0 and part["expected"]["scout_look"] > 0
+
+
+def test_the_view_is_put_back_even_when_the_map_stopped_at_its_edge(make_game):
+    view = {"y": 0}
+    game, device = make_game(lambda d: _map_screen(0, view["y"]))
+    device.swipe = lambda x1, y1, x2, y2, ms: view.update(y=max(-70, view["y"] + y2 - y1))
+    with game.dragged_view(0, -200) as moved:
+        assert view["y"] == -70 and moved == pytest.approx((0, -70 / game.scale), abs=2)
+    assert abs(view["y"]) <= 6
+
+
+def test_how_far_the_map_moved_isnt_read_from_the_buttons_over_it(monkeypatch):
+    """On a phone more of them lie over the map: with them looked at too, every move read as none (24 Dec)."""
+    rng = np.random.default_rng(3)
+    base = np.repeat(np.repeat(rng.integers(0, 255, (110, 180, 3), np.uint8), 10, axis=0), 10, axis=1)
+    fixed = np.repeat(np.repeat(rng.integers(0, 255, (170, 430, 3), np.uint8), 4, axis=0), 4, axis=1)
+
+    def screen(moved):
+        shown = np.ascontiguousarray(base[150 - moved:150 - moved + 773, 20:20 + 1718])
+        shown[545:] = fixed[:228, :1718]  # the troop bar, and the buttons above it
+        return shown
+
+    monkeypatch.setattr(game_module, "VIEW_AREA", phone.VIEW_AREA)
+    assert game_module.view_shift(screen(0), screen(-100)) == pytest.approx((0, -100), abs=1)
 
 
 def test_look_around_off_does_nothing(make_game):

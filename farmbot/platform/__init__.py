@@ -31,6 +31,10 @@ def open_device(cfg: DeviceConfig, retry: bool = False) -> Device:
     """The configured emulator's device, connected (the emulator started if
     it isn't). With ``retry``, an emulator that doesn't answer is closed and
     started again (``bluestacks.open_device_retrying``)."""
+    if cfg.mode == "phone":
+        from farmbot import phone
+
+        return phone.open_device(cfg)
     from farmbot import bluestacks  # Windows' emulators: only loaded when a device is opened
 
     opener: Callable[[DeviceConfig], Device] = (bluestacks.open_device_retrying if retry

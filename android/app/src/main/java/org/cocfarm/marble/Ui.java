@@ -1,13 +1,16 @@
 package org.cocfarm.marble;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 final class Ui {
@@ -65,6 +68,36 @@ final class Ui {
     static void primaryFill(Button button, int fill) {
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x38000000),
                 surface(button.getContext(), fill, 0, 5), null));
+    }
+
+    /** The activity's whole screen, scrolling, clear of the system's bars. */
+    static LinearLayout page(Activity activity) {
+        ScrollView page = new ScrollView(activity);
+        page.setFillViewport(true);
+        page.setBackgroundColor(BACK);
+        LinearLayout content = stack(activity);
+        int inset = dp(activity, 22);
+        activity.getWindow().setDecorFitsSystemWindows(false);
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
+            var system = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            content.setPadding(inset + system.left, inset + system.top,
+                    inset + system.right, inset + system.bottom);
+            return insets;
+        });
+        page.addView(content);
+        activity.setContentView(page);
+        return content;
+    }
+
+    static LinearLayout card(LinearLayout parent, String title) {
+        Context context = parent.getContext();
+        LinearLayout card = stack(context);
+        int inset = dp(context, 8);
+        card.setPadding(inset, inset, inset, inset);
+        card.setBackground(surface(context, PANEL, EDGE, 5));
+        line(parent, card, 5);
+        line(card, text(context, title, 13, TEXT, true), 0);
+        return card;
     }
 
     static LinearLayout stack(Context context) {

@@ -1,0 +1,57 @@
+# What the app starts with. Its own copy (files/cocfarm/farmbot.toml) keeps what is changed on the controls.
+
+[device]
+mode = "phone"
+
+[bot]
+mode = "auto"
+auto_first = "home"
+# A village is done once gold or elixir is 90% full (finish_star_bonus: and the day's Star Bonus is earned).
+stop_when_full = ["gold", "elixir"]
+stop_when_any = true
+full_share = 0.9
+finish_star_bonus = false
+
+[clan_games]
+enabled = true
+goal = "10000"
+extra_battles = false
+swap_at_end = true
+least_rate = 45.0
+stuck_after = "5"
+
+[battery]
+pause_below = 20
+pause_above = 45
+
+# Playing like a person: breaks with the game closed, no play at night, uneven waits.
+[schedule]
+enabled = true
+active_hours = [0, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+breaks = true
+break_by = "minutes"
+break_play_min = 35
+break_play_max = 75
+break_minutes_min = 5
+break_minutes_max = 18
+
+[human]
+waits = true
+offline_breaks = true
+distracted = true
+
+[attack]
+# Your own army, put back each time a Clan Games challenge ends (the heroes are left as they are; the ids are in
+# farmbot/gamedata.py). Without it the army is left alone. This one is 10 Electro Dragons, 11 Lightning Spells and
+# 3 Stone Slammers:
+# army = [{ id = 4000059, count = 10 }, { id = 26000000, count = 11 }, { id = 4000062, count = 3 }]
+# The army brings siege machines: one goes in with the heroes (its Clan Castle troops too).
+use_siege = true
+
+[builder]
+# The elixir cart holds as much a battle as the battle's own gold, and is full after about 8.
+cart_every_min = 2
+cart_every_max = 4
+# "far" (the default) walks the troops in from the edge: made for an all Night Witch army.
+drop_distance = "close"
+corner = "left"
