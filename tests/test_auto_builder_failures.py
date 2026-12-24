@@ -14,7 +14,7 @@ def _farm(monkeypatch, problem, fails):
     bot = make_bot(monkeypatch, attacks=1)
     bot.config.bot.mode = "auto"
     bot.playing = lambda: "builder"
-    bot._extra_fails, bot._hand_off = {}, None
+    bot._extra_fails, bot._hand_off, bot._moved_on = {}, None, False
     failed, recovered, calls = [], [], [0]
     bot._extra_failed = lambda name, exc: failed.append(name)
     bot.recover = lambda: recovered.append(1)

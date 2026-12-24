@@ -290,6 +290,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self.resting_full = False  # bot.keep_on_when_full: full, so not attacking (the rest goes on)
         # Mode "auto": the village being farmed now, and the ones whose storages are already full.
         self.auto_village: str | None = None
+        self._moved_on = False  # this round ended by going on to the other village: it's played next, with no idle wait
         self.full_villages: set[str] = set()
         # Mode "auto": no boat to sail to the builder base (it isn't repaired yet), so home only.
         self._no_boat = False
@@ -3058,7 +3059,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                     self._round_failed(exc)
                 self.take_break()
                 self.status("Waiting")
-                rest = self.config.bot.loop_delay if attacked else max(self.config.bot.loop_delay, IDLE_WAIT)
+                played_on, self._moved_on = attacked or self._moved_on, False
+                rest = self.config.bot.loop_delay if played_on else max(self.config.bot.loop_delay, IDLE_WAIT)
                 self._rest_after_round(self._idle_wait(rest))
                 self._round_over(attacked)
         except Stopped:

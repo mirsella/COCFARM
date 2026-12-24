@@ -2,13 +2,16 @@ import copy
 import math
 import random
 import itertools
+from datetime import timedelta
+
 import pytest
 
 from farmbot import screens as screen_check
-from farmbot.bot import STARTUP_TIMEOUT, Bot
+from farmbot.bot import IDLE_WAIT, STARTUP_TIMEOUT, Bot
 from farmbot.config import PROFILE, Config, dump_config, load_config
 from farmbot.device import AdbDevice, DeviceError
 from farmbot.form import apply_form, form_values, parse_amount, validate
+from farmbot.game import Stopped
 from farmbot.geometry import Rect
 from farmbot.tasks import attack, search
 
@@ -1222,6 +1225,32 @@ def test_keep_on_when_full_in_auto_rests_at_home_once_both_villages_are_full(mak
     assert not bot.storage_full and bot.resting_full and bot.playing() == "home"
     assert bot.cycle() is False  # at home, full: no attack, no switch, no stop
     assert not bot.storage_full and bot.playing() == "home"
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_the_other_village_is_played_without_an_idle_wait(make_game, monkeypatch, paused):
+    game, _ = make_game(lambda d: _bars_screen({"gold"}))
+    cfg = _sized(Config())
+    cfg.bot.mode, cfg.bot.stop_when_full = "auto", ["gold"]
+    bot, rests = Bot(game, cfg), []
+    monkeypatch.setattr(bot.notifier, "send", lambda *a, **k: None)
+    if paused:  # the builder base, after failures: the next round is at home again
+        bot._extra_paused["builder"] = bot._now() + timedelta(hours=2)
+    rounds = iter([lambda: bot._village_full("home"), lambda: None])
+
+    def cycle():
+        next(rounds)()
+        return False
+
+    def rest(seconds):
+        rests.append(seconds)
+        if len(rests) == 2:
+            raise Stopped()
+
+    monkeypatch.setattr(bot, "cycle", cycle)
+    monkeypatch.setattr(bot, "_rest_after_round", rest)
+    bot.run()
+    assert rests == [IDLE_WAIT if paused else cfg.bot.loop_delay, IDLE_WAIT]  # (only the round that moved on)
 
 
 def test_auto_switch_needs_storages_to_watch():

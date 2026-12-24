@@ -38,6 +38,7 @@ class BuilderBaseMixin:
             self.status("Stopped: storage full in both villages")
             return True
         self.auto_village = other
+        self._moved_on = self.playing() == other  # (not while the builder base is paused after failures)
         why = "Star Bonus earned" if self.past_full else "Storage full"
         log.info("%s in the %s: switching to the %s", why, names[village], names[other])
         self.notifier.send("Switching villages", f"{why} in the {names[village]}. Now farming the "
