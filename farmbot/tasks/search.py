@@ -606,8 +606,14 @@ def _connection_lost(game: Game) -> bool:
     return False
 
 
+def _begun(game: Game) -> bool:
+    """Whether the base on screen is being fought: End Battle without Next."""
+    return bool(game.has(T.END_BATTLE) and game.find(T.END_BATTLE) and not game.find(T.NEXT))
+
+
 def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
-    """Until a base shows (its Next button). Raises :class:`SearchBlocked`
+    """Until a base shows (its Next button), or its battle, begun by itself as the countdown
+    ran out (:func:`_begun`: a phone somebody used meanwhile). Raises :class:`SearchBlocked`
     if the game says it can't attack. Halfway through a long wait the UI
     scale is measured again, in case Next is there at another size. While
     the game still says "Searching for opponents..." it's waited on up to
@@ -658,6 +664,8 @@ def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
             recalibrated = True
             if game.recalibrate(T.NEXT) and game.find(T.NEXT):
                 return True
+        if recalibrated and _begun(game):
+            return True
         if game.clock() >= deadline:
             if searching and game.clock() < start + max(timeout, SEARCHING_MOST):
                 # The clouds, not the lockout: a slow or lost connection.
@@ -698,10 +706,12 @@ def refresh_for_new_content(game: Game) -> bool:
 
 
 def _press_next(game: Game, delay: float) -> None:
-    """Tap Next (looked for once more if it's gone a moment), then wait."""
+    """Tap Next (looked for once more if it's gone a moment), then wait. Not if the battle has begun."""
     if not game.click(T.NEXT):
         game.wait(NEXT_RETRY_WAIT, exact=True)
         game.refresh()
+        if _begun(game):
+            return  # (:func:`_wait_for_base` makes sure of it)
         if not game.click(T.NEXT):
             log.warning("Next not detected to tap: %s", _screen_state(game))
             raise NextNotFound("next button disappeared")
@@ -773,12 +783,23 @@ def search(game: Game, criteria: SearchConfig, regions: RegionsConfig, on_base: 
         wanted = lowered
         if not _wait_for_base(game):
             raise NextNotFound(f"next button never appeared in {NEXT_TIMEOUT}s; search screen not loaded")
+        begun = _begun(game)
         game.wait(LOOT_SETTLE)
         if count == 1 and zoom_out:
             game.zoom_out()
         game.refresh()
+        begun = begun and _begun(game)  # (seen twice: End Battle may show a moment before Next)
         reads: list = []
         loot, zoomed = _read_loot(game, regions, zoomed, criteria.settle_reads, reads)
+        if begun:
+            # Nothing to choose any more: leaving would lose the battle.
+            log.info("Base %d: its battle began by itself (the countdown ran out): attacking it (%s)", count,
+                     "loot not read" if loot is None else
+                     f"gold {loot.gold:,}, elixir {loot.elixir:,}, dark {loot.dark:,}")
+            loot = loot or Loot(0, 0, 0)
+            if on_base:
+                on_base(loot, True)
+            return loot
         if loot is None:
             unreadable += 1
             said = _unread_loot(game, regions, reads)

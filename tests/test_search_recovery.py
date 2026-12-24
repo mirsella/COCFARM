@@ -83,6 +83,58 @@ def test_two_bases_with_the_same_loot_are_not_a_stuck_search(make_game):
     assert next_presses(device) == 3
 
 
+def test_a_battle_begun_by_itself_is_attacked(make_game):
+    """24 Dec: a phone call covered the game past a base's countdown. Next never came back, and the
+    game was restarted, its battle lost."""
+    poor, seen = (1_000, 2_000, 0), []
+
+    def screens(device):
+        if not device.taps:
+            return scout_screen((3_000, 3_000, 0))
+        screen = blank_screen()  # the next base, its battle on: no Next
+        draw_button(screen, "buttons/end_battle", 100, 700)
+        draw_loot(screen, *poor)
+        return screen
+
+    game, device = make_game(screens)
+    loot = search.search(game, Config().search, Config().regions, lambda loot, ok: seen.append((loot, ok)))
+    assert loot == search.Loot(*poor) and seen[-1] == (loot, True)
+    assert next_presses(device) == 1 == len(device.taps)
+
+
+def test_end_battle_a_moment_before_next_is_no_begun_battle(make_game):
+    alone, seen = [], []
+
+    def screens(device):
+        if next_presses(device):
+            return scout_screen((900_000, 900_000, 0))
+        if game.clock() < 12:
+            return blank_screen()  # the clouds, long enough for a begun battle to be looked for
+        screen = scout_screen((1_000, 2_000, 0)) if alone else blank_screen()
+        alone.append(1)
+        draw_button(screen, "buttons/end_battle", 100, 700)
+        draw_loot(screen, 1_000, 2_000)
+        return screen
+
+    game, device = make_game(screens)
+    loot = search.search(game, Config().search, Config().regions, lambda loot, ok: seen.append(ok))
+    assert loot.gold == 900_000 and seen == [False, True]
+
+
+def test_a_battle_begun_before_next_was_tapped_is_attacked(make_game):
+    looks = []
+
+    def screens(device):
+        looks.append(1)
+        screen = scout_screen((1_000, 2_000, 0)) if len(looks) < 5 else blank_screen()
+        draw_button(screen, "buttons/end_battle", 100, 700)
+        draw_loot(screen, 1_000, 2_000)
+        return screen
+
+    game, device = make_game(screens)
+    assert search.search(game, Config().search, Config().regions) == search.Loot(1_000, 2_000, 0)
+
+
 def test_stuck_search_says_the_next_tap_did_nothing(make_game):
     game, device = make_game(lambda d: scout_screen((1_000, 1_000, 0)))
     with pytest.raises(search.NextDidNothing, match="next tap did not change the base"):
