@@ -382,8 +382,8 @@ def _zapping(monkeypatch, make_game, spells, takes):
     monkeypatch.setattr(game, "refresh", lambda: None)
     monkeypatch.setattr(attack.armybar, "is_spent", lambda *a: state["left"] <= 0)
     monkeypatch.setattr(attack, "read_count", lambda *a: state["left"])
-    monkeypatch.setattr(attack.buildings, "likeness_at",
-                        lambda vision, screen, name, spot: 0.8 if hit.get(spot, 0) < takes[spot] else 0.2)
+    monkeypatch.setattr(attack.buildings, "likeness_to",
+                        lambda before, now, spot, size: 0.9 if hit.get(spot, 0) < takes[spot] else 0.2)
     return game, card, hit
 
 

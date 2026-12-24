@@ -1026,7 +1026,7 @@ FEW_AIR_DEFENSES_SCREENS = Path("screens/air_defenses")
 ZAP_VOLLEY = 3
 ZAP_MOST = 6  # Lightnings on one Air Defense at most (further on, the rest go on the next)
 ZAP_LAND = 1.8  # s from the last tap until the bolts have struck and their flash is gone
-ZAP_STANDS = 0.5  # likeness to an Air Defense's picture above which what's there still is one (rubble: far below)
+ZAP_STANDS = 0.72  # likeness to its look before the first Lightning (standing: 0.79 and up, rubble: 0.63 at most)
 
 
 def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air: list[Point], front: Point) -> int:
@@ -1035,6 +1035,7 @@ def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air
     down. Returns the spells left on the card (0: it's spent, or as good as)."""
     left = count or SPELL_BURST
     down = 0
+    before, size = game.screen, game.vision.building_size or 1.0
     for spot in sorted(air, key=lambda a: math.dist(a, front)):
         on_it, stands = 0, True
         while stands and left > 0 and on_it < ZAP_MOST:
@@ -1047,7 +1048,7 @@ def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air
             else:
                 read = read_count(game, card, cfg)
                 left = read if read is not None and read < left else left - taps
-            likeness = buildings.likeness_at(game.vision, game.screen, T.AIR_DEFENSE, spot)
+            likeness = buildings.likeness_to(before, game.screen, spot, size)
             stands = likeness >= ZAP_STANDS
             log.debug("Air Defense at %s after %d Lightning(s): likeness %.2f, %d left", spot, on_it, likeness, left)
         down += not stands

@@ -15,6 +15,7 @@ import logging
 import math
 from typing import TYPE_CHECKING
 
+import cv2
 import numpy as np
 
 from farmbot.game import T
@@ -108,25 +109,32 @@ def find(vision: Vision, screen: np.ndarray, name: str, threshold: float = LIKEN
 def air_defenses(vision: Vision, screen: np.ndarray, region: Rect | None = None) -> list[Point]:
     """Where the Air Defenses stand on ``screen``, as :func:`find` has it,
     with the ones no picture fits but that look like those found."""
+    known = vision.building_size
     found = find(vision, screen, T.AIR_DEFENSE, AIR_DEFENSE_LIKENESS, region)
     alike = _alike(screen, found, vision.building_size or 1.0, region)
+    if not alike and region is None and known is not None:
+        # A size can be learned wrong from two buildings that fit a neighbouring one a little better.
+        log.info("No Air Defense at %.2fx its pictures: looking at every size again", known)
+        vision.building_size = None
+        return air_defenses(vision, screen)
     if alike != found:
         log.info("Air Defenses by the look of those found: %s", ", ".join(f"{p}" for p in alike))
     return alike
 
 
-AROUND = 45  # px each way of a building's middle (at its pictures' own size) looked at by likeness_at
-ON_IT = 15  # px (likewise) from there that a match may lie: further off it's the next building's (some bases line them up)
+ITS_LOOK = (19, 21, 19, 14)  # px (at the pictures' own size) left, above, right, below its middle: likeness_to's cut
+SHIFTED = 9  # px (likewise) the view may have moved meanwhile: less than to the next building (some bases line them up)
 
 
-def likeness_at(vision: Vision, screen: np.ndarray, name: str, place: Point) -> float:
-    """How much what stands at ``place`` looks like the building ``name``
-    (0 to 1): a building found there that no longer does was destroyed.
-    The best of every size, while this screen's isn't known."""
-    best = 0.0
-    for size in (vision.building_size,) if vision.building_size else (1.0, *SIZES):
-        reach = round(AROUND * size)
-        box = Rect(max(0, place[0] - reach), max(0, place[1] - reach), 2 * reach, 2 * reach)
-        best = max([best, *(score for score, spot in _at(vision, screen, name, 0.0, size, box)
-                            if math.dist(spot, place) <= ON_IT * size)])
-    return best
+def likeness_to(before: np.ndarray, now: np.ndarray, place: Point, size: float) -> float:
+    """How much what's at ``place`` on the screen ``now`` looks like what
+    was there ``before`` (0 to 1): a building brought down no longer does.
+    Its picture tells less: burnt ground, a wreck and a piece of wall are
+    more than half like some Air Defenses."""
+    x, y = place
+    left, up, right, down = (round(v * size) for v in ITS_LOOK)
+    shift = round(SHIFTED * size)
+    top, start = max(0, y - up), max(0, x - left)
+    cut = before[top:y + down, start:x + right]
+    seen = now[max(0, top - shift):y + down + shift, max(0, start - shift):x + right + shift]
+    return max(0.0, float(cv2.matchTemplate(seen, cut, cv2.TM_CCOEFF_NORMED).max()))

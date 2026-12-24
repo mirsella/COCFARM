@@ -536,37 +536,24 @@ def test_buildings_are_found_once_each_and_only_with_a_picture(tmp_path):
     assert buildings.find(Vision(TemplateLibrary(str(tmp_path))), screen, "buildings/clan_castle") == []
 
 
-def test_a_building_brought_down_isnt_taken_for_the_one_beside_it(tmp_path):
-    # Some bases stand their Air Defenses in a line, closer than the part looked at.
+@pytest.mark.parametrize("size", [1.0, 1.38])
+def test_a_building_brought_down_looks_like_neither_itself_nor_the_one_beside_it(size):
+    # Some bases stand their Air Defenses in a line.
     from farmbot import buildings
-    from farmbot.vision import TemplateLibrary, Vision
-    folder = tmp_path / "buildings" / "air_defense"
-    folder.mkdir(parents=True)
-    picture = np.random.default_rng(0).integers(0, 255, (38, 42, 3), np.uint8)
-    cv2.imwrite(str(folder / "one.png"), picture)
-    vision = Vision(TemplateLibrary(str(tmp_path)))
-    screen = np.full((720, 1280, 3), 90, np.uint8)
-    screen[381:419, 679:721] = picture  # the one at (700, 400) stands, the one at (735, 375) is down
-    assert buildings.likeness_at(vision, screen, "buildings/air_defense", (700, 400)) > 0.9
-    assert buildings.likeness_at(vision, screen, "buildings/air_defense", (735, 375)) < attack.ZAP_STANDS
-
-
-def test_a_lone_air_defense_stands_whatever_size_its_drawn_at(tmp_path):
-    from farmbot import buildings
-    from farmbot.vision import TemplateLibrary, Vision
-    folder = tmp_path / "buildings" / "air_defense"
-    folder.mkdir(parents=True)
-    picture = cv2.resize(np.random.default_rng(0).integers(0, 255, (10, 11, 3), np.uint8), (42, 38))
-    cv2.imwrite(str(folder / "one.png"), picture)
-    vision = Vision(TemplateLibrary(str(tmp_path)))
-    screen = np.full((1080, 2400, 3), 90, np.uint8)
-    drawn = cv2.resize(picture, None, fx=1.38, fy=1.38)
-    h, w = drawn.shape[:2]
-    screen[400:400 + h, 700:700 + w] = drawn
-    place = (700 + w // 2, 400 + h // 2)
-    assert buildings.air_defenses(vision, screen) and vision.building_size is None  # (one alone doesn't tell the size)
-    assert buildings.likeness_at(vision, screen, "buildings/air_defense", place) > 0.9
-    assert buildings.likeness_at(vision, screen, "buildings/air_defense", (1500, 600)) < attack.ZAP_STANDS
+    noise = np.random.default_rng(0).integers(0, 255, (19, 21, 3), np.uint8)
+    building = cv2.resize(noise, None, fx=2 * size, fy=2 * size)
+    h, w = building.shape[:2]
+    before = np.full((773, 1718, 3), 90, np.uint8)
+    here, beside = (700, 400), (700 + round(35 * size), 400 - round(25 * size))
+    for x, y in (beside, here):
+        before[y - h // 2:y - h // 2 + h, x - w // 2:x - w // 2 + w] = building
+    now = np.roll(before, (3, -4), (0, 1))  # (the view moved a little)
+    assert buildings.likeness_to(before, now, here, size) > 0.95
+    x, y = beside
+    cv2.circle(now, (x, y), round(28 * size), (30, 60, 100), -1)  # burnt ground
+    now[here[1] - h // 2 + 3:here[1] - h // 2 + 3 + h, here[0] - w // 2 - 4:here[0] - w // 2 - 4 + w] = building
+    assert buildings.likeness_to(before, now, here, size) > 0.95
+    assert buildings.likeness_to(before, now, beside, size) < attack.ZAP_STANDS
 
 
 def test_turned_air_defenses_are_found_at_their_own_likeness():
@@ -610,6 +597,46 @@ def test_air_defenses_no_picture_fits_are_found_by_the_look_of_another(tmp_path)
     assert len(found) == 3 and all(math.dist(a, b) <= 3 for a, b in zip(found, places)), found
 
 
+def _two_at_another_size(tmp_path):
+    """A picture of an Air Defense, a base with two of them at 1.38 times its size, and a Vision to find them."""
+    from farmbot.vision import TemplateLibrary, Vision
+    art = cv2.GaussianBlur(np.random.default_rng(0).integers(0, 255, (38, 42, 3), np.uint8), (0, 0), 1)
+    folder = tmp_path / "buildings" / "air_defense"
+    folder.mkdir(parents=True)
+    cv2.imwrite(str(folder / "one.png"), art)
+    screen = np.full((720, 1280, 3), 90, np.uint8)
+    drawn = cv2.resize(art, None, fx=1.38, fy=1.38)
+    h, w = drawn.shape[:2]
+    for x, y in ((300, 300), (800, 200)):
+        screen[y:y + h, x:x + w] = drawn
+    return art, screen, Vision(TemplateLibrary(str(tmp_path)))
+
+
+@pytest.mark.parametrize("learned", [1.0, 1.14])
+def test_a_building_size_learned_wrong_is_learned_again(tmp_path, learned):
+    from farmbot import buildings
+    _, screen, vision = _two_at_another_size(tmp_path)
+    vision.building_size = learned
+    assert buildings.air_defenses(vision, screen, buildings.Rect(0, 0, 1280, 720)) == []  # (part of a base may have none)
+    assert vision.building_size == learned
+    assert len(buildings.air_defenses(vision, screen)) == 2 and vision.building_size == 1.38
+
+
+def test_a_wall_that_fits_the_wrong_size_does_not_keep_it(tmp_path):
+    # One piece fits the picture, and the same middle is all over the base: it's no Air Defense.
+    from farmbot import buildings
+    art, screen, vision = _two_at_another_size(tmp_path)
+    vision.building_size = size = 1.14
+    wall = cv2.resize(art, None, fx=size, fy=size)
+    h, w = wall.shape[:2]
+    left, up, right, down = (round(v * size) for v in buildings.MIDDLE)
+    middle = np.s_[h // 2 - up:h // 2 + down, w // 2 - left:w // 2 + right]
+    screen[500:500 + h, 60:60 + w] = wall
+    for n in range(1, buildings.ALIKE_MOST + 1):
+        screen[500:500 + h, 60 + 100 * n:60 + 100 * n + w][middle] = wall[middle]
+    assert len(buildings.air_defenses(vision, screen)) == 2 and vision.building_size == 1.38
+
+
 def test_what_half_the_base_looks_like_is_no_air_defense(tmp_path):
     # A picture that fits a piece of wall: every other piece looks like it.
     from farmbot import buildings
@@ -621,7 +648,9 @@ def test_what_half_the_base_looks_like_is_no_air_defense(tmp_path):
     folder = tmp_path / "buildings" / "air_defense"
     folder.mkdir(parents=True)
     cv2.imwrite(str(folder / "one.png"), piece)
-    assert buildings.air_defenses(Vision(TemplateLibrary(str(tmp_path))), screen) == []
+    vision = Vision(TemplateLibrary(str(tmp_path)))
+    assert buildings.air_defenses(vision, screen) == []
+    assert buildings.air_defenses(vision, screen) == []  # (its size is known now)
 
 
 def side_middle(line, side):
