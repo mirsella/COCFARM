@@ -1,10 +1,18 @@
 """Builder base: reading the troop bar and picking where to go in, on real
 860 x 672 battle screens."""
 
-from farmbot.config import BuilderConfig, Config, load_config, PROFILE
-from farmbot.tasks import builder
+import random
 
-from conftest import fixture
+import cv2
+import numpy as np
+import pytest
+
+from farmbot.config import BuilderConfig, Config, load_config, PROFILE
+from farmbot.game import VIEW_NEAR, Game, T
+from farmbot.tasks import builder
+from farmbot.vision import TemplateLibrary, Vision
+
+from conftest import FakeClock, fixture
 
 
 def states(screen, cfg=BuilderConfig()):
@@ -340,3 +348,65 @@ def test_builder_wall_upgrade_button_in_the_home_look(real_vision):
     buttons = _wall_buttons_on("bb_wall_selected_home_look.webp", real_vision)
     assert "gold" in buttons
     assert buttons["gold"].x < 400  # under the wall, not in the list
+
+
+COLLECTOR = (890, 620)  # an elixir collector's bubble, where a computer's view has the cart's tag
+
+
+class Shore:
+    """A phone's zoomed-out builder base: the cart is by the dock, above what the screen shows."""
+
+    phone_name = "a phone"
+    SIZE = (773, 1718)
+
+    def __init__(self, library, cart_picture):
+        rng = np.random.default_rng(3)
+        self.map = cv2.resize(rng.integers(30, 130, (120, 200, 3), np.uint8), (2000, 1300), interpolation=cv2.INTER_CUBIC)
+        self.collect, self.close = (library.get(name)[0][1] for name in (T.BB_CART_COLLECT, T.CLOSE))
+        self.cart = dict(library.get(T.BB_CART_WORLD))[cart_picture]
+        self._put(self.map, self.cart, 1050, 150)
+        self._put(self.map, library.get(T.BB_COLLECT_ELIXIR)[0][1], *COLLECTOR)
+        self.start = self.x, self.y = 150, 500
+        self.filled, self.window, self.collected = cart_picture == T.BB_CART_WORLD, False, 0
+
+    @staticmethod
+    def _put(on, picture, x, y):
+        on[y:y + picture.shape[0], x:x + picture.shape[1]] = picture
+
+    def screenshot(self):
+        h, w = self.SIZE
+        screen = self.map[self.y:self.y + h, self.x:self.x + w].copy()
+        if self.window:
+            screen[60:700, 300:1400] = 200
+            self._put(screen, self.close, 1320, 70)
+            if self.filled:
+                self._put(screen, self.collect, 1150, 640)
+        return screen
+
+    def tap(self, x, y):
+        if self.window:
+            if self.filled and y > 600:
+                self.filled, self.collected = False, self.collected + 1
+            elif y < 150:
+                self.window = False
+        elif abs(x + self.x - 1090) < 45 and abs(y + self.y - 180) < 40:
+            self.window = True
+
+    def swipe(self, x1, y1, x2, y2, ms=300):
+        assert not self.window
+        h, w = self.SIZE
+        self.x = int(np.clip(self.x - (x2 - x1), 0, self.map.shape[1] - w))
+        self.y = int(np.clip(self.y - (y2 - y1), 0, self.map.shape[0] - h))
+
+
+@pytest.mark.parametrize("picture", [T.BB_CART_WORLD, f"{T.BB_CART_WORLD}/empty"])
+def test_a_phone_looks_for_the_elixir_cart_by_the_dock_and_comes_back(picture):
+    clock, library = FakeClock(), TemplateLibrary("templates")
+    shore = Shore(library, picture)
+    game = Game(shore, Vision(library), rng=random.Random(1), clock=clock, sleep=clock.sleep, ui_scale=1.19)
+    game.zoom_out = lambda *a, **k: None
+    assert builder._cart_tags(game, game.refresh(), builder.CART_AREA)  # the collector's
+    full = picture == T.BB_CART_WORLD
+    assert builder.collect_elixir_cart(game) is full
+    assert shore.collected == full and not shore.window
+    assert abs(shore.x - shore.start[0]) <= VIEW_NEAR and abs(shore.y - shore.start[1]) <= VIEW_NEAR

@@ -38,10 +38,11 @@ class BuilderBaseMixin:
             self.status("Stopped: storage full in both villages")
             return True
         self.auto_village = other
-        log.info("Storage full in the %s: switching to the %s", names[village], names[other])
-        self.notifier.send("Switching villages", f"Storage is full in the {names[village]}. Now farming the "
+        why = "Star Bonus earned" if self.past_full else "Storage full"
+        log.info("%s in the %s: switching to the %s", why, names[village], names[other])
+        self.notifier.send("Switching villages", f"{why} in the {names[village]}. Now farming the "
                            f"{names[other]}.", "on_storage_full", "info", attacks=self.attacks, loot=self.gained)
-        self.status(f"Storage full: switching to the {names[other]}")
+        self.status(f"{why}: switching to the {names[other]}")
         return True
 
     def _clock_tower(self) -> None:
@@ -61,9 +62,8 @@ class BuilderBaseMixin:
         bcfg = self.config.builder
         if not bcfg.collect_cart:  # (looked for at a fixed spot: before upgrades move the camera)
             return False
-        if self._cart_due is None:
-            self._cart_due = self.game.rng.randint(bcfg.cart_every_min, bcfg.cart_every_max)
-        due = self._since_cart >= self._cart_due
+        # The first visit of a run is for what piled up before it.
+        due = self._cart_due is None or self._since_cart >= self._cart_due
         if "elixir" in self.full_storages("builder"):
             # Nowhere for it to go: left for when the storage has room (still due).
             log.info("Elixir cart: left for later (the elixir storage is full)")
@@ -211,7 +211,8 @@ class BuilderBaseMixin:
                 self._no_battle()
                 return False
         # (A Clan Games Builder Base challenge going: its battles are fought, full or not.)
-        if may_leave and not self._games_building() and set(wanted) <= self.full_storages("builder"):
+        for_games = self.config.clan_games.extra_battles and self._games_building()
+        if may_leave and not for_games and self._farmed("builder", wanted):
             self._village_full("builder")
             return False
         self.checkpoint()
@@ -285,9 +286,10 @@ class BuilderBaseMixin:
             bcfg = builder.without_hero(bcfg)
         # (A Clan Games challenge's note: caught right after Return Home, and read once home.)
         self.game.note_wanted, self.game.games_note = bool(self.config.clan_games.enabled and self._games_going), None
-        result = builder.attack(self.game, bcfg,
-                                on_stage=lambda n: self.status(f"Attacking (builder base): base {n}"),
-                                on_deployment_error=self._save_error_screen)
+        with screens.battling(self.game):
+            result = builder.attack(self.game, bcfg,
+                                    on_stage=lambda n: self.status(f"Attacking (builder base): base {n}"),
+                                    on_deployment_error=self._save_error_screen)
         self._games_note("builder")
         seconds = self.game.clock() - started
         self._left_selected = False  # the battle dropped it

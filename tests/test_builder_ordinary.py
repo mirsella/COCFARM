@@ -90,6 +90,10 @@ class OrdinaryCards(unittest.TestCase):
     def test_hero_present_deployment_is_preserved(self):
         self.check_deploy(BuilderConfig(switch_hero=False), [1, 1], True)
 
+    def test_a_power_pekka_goes_in_front_of_the_hero(self):
+        with patch.object(builder, 'is_pekka', return_value=True):
+            self.check_deploy(BuilderConfig(switch_hero=False), [1, 1], True, order=[0, 'hero', 1])
+
     def test_first_single_troop_is_kept_for_abilities(self):
         self.check_deploy(builder.without_hero(BuilderConfig()), [1, 1], False)
 
@@ -113,7 +117,7 @@ class OrdinaryCards(unittest.TestCase):
                 self.check_deploy(builder.without_hero(BuilderConfig()), [3,3], False,
                                   uncertain=True, consume=consume, run_bot=True)
 
-    def check_deploy(self, cfg, counts, hero, uncertain=False, consume=True, initial_unknown=False, run_bot=False, transient_unknown=False):
+    def check_deploy(self, cfg, counts, hero, uncertain=False, consume=True, initial_unknown=False, run_bot=False, transient_unknown=False, order=None):
         class Game:
             def __init__(self):
                 self.left = counts.copy()
@@ -122,6 +126,7 @@ class OrdinaryCards(unittest.TestCase):
                 self.drops = 0
                 self.map_inputs = 0
                 self.events = []
+                self.order = []
                 self.device = object()
                 self.rng = random.Random(0)
                 self.vision = object()
@@ -145,11 +150,13 @@ class OrdinaryCards(unittest.TestCase):
                         self.selected = min(range(len(self.left)), key=lambda i: abs(builder.slot_x(i+1,cfg)-x))
                 elif self.selected == 'hero':
                     self.hero_landed = True
+                    self.order.append('hero')
                 elif self.selected is not None:
                     self.map_inputs += 1
                     if self.left[self.selected] and consume:
                         self.left[self.selected] -= 1
                         self.drops += 1
+                        self.order.append(self.selected)
                     if not self.left[self.selected] and self.selected + 1 < len(self.left):
                         self.selected += 1
 
@@ -162,6 +169,7 @@ class OrdinaryCards(unittest.TestCase):
             def zoom_out(self, **kw): pass
             def look_around(self): pass
             def stop_fast_taps(self): pass
+            def has(self, name): return False
             def wait_for(self, *args, **kw):
                 self.events.append('natural_result')
                 return object()
@@ -231,6 +239,35 @@ class OrdinaryCards(unittest.TestCase):
         self.assertEqual(game.drops, sum(counts))
         self.assertEqual(game.hero_landed, hero)
         self.assertEqual([s.index for s in sent], [1, 2])
+        if order is not None:
+            self.assertEqual(game.order, order)
+
+    def test_a_refused_drop_is_tried_further_out_before_closer_in(self):
+        start, centre, edge = (1209, 291), (781, 291), (1540, 291)  # a base so wide that start is in it
+        taps = []
+        game = SimpleNamespace(tap=lambda x, y, **kw: taps.append((x, y)), wait=lambda *a, **kw: None,
+                               refresh=lambda: None)
+        cfg = BuilderConfig()
+        on_map = lambda: [p for p in taps if p[1] != cfg.card_y]
+        point = builder.place_first(game, builder.Slot(1, 433), start, centre,
+                                    lambda s: on_map()[-1][0] > 1400, cfg, edge)
+        self.assertEqual(on_map()[0], start)
+        self.assertGreater(point[0], 1400)
+        taps.clear()  # out at the edge it's rock: in towards the base
+        point = builder.place_first(game, builder.Slot(1, 433), start, centre,
+                                    lambda s: on_map()[-1][0] < 1209, cfg, edge)
+        self.assertTrue(781 < point[0] < 1209)
+
+    def test_a_troops_health_is_read_from_its_cards_bar(self):
+        cfg = BuilderConfig()
+        slot = builder.Slot(1, 433)
+        left, right = (slot.x + d for d in builder.TROOP_BAR)
+        for share, colour in ((1.0, (50, 230, 200)), (0.5, (25, 230, 170)), (0.1, (2, 230, 180))):
+            screen = np.full((920, 1177, 3), 40, np.uint8)
+            end = left + round((right - left) * share)
+            screen[cfg.card_y - 34:cfg.card_y - 18, left:end] = cv2.cvtColor(np.uint8([[colour]]), cv2.COLOR_HSV2BGR)[0, 0]
+            self.assertAlmostEqual(builder.troop_health(screen, slot, cfg), share, delta=0.02)
+        self.assertIsNone(builder.troop_health(np.full((920, 1177, 3), 40, np.uint8), slot, cfg))
 
     def test_blue_card_is_ready(self):
         screen, _ = synthetic_cards()

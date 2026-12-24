@@ -372,13 +372,6 @@ def active_base_button(game: Game) -> Match | None:
     return base if cv2.countNonZero(yellow) >= 0.18 * yellow.size else None
 
 
-def cart_world(game: Game) -> Match | None:
-    w, h = game.size
-    region = game.region([w // 6, 0, w - 2 * (w // 6), h * 2 // 3])
-    matches = game.find_any_size(T.BB_CART_WORLD, CART_SIZES, 0.85, region)
-    return matches[0] if matches else None
-
-
 def cart_collect_button(game: Game) -> Match | None:
     w, h = game.size
     button = phone_match(
@@ -395,7 +388,7 @@ def collect_cart(game: Game, check: bool) -> None:
                 return
             break
         require_base(game)
-        cart = cart_world(game)
+        cart = builder.cart_world(game, CART_SIZES)
         if check:
             log.info(
                 "%s No game input sent.",
