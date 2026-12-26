@@ -475,12 +475,14 @@ def _at_goal(cfg: ClanGamesConfig, score: tuple[int, int] | None) -> bool:
 
 
 def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None = None, full: Collection[str] = (),
-         per_battle: dict | None = None, home: bool = True, ended: Callable[[], None] | None = None) -> Visit:
+         per_battle: dict | None = None, home: bool = True, ended: Callable[[], None] | None = None,
+         left: bool = False) -> Visit:
     """Look at the board (the home village showing) and start the best
     challenge the farm can do; with none, trade one in (``cfg.trade_in``).
     ``builder``, ``home``: that village's battles count (it's farmed).
     ``ended``: called from the village once the challenge that was going is
-    found over, before the next is chosen (the player's own army put back)."""
+    found over, before the next is chosen (the player's own army put back).
+    ``left``: the one going gets no more battles: traded in (``cfg.trade_in``)."""
     visit = Visit()
     _scroll.update(page=0, swipe=None)
     if not ready(game):
@@ -531,7 +533,12 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
                     return Visit(capped=True, wait=24 * 60 * 60)
             done = read_progress(game) if going(game) else None
         if going(game):
-            return _while_going(game, cfg, memory, done, score)
+            return _while_going(game, cfg, memory, done, score, full, left)
+        if memory is not None and memory.going is not None and not game.find_all(T.CG_MEDAL):
+            # The others are still grey: it's going on, only its stopwatch wasn't found.
+            log.info("Clan Games: no other challenge can be started: %r is taken to be going still", memory.going[0])
+            _keep_board(game)
+            return _while_going(game, cfg, memory, None, score, full, left)
         if memory is not None and memory.going is not None:
             finished = True  # it's over: its points may still be flying to the score
             game.wait(MEDALS_WAIT)
@@ -543,7 +550,7 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
             game.screen = None
             game.refresh()
             if going(game):  # (the board was still being drawn: it's going after all)
-                return _while_going(game, cfg, memory, read_progress(game), score)
+                return _while_going(game, cfg, memory, read_progress(game), score, full, left)
             if not game.find_all(T.CG_MEDAL):
                 # None can be started, so it may be going and just not seen: nothing is given up on.
                 log.info("Clan Games: can't tell whether %r is still going; looking again soon", memory.going[0])
@@ -580,8 +587,9 @@ def _over(memory: Memory, score: tuple[int, int] | None) -> None:
 
 
 def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] | None,
-                 score: tuple[int, int] | None) -> Visit:
-    """A challenge is going: kept on, or traded in when it's stuck."""
+                 score: tuple[int, int] | None, full, left: bool = False) -> Visit:
+    """A challenge is going: kept on, or traded in when it's stuck or its
+    village isn't farmed any more (``left``)."""
     kept = memory.going if memory is not None and memory.sure else None
     what = kept or read_going(game)
     if what and memory is not None and memory.going is not None and \
@@ -604,14 +612,14 @@ def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] |
     if memory is not None and memory.unread and memory.idle < stuck:
         log.info("Clan Games: %r: no note in %d battles, but how far it is doesn't read: kept until %d",
                  name or "?", memory.idle, stuck)
-    if stuck and memory is not None and memory.idle >= stuck and cfg.trade_in:
+    if cfg.trade_in and memory is not None and (left or stuck and memory.idle >= stuck):
+        why = "its village is done for now" if left else f"no progress in {memory.idle} of its battles"
         if trash_going(game):
-            log.info("Clan Games: traded in %r: no progress in %d of its battles", name or "the challenge",
-                     memory.idle)
-            memory.ended(gameslearn.STUCK, f"no progress in {memory.idle} battles", TRASH_WAIT)
+            log.info("Clan Games: traded in %r: %s", name or "the challenge", why)
+            memory.ended(gameslearn.TRASHED if left else gameslearn.STUCK, why, TRASH_WAIT)
             memory.new_going(None)
             return Visit(traded=True, wait=TRASH_WAIT)
-        log.info("Clan Games: couldn't trade in %r (no progress in %d battles)", name or "?", memory.idle)
+        log.info("Clan Games: couldn't trade in %r (%s)", name or "?", why)
     log.info("Clan Games: %s is going%s%s", repr(name) if name else "a challenge",
              f", {done[0]}/{done[1]} done" if done else "", f" (score {score[0]}/{score[1]})" if score else "")
     return Visit(going=True, wait=LOOK_EVERY, kind=kind, name=name)

@@ -26,6 +26,10 @@ village, then the Builder Base. A village is done when its gold or elixir is 90%
 full; **Earn the Star Bonus first** on the controls has it wait for that too. With
 both villages done, the bot stops. It never spends gems.
 
+With **Extra battles for the games** on, Clan Games challenges come before full
+storages: the bot plays on until your score reaches its goal, then stops as above.
+After trading a challenge in, it waits the 10 minutes until the next one can start.
+
 After a stop for full storages, **Continue** plays on until you press **Stop**: the
 home village until its Star Bonus is earned, then the Builder Base. To stay in one
 village, pick it at **Play in** first.

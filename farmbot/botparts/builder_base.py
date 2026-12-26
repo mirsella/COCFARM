@@ -25,7 +25,7 @@ class BuilderBaseMixin:
         names = {"home": "home village", "builder": "builder base"}
         if other in self.full_villages and self._switch_when_full():
             return True  # (another account now: its own villages)
-        if other in self.full_villages and self.config.bot.keep_on_when_full:
+        if other in self.full_villages and (self.config.bot.keep_on_when_full or self._games_waiting()):
             self.auto_village = "home"  # (resting there: donating, collecting, upgrades)
             self.rest_full("both villages")
             return True
@@ -211,9 +211,7 @@ class BuilderBaseMixin:
             if wake and self._bb_go_home():
                 self._no_battle()
                 return False
-        # (A Clan Games Builder Base challenge going: its battles are fought, full or not.)
-        for_games = self.config.clan_games.extra_battles and self._games_building()
-        if may_leave and not for_games and self._farmed("builder", wanted):
+        if may_leave and self._farmed("builder", wanted):
             self._village_full("builder")
             return False
         self.checkpoint()

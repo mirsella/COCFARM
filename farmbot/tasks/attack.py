@@ -16,193 +16,41 @@ import numpy as np
 from farmbot.attackparts.ending import battle_hud
 from farmbot import hud
 from farmbot.vision import Match
-from farmbot import (
-    armybar,
-    buildings,
-    commander,
-    deployzone,
-    diag,
-    human,
-    lootspots,
-    plan,
-    redline as rl,
-    result,
-    roles,
-    text,
-)
+from farmbot import (armybar, buildings, commander, deployzone, diag, human, lootspots, plan, redline as rl, result, roles,
+                     text)
 from farmbot.armybar import Card
-
 # (What farmbot/attackparts holds, and what's imported here only for it, stays farmbot.tasks.attack.<name>: tests,
 # the commander and other tasks reach it there)
 from farmbot.attackparts import zapspot
-from farmbot.attackparts.bar import (
-    _bar_before,
-    _bar_cards,
-    _bar_on,
-    _bar_strip,
-    _card_came_in,
-    _cards_like,
-    _keep_look,
-    _out_already,
-    _placed_on_show,
-    _raw_bar,
-    _shifted,
-    BAR_DIMMED,
-    bar_fits,
-    BAR_GAP,
-    BAR_LOOKS,
-    BAR_LOOKS_AGE,
-    BAR_ROOM,
-    BAR_ROWS_ABOVE,
-    BAR_SAME,
-    bar_scrolled,
-    came_in,
-    CARD_MOVED,
-    keep_hero_art,
-    nothing_to_send,
-    NOTHING_LEFT,
-    PLACED_HEALTH,
-    read_count,
-    SAME_PLACE,
-    scroll_bar,
-)
-from farmbot.attackparts.ending import (
-    _gone,
-    _not_more,
-    _steady_result,
-    _still_on,
-    battle_over,
-    DAMAGE_FONT,
-    damage_font,
-    DARK_NO_LOOT,
-    dark_only,
-    DarkReadings,
-    end_reason,
-    END_SETTINGS,
-    GONE_LOOKS,
-    league_settings,
-    LEAGUE_TAPS,
-    look_at_result,
-    loot_left,
-    read_result,
-    RESULT_READS,
-    StarStay,
-    STILL_ON_LOOKS,
-    storages_filled,
-    taken_share,
-)
-from farmbot.attackparts.heroes import (
-    abilities_to_fire,
-    ability_again,
-    ABILITY_USES,
-    Again,
-    AGAIN_GAP,
-    army_kind,
-    hero_likeness,
-    hero_pictures,
-    kind_told,
-    warden_card,
-    warden_pick,
-    WARDEN_PICK_LIKENESS,
-    WARDEN_PICK_UP,
-    WARDEN_PICKS,
-    watch_ability,
-)
-from farmbot.attackparts.opening import (
-    BaseRead,
-    BATTLE_REFOCUS_SETTLE,
-    CONFIRM,
-    into_battle,
-    is_dark_run,
-    LootFront,
-    mend_slid_pinch,
-)
-from farmbot.attackparts.pace import (
-    _beat,
-    _burst,
-    _rhythm,
-    _speed_green,
-    _wait,
-    slow_down,
-    SPEED_GREEN,
-    SPEED_SETTLE,
-    speed_up,
-)
-from farmbot.attackparts.points import (
-    _landed,
-    base_center,
-    batches_for,
-    BUTTON_ROW_MARGIN,
-    button_row_top,
-    cycle_points,
-    DeployPoints,
-    fixed_lines,
-    funnel_ends,
-    FUNNEL_REACH,
-    HEART_REACH,
-    in_corner,
-    LINE_POINTS,
-    MAX_BATCHES,
-    on_open_ground,
-    PLAIN_SIDE_MAX,
-    POINT_MAX_BLOCKED,
-    RIGHT_CORNER,
-    SHADED_SIDE_MAX,
-    SIDE_MAX_BLOCKED,
-    SIDE_REFUSALS,
-    SKIP_POINT,
-    step_out,
-    TAPS_PER_UNIT,
-    TEXTURE_SIDE_MAX,
-    tight_front,
-    TIGHT_REACH,
-    troop_side_points,
-    warden_points,
-)
-from farmbot.attackparts.spells import (
-    _ring,
-    _side_points,
-    BAR_CLEAR,
-    clear_of_bar,
-    CORNERS,
-    GOLDEN_ANGLE,
-    HEAL_DEEPEST,
-    HEAL_GAP,
-    heal_plan,
-    HEAL_STEP,
-    LaterSpell,
-    nearest_air_defense,
-    path_spots,
-    QUAKE_CLEAR,
-    QUAKE_DEEPEST,
-    QUAKE_DEPTHS,
-    quake_front,
-    quake_spots,
-    QUAKE_STEP,
-    rage_after,
-    RAGE_DEEPEST,
-    RAGE_DEPTH,
-    RAGE_FIRST,
-    RAGE_GAP,
-    rage_plan,
-    RAGE_STEP,
-    RIM_ISO,
-    rim_points,
-    RIM_REACH,
-    RING_GAP,
-    ring_sides,
-    role_spot,
-    SIDE_ROW,
-    SIDE_STAGGER,
-    spell_aim,
-    spell_points,
-    spell_spot,
-    SPOT_MOVE,
-    SPOT_REACH,
-    SPOT_TRIES,
-    SPREAD_JITTER,
-    waits_already,
-)
+from farmbot.attackparts.bar import (_bar_before, _bar_cards, _bar_on, _bar_strip, _card_came_in, _cards_like,
+                                     _keep_look, _out_already, _placed_on_show, _raw_bar, _shifted, BAR_DIMMED,
+                                     bar_fits, BAR_GAP, BAR_LOOKS, BAR_LOOKS_AGE, BAR_ROOM, BAR_ROWS_ABOVE, BAR_SAME,
+                                     bar_scrolled, came_in, CARD_MOVED, keep_hero_art, nothing_to_send, NOTHING_LEFT,
+                                     PLACED_HEALTH, read_count, SAME_PLACE, scroll_bar)
+from farmbot.attackparts.ending import (_gone, _not_more, _steady_result, _still_on, battle_over, DAMAGE_FONT, damage_font,
+                                        DARK_NO_LOOT, dark_only, DarkReadings, end_reason, END_SETTINGS, GONE_LOOKS,
+                                        league_settings, LEAGUE_TAPS, look_at_result, loot_left, read_result,
+                                        RESULT_READS, StarStay, STILL_ON_LOOKS, storages_filled, taken_share)
+from farmbot.attackparts.heroes import (abilities_to_fire, ability_again, ABILITY_USES, Again, AGAIN_GAP, army_kind,
+                                        hero_likeness, hero_pictures, kind_told, warden_card, warden_pick, WARDEN_PICK_LIKENESS,
+                                        WARDEN_PICK_UP, WARDEN_PICKS, watch_ability)
+from farmbot.attackparts.opening import (BaseRead, BATTLE_REFOCUS_SETTLE, CONFIRM, into_battle, is_dark_run, LootFront,
+                                         mend_slid_pinch)
+from farmbot.attackparts.pace import (_beat, _burst, _rhythm, _speed_green, _wait, slow_down, SPEED_GREEN, SPEED_SETTLE,
+                                      speed_up)
+from farmbot.attackparts.points import (_landed, base_center, batches_for, BUTTON_ROW_MARGIN, button_row_top,
+                                        cycle_points, DeployPoints, fixed_lines, funnel_ends, FUNNEL_REACH, HEART_REACH,
+                                        in_corner, LINE_POINTS, MAX_BATCHES, on_open_ground, PLAIN_SIDE_MAX,
+                                        POINT_MAX_BLOCKED, RIGHT_CORNER, SHADED_SIDE_MAX, SIDE_MAX_BLOCKED,
+                                        SIDE_REFUSALS, SKIP_POINT, step_out, TAPS_PER_UNIT, TEXTURE_SIDE_MAX,
+                                        tight_front, TIGHT_REACH, troop_side_points, warden_points)
+from farmbot.attackparts.spells import (_ring, _side_points, BAR_CLEAR, clear_of_bar, CORNERS, GOLDEN_ANGLE,
+                                        HEAL_DEEPEST, HEAL_GAP, heal_plan, HEAL_STEP, LaterSpell, nearest_air_defense,
+                                        path_spots, QUAKE_CLEAR, QUAKE_DEEPEST, QUAKE_DEPTHS, quake_front, quake_spots,
+                                        QUAKE_STEP, rage_after, RAGE_DEEPEST, RAGE_DEPTH, RAGE_FIRST, RAGE_GAP,
+                                        rage_plan, RAGE_STEP, RIM_ISO, rim_points, RIM_REACH, RING_GAP, ring_sides,
+                                        role_spot, SIDE_ROW, SIDE_STAGGER, spell_aim, spell_points, spell_spot,
+                                        SPOT_MOVE, SPOT_REACH, SPOT_TRIES, SPREAD_JITTER, waits_already)
 from farmbot.config import HEROES, QUAKE_SPELLS, Config
 from farmbot.game import VIEW_STILL, Game, Stopped, T, view_change
 from farmbot.geometry import STANDARD_WIDTH, Point, Rect, middle, points_along, scaled
@@ -211,7 +59,7 @@ from farmbot.tasks.village import open_event_chests, pick_reward
 
 if TYPE_CHECKING:
     import random
-
+    
     from farmbot.config import AttackConfig
     from farmbot.text import Font
     from farmbot.townhall import Village
@@ -220,9 +68,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def deploy_edges(
-    game: Game, cfg: Config, war_map: bool = False
-) -> tuple[dict[str, list[Point]], Point | None]:
+def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[str, list[Point]], Point | None]:
     """Points to drop troops on, per attacked side, and the base centre.
 
     Tries the red line, then the ring around the building area (by its
@@ -239,44 +85,20 @@ def deploy_edges(
     found: dict[str, list[Point]] = {}
     sources: dict[str, str] = {}
     center: Point | None = None
-    outline: list[
-        Point
-    ] = []  # the whole base's edge, as first found (see :func:`loot_front`)
+    outline: list[Point] = []  # the whole base's edge, as first found (see :func:`loot_front`)
     detectors = (
-        (
-            "red line",
-            cfg.redline.enabled,
-            lambda: rl.detect(screen, cfg.redline),
-            cfg.redline.min_side_points,
-        ),
-        (
-            "building ring",
-            cfg.zone.enabled,
-            lambda: deployzone.detect(screen, cfg.zone),
-            1,
-        ),
+        ("red line", cfg.redline.enabled, lambda: rl.detect(screen, cfg.redline), cfg.redline.min_side_points),
+        ("building ring", cfg.zone.enabled, lambda: deployzone.detect(screen, cfg.zone), 1),
         # busy scenery round the map: the ring round the base's clutter, cut loose from it
-        (
-            "building ring",
-            cfg.zone.enabled,
-            lambda: deployzone.detect_busy(screen, cfg.zone),
-            1,
-        ),
+        ("building ring", cfg.zone.enabled, lambda: deployzone.detect_busy(screen, cfg.zone), 1),
     )
-
     def take(name, result, minimum, on):
         nonlocal center
         if result is None:
             return
-        blocked = (
-            deployzone.open_ground(on, cfg.zone)
-            if name == "red line" and not war_map
-            else None
-        )
+        blocked = deployzone.open_ground(on, cfg.zone) if name == "red line" and not war_map else None
         if not outline:
-            outline.extend(
-                p for pts in result.sides.values() for p in pts
-            )  # every side's, in use or not
+            outline.extend(p for pts in result.sides.values() for p in pts)  # every side's, in use or not
         for side in sides:
             points = result.sides.get(side, [])
             if name == "red line" and not war_map:
@@ -284,9 +106,7 @@ def deploy_edges(
             if side not in found and len(points) >= minimum:
                 found[side] = points
                 sources[side] = name
-                center = (
-                    center or result.center
-                )  # (not from a line none of whose sides were used)
+                center = center or result.center  # (not from a line none of whose sides were used)
 
     for name, enabled, detect, minimum in detectors:
         if not enabled or all(s in found for s in sides):
@@ -308,9 +128,7 @@ def deploy_edges(
             if not kept:
                 # The fixed line, above them too. It's for one screen's shape: on a wider, shorter one
                 # (a phone) all of it can run under the buttons; its points there move up, clear of them.
-                kept = [p for p in lines[s] if p[1] < floor] or [
-                    (x, min(y, floor - 1)) for x, y in lines[s]
-                ]
+                kept = [p for p in lines[s] if p[1] < floor] or [(x, min(y, floor - 1)) for x, y in lines[s]]
                 sources[s] = "fixed line"
             found[s] = kept
     w, h = screen.shape[1], screen.shape[0]
@@ -318,10 +136,7 @@ def deploy_edges(
         # The speed button and the Overall Damage on the right: a troop tap there toggles 4x.
         kept = [p for p in pts if not in_corner(p, w, h)]
         found[s] = kept or pts
-    log.info(
-        "Deploy points: %s",
-        ", ".join(f"{s} {len(found[s])} ({sources[s]})" for s in sides),
-    )
+    log.info("Deploy points: %s", ", ".join(f"{s} {len(found[s])} ({sources[s]})" for s in sides))
     game.deploy_origins = dict(sources)
     game.deploy_outline = outline
     return found, center
@@ -344,44 +159,24 @@ def spells_to_cast(game: Game, spells: list[Card], cfg: Config) -> list[Card]:
         return spells
     hidden = _cards_like(game, spells, T.INVISIBILITY_SPELL_CARD) or []
     if hidden:
-        log.info(
-            "Leaving %d Invisibility Spell card(s) out: they only help on a hero walk",
-            len(hidden),
-        )
+        log.info("Leaving %d Invisibility Spell card(s) out: they only help on a hero walk", len(hidden))
         spells = [c for c in spells if c not in hidden]
     if cfg.attack.spells in ("all", "auto") or not spells:
         return spells
     bats = _cards_like(game, spells, T.BAT_SPELL_CARD)
     if bats is None:
-        log.warning(
-            "No Bat Spell picture (%s.png): casting no Bat Spells", T.BAT_SPELL_CARD
-        )
+        log.warning("No Bat Spell picture (%s.png): casting no Bat Spells", T.BAT_SPELL_CARD)
         bats = []
     quakes = quake_cards(game, spells) if cfg.attack.spells == "earthquake" else []
-    if cfg.attack.spells == "earthquake" and not game.vision.library.has(
-        T.EARTHQUAKE_SPELL_CARD
-    ):
-        log.warning(
-            "No Earthquake Spell picture (%s.png): casting no Earthquakes",
-            T.EARTHQUAKE_SPELL_CARD,
-        )
-    totems = totem_cards(
-        game, spells
-    )  # (always: they tank for the troops, whichever spells are cast)
-    revives = revive_cards(
-        game, spells
-    )  # (always: for the heroes, whichever spells are cast)
-    chosen = [
-        c for c in spells if c in bats or c in quakes or c in totems or c in revives
-    ]
+    if cfg.attack.spells == "earthquake" and not game.vision.library.has(T.EARTHQUAKE_SPELL_CARD):
+        log.warning("No Earthquake Spell picture (%s.png): casting no Earthquakes", T.EARTHQUAKE_SPELL_CARD)
+    totems = totem_cards(game, spells)  # (always: they tank for the troops, whichever spells are cast)
+    revives = revive_cards(game, spells)  # (always: for the heroes, whichever spells are cast)
+    chosen = [c for c in spells if c in bats or c in quakes or c in totems or c in revives]
     if len(chosen) < len(spells):
-        log.info(
-            "Casting %d Bat Spell card(s)%s%s; leaving %d other spell card(s)",
-            len([c for c in chosen if c in bats]),
-            f" and {len(quakes)} Earthquake card(s)" if quakes else "",
-            f" and {len(totems)} Totem card(s)" if totems else "",
-            len(spells) - len(chosen),
-        )
+        log.info("Casting %d Bat Spell card(s)%s%s; leaving %d other spell card(s)",
+                 len([c for c in chosen if c in bats]), f" and {len(quakes)} Earthquake card(s)" if quakes else "",
+                 f" and {len(totems)} Totem card(s)" if totems else "", len(spells) - len(chosen))
     return chosen
 
 
@@ -406,9 +201,7 @@ def quake_cards(game: Game, spells: list[Card]) -> list[Card]:
 QUAKE_SPOTS = 5  # Earthquake spots at most: a card whose count isn't read stops there
 
 
-def cast_quakes(
-    game: Game, card: Card, spots: Iterator[Point], count: int | None, cfg: Config
-) -> None:
+def cast_quakes(game: Game, card: Card, spots: Iterator[Point], count: int | None, cfg: Config) -> None:
     """The Earthquakes on ``card``, ``quakes_per_spot`` on a spot, then the
     next ones on the next spot, until the card's spent. No spot gets more
     than ``quakes_per_spot``: that many break its wall and more are wasted
@@ -419,16 +212,10 @@ def cast_quakes(
     groups = QUAKE_SPOTS if count is None else max(1, -(-count // per))
     for group in range(groups):
         spot = next(spots)
-        taps = (
-            per if left is None else (left if group == groups - 1 else min(per, left))
-        )
+        taps = per if left is None else (left if group == groups - 1 else min(per, left))
         game.tap(*card.center)
         _wait(game, cfg, 0.1, SETTLE)
-        game.tap_many(
-            [spot] * taps,
-            jitter=3,
-            pause=max(SPELL_GAP, QUAKE_GAP) if _rhythm(cfg) else QUAKE_GAP,
-        )
+        game.tap_many([spot] * taps, jitter=3, pause=max(SPELL_GAP, QUAKE_GAP) if _rhythm(cfg) else QUAKE_GAP)
         _wait(game, cfg, 0.3, SETTLE)
         if left is None:
             log.info("Earthquakes: %d on %s", taps, spot)
@@ -438,14 +225,11 @@ def cast_quakes(
             log.info("Earthquakes: %d of %d on %s", went, taps, spot)
         # (a known count was just checked on a screen taken after the taps)
         if (left is not None and left <= 0) or armybar.is_spent(
-            game.screen if left is not None else game.refresh(), card, cfg.bar
-        ):
+                game.screen if left is not None else game.refresh(), card, cfg.bar):
             return
 
 
-QUAKE_GAP = (
-    0.12  # s between Earthquakes on one spot at the least: taps on one spot closer than
-)
+QUAKE_GAP = 0.12  # s between Earthquakes on one spot at the least: taps on one spot closer than
 # that, the game took some as one (issue 28: 2 or 3 of 4 went down)
 QUAKE_TOP_UPS = 2  # times the Earthquakes a spot missed are tapped again
 
@@ -465,9 +249,7 @@ def _settled_count(game: Game, card: Card, cfg: Config) -> int | None:
     return None
 
 
-def _top_up_quakes(
-    game: Game, card: Card, spot: Point, left: int, taps: int, cfg: Config
-) -> int:
+def _top_up_quakes(game: Game, card: Card, spot: Point, left: int, taps: int, cfg: Config) -> int:
     """After ``taps`` Earthquakes on ``spot``: the card should hold ``left``.
     Any it still holds beyond that didn't go down, so they're tapped there
     again, slower, a few times at most; never more than the spot was meant
@@ -477,31 +259,21 @@ def _top_up_quakes(
         if armybar.is_spent(game.refresh(), card, cfg.bar):
             return 0  # all gone (no count to read on a spent card)
         now = read_count(game, card, cfg)
-        if (
-            now is not None and now > left
-        ):  # (a count still catching up reads high, never low)
+        if now is not None and now > left:  # (a count still catching up reads high, never low)
             now = _settled_count(game, card, cfg)
         if now is None or now <= left:
-            return (
-                0 if now is not None else missing
-            )  # all went down, or there's no telling
+            return 0 if now is not None else missing  # all went down, or there's no telling
         missing = min(now - left, taps)
         if attempt == QUAKE_TOP_UPS:
             break
-        log.info(
-            "Earthquakes: %d of %d didn't go down on %s; again", missing, taps, spot
-        )
+        log.info("Earthquakes: %d of %d didn't go down on %s; again", missing, taps, spot)
         game.tap(*card.center)
         _wait(game, cfg, 0.15, SETTLE)
         game.tap_many([spot] * missing, jitter=3, pause=QUAKE_GAP * 2)
         _wait(game, cfg, 0.3, SETTLE)
     log.warning("Earthquakes: %d of %d still didn't go down on %s", missing, taps, spot)
     return missing
-
-
-FUNNEL_TROOPS = (
-    2  # funnel "troops": this many units of the first troop card at each end
-)
+FUNNEL_TROOPS = 2  # funnel "troops": this many units of the first troop card at each end
 FUNNEL_WAIT = 6.0  # s for the funnel to clear the outside before the main army goes in
 HERO_LEAD_REACH = 0.7  # push_lead "heroes": the heroes this many FRONT_REACHes either way of the troops' drop,
 # close enough to clear what stands right in front of it (FUNNEL_REACH's ends left that to the troops, who
@@ -511,15 +283,10 @@ HERO_LEAD_REACH = 0.7  # push_lead "heroes": the heroes this many FRONT_REACHes 
 HERO_LEAD_WAIT = 3.0
 
 
-WARDEN_BUTTON = (
-    0.72,
-    0.87,
-)  # the green walk/fly button on his card (before he's out): across, down, in card shares
+WARDEN_BUTTON = (0.72, 0.87)  # the green walk/fly button on his card (before he's out): across, down, in card shares
 
 
-def set_warden_mode(
-    game: Game, cfg: Config, cards: list[Card], singles: list[Card]
-) -> None:
+def set_warden_mode(game: Game, cfg: Config, cards: list[Card], singles: list[Card]) -> None:
     """Before anyone goes down: the Grand Warden walks or flies as
     ``warden_mode`` says ("auto": as the army does: 30 Nov, he walked behind
     an air army). The green button on his card opens a picker of the two;
@@ -530,53 +297,33 @@ def set_warden_mode(
         return
     want = how
     if how == "auto":
-        want = army_kind(
-            game,
-            cards,
-            {c: read_count(game, c, cfg) for c in cards if c.kind == "troop"},
-        )
+        want = army_kind(game, cards, {c: read_count(game, c, cfg) for c in cards if c.kind == "troop"})
     if want is None:
         return
     warden = warden_card(game, singles)
     if warden is None or not game.vision.library.has(WARDEN_PICKS[want]):
         return
     w, h = warden.right - warden.left, warden.bottom - warden.top
-    button = (
-        warden.left + round(WARDEN_BUTTON[0] * w),
-        warden.top + round(WARDEN_BUTTON[1] * h),
-    )
+    button = (warden.left + round(WARDEN_BUTTON[0] * w), warden.top + round(WARDEN_BUTTON[1] * h))
     game.tap(*button)
     _wait(game, cfg, 0.6, SETTLE)
     at = warden_pick(game, game.refresh(), warden, want)
     if at is None:
-        log.warning(
-            "Grand Warden: the walk/fly picker didn't show him %s: left as he is",
-            "flying" if want == "air" else "walking",
-        )
+        log.warning("Grand Warden: the walk/fly picker didn't show him %s: left as he is",
+                    "flying" if want == "air" else "walking")
         game.tap(*button)  # (shut it again, if it opened)
         _wait(game, cfg, 0.4, SETTLE)
         return
     game.tap(*at)
     _wait(game, cfg, 0.4, SETTLE)
-    log.info(
-        "Grand Warden: set to %s, %s",
-        "fly" if want == "air" else "walk",
-        f"as the {want} army" if how == "auto" else "as the settings say",
-        extra=diag.links(("Grand Warden", "attack.warden_mode")),
-    )
+    log.info("Grand Warden: set to %s, %s", "fly" if want == "air" else "walk",
+             f"as the {want} army" if how == "auto" else "as the settings say",
+             extra=diag.links(("Grand Warden", "attack.warden_mode")))
 
 
-def open_funnel(
-    game: Game,
-    cfg: Config,
-    ends: tuple[Point, Point],
-    troops: list[Card],
-    singles: list[Card],
-    counts: dict[Card, int | None],
-    fallback: Iterator[Point],
-    how: str | None = None,
-    wait: float = FUNNEL_WAIT,
-) -> list[Card] | None:
+def open_funnel(game: Game, cfg: Config, ends: tuple[Point, Point], troops: list[Card], singles: list[Card],
+                counts: dict[Card, int | None], fallback: Iterator[Point], how: str | None = None,
+                wait: float = FUNNEL_WAIT) -> list[Card] | None:
     """Before the main army: a few units at each end of the way in, to clear
     the buildings outside it, so the army behind them walks straight in
     rather than round the base. "troops": FUNNEL_TROOPS of the first troop
@@ -593,42 +340,15 @@ def open_funnel(
         heroes = [c for c in singles if c.kind == "single" and c is not warden]
         if not heroes:
             return None
-        log.info(
-            "Funnel: %d hero(es) at the ends of the way in, %s and %s%s",
-            len(heroes),
-            ends[0],
-            ends[1],
-            "; the Grand Warden stays with the army" if warden else "",
-        )
+        log.info("Funnel: %d hero(es) at the ends of the way in, %s and %s%s", len(heroes), ends[0], ends[1],
+                 "; the Grand Warden stays with the army" if warden else "")
         # (The front's own points were no better than its ends: 24 Dec, every hero refused in 6 of 350.)
-        home = (
-            fallback
-            if isinstance(fallback, DeployPoints) and cfg.attack.hero_step_out > 0
-            else None
-        )
-        went = place_singles(
-            game,
-            heroes,
-            itertools.cycle(ends),
-            cfg,
-            None if home else fallback,
-            home=home,
-        )
+        home = fallback if isinstance(fallback, DeployPoints) and cfg.attack.hero_step_out > 0 else None
+        went = place_singles(game, heroes, itertools.cycle(ends), cfg, None if home else fallback, home=home)
     elif how == "troops" and troops:
         card = troops[0]
-        log.info(
-            "Funnel: %d troop(s) at each end of the way in, %s and %s",
-            FUNNEL_TROOPS,
-            ends[0],
-            ends[1],
-        )
-        deploy_taps(
-            game,
-            card,
-            iter([ends[0]] * FUNNEL_TROOPS + [ends[1]] * FUNNEL_TROOPS),
-            2 * FUNNEL_TROOPS,
-            cfg,
-        )
+        log.info("Funnel: %d troop(s) at each end of the way in, %s and %s", FUNNEL_TROOPS, ends[0], ends[1])
+        deploy_taps(game, card, iter([ends[0]] * FUNNEL_TROOPS + [ends[1]] * FUNNEL_TROOPS), 2 * FUNNEL_TROOPS, cfg)
         began = game.clock()
         had = counts.get(card)
         left = _left_after(game, card, had, 2 * FUNNEL_TROOPS, cfg)
@@ -640,18 +360,11 @@ def open_funnel(
             counts[card] = max(had - 2 * FUNNEL_TROOPS, 0) if left is None else left
         went = [card]
     if went:
-        _wait(
-            game,
-            cfg,
-            wait if began is None else max(0.0, wait - (game.clock() - began)),
-            SETTLE,
-        )
+        _wait(game, cfg, wait if began is None else max(0.0, wait - (game.clock() - began)), SETTLE)
     return [c for c in went if c.kind == "single"]
 
 
-def _left_after(
-    game: Game, card: Card, had: int | None, taps: int, cfg: Config
-) -> int | None:
+def _left_after(game: Game, card: Card, had: int | None, taps: int, cfg: Config) -> int | None:
     """What ``card``, which held ``had``, still holds after ``taps`` taps:
     more than they should have left only once read twice the same (its count
     can lag the taps). None when it can't be told."""
@@ -671,9 +384,7 @@ def quakes_ready(game: Game, cfg: Config, fits: bool | None = None) -> bool:
     enough to open a wall (``quakes_per_spot``; a count not read is taken as
     enough). ``fits``: whether the whole bar is on show, if that's known."""
     acfg = cfg.attack
-    game.quake_screen = (
-        0  # (screens the bar is swiped on to reach them: 0, on show at the start)
-    )
+    game.quake_screen = 0  # (screens the bar is swiped on to reach them: 0, on show at the start)
     if acfg.spells not in QUAKE_SPELLS or acfg.quake_aim != "path":
         return False
     quakes = quake_cards(game, [c for c in _bar_cards(game, cfg) if c.kind == "spell"])
@@ -684,24 +395,16 @@ def quakes_ready(game: Game, cfg: Config, fits: bool | None = None) -> bool:
         if not game.quake_screen:
             log.info("Earthquakes: none brought: the troops go in as usual")
             return False
-        log.info(
-            "Earthquakes: on screen %d of the bar: cast from there first, then the bar goes back to "
-            "its start",
-            game.quake_screen + 1,
-        )
+        log.info("Earthquakes: on screen %d of the bar: cast from there first, then the bar goes back to "
+                 "its start", game.quake_screen + 1)
     if None not in counts and sum(counts) < acfg.quakes_per_spot:
-        log.info(
-            "Earthquakes: only %d, too few to open a wall: the troops go in as usual",
-            sum(counts),
-        )
+        log.info("Earthquakes: only %d, too few to open a wall: the troops go in as usual", sum(counts))
         game.quake_screen = 0
         return False
     return True
 
 
-def far_quakes(
-    game: Game, cfg: Config, fits: bool | None = None
-) -> tuple[int, list[int | None]]:
+def far_quakes(game: Game, cfg: Config, fits: bool | None = None) -> tuple[int, list[int | None]]:
     """The Earthquakes past the screen's edge on a bar that scrolls: how many
     swipes on they are (0 if they aren't anywhere) and their counts. The bar
     is swiped back to its start after. ``fits``: as :func:`quakes_ready`'s."""
@@ -713,9 +416,7 @@ def far_quakes(
             if swipes == 1:
                 return found  # (it doesn't scroll: nothing past the edge)
             break
-        quakes = quake_cards(
-            game, [c for c in _bar_cards(game, cfg) if c.kind == "spell"]
-        )
+        quakes = quake_cards(game, [c for c in _bar_cards(game, cfg) if c.kind == "spell"])
         if quakes:
             found = (swipes, [read_count(game, c, cfg) for c in quakes])
             break
@@ -750,17 +451,12 @@ def cast_burst(game: Game, card: Card, spot: Point, taps: int, cfg: Config) -> N
         game.note("battle_rhythm", SPELL_GAP * (taps - 1), SPELL_GAP * (taps - 1))
     else:
         pause = 0.0
-        game.note(
-            "battle_rhythm",
-            SPELL_GAP * (taps - 1) + human.pauses_extra(taps, SPELL_GAP),
-        )
+        game.note("battle_rhythm", SPELL_GAP * (taps - 1) + human.pauses_extra(taps, SPELL_GAP))
     game.tap_many([spot] * taps, jitter=4, pause=pause)
     _wait(game, cfg, 0.3, SETTLE)
 
 
-def cast_together(
-    game: Game, card: Card, spot: Point, count: int | None, cfg: Config
-) -> None:
+def cast_together(game: Game, card: Card, spot: Point, count: int | None, cfg: Config) -> None:
     """Every spell on ``card`` at once, on one spot: one burst of as many
     taps as the card holds, then more only if some are left."""
     cast_burst(game, card, spot, count or SPELL_BURST, cfg)
@@ -777,10 +473,7 @@ def _spell_burst(game: Game, card: Card, spot: Point, taps: int, cfg: Config) ->
         game.note("battle_rhythm", SPELL_GAP * (taps - 1), SPELL_GAP * (taps - 1))
     else:
         pause = 0.0
-        game.note(
-            "battle_rhythm",
-            SPELL_GAP * (taps - 1) + human.pauses_extra(taps, SPELL_GAP),
-        )
+        game.note("battle_rhythm", SPELL_GAP * (taps - 1) + human.pauses_extra(taps, SPELL_GAP))
     game.tap_many([spot] * taps, jitter=4, pause=pause)
     _wait(game, cfg, 0.3, SETTLE)
 
@@ -794,25 +487,14 @@ FEW_AIR_DEFENSES_SCREENS = Path("screens/air_defenses")
 ZAP_VOLLEY = 3
 
 
-ZAP_MOST = (
-    6  # Lightnings on one Air Defense at most (further on, the rest go on the next)
-)
+ZAP_MOST = 6  # Lightnings on one Air Defense at most (further on, the rest go on the next)
 
 
-ZAP_LAND = (
-    1.8  # s from the last tap until the bolts have struck and their flash is gone
-)
+ZAP_LAND = 1.8  # s from the last tap until the bolts have struck and their flash is gone
 ZAP_STANDS = 0.72  # likeness to its look before the first Lightning (standing: 0.79 and up, rubble: 0.63 at most)
 
 
-def zap_air_defenses(
-    game: Game,
-    cfg: Config,
-    card: Card,
-    count: int | None,
-    air: list[Point],
-    front: Point,
-) -> int:
+def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air: list[Point], front: Point) -> int:
     """An air army's Lightning: on one Air Defense after the other, the
     ones nearest ``front`` (where the troops go in) first, each until it's
     down. Returns the spells left on the card (0: it's spent, or as good as)."""
@@ -833,28 +515,12 @@ def zap_air_defenses(
                 left = read if read is not None and read < left else left - taps
             likeness = buildings.likeness_to(before, game.screen, spot, size)
             stands = likeness >= ZAP_STANDS
-            log.debug(
-                "Air Defense at %s after %d Lightning(s): likeness %.2f, %d left",
-                spot,
-                on_it,
-                likeness,
-                left,
-            )
+            log.debug("Air Defense at %s after %d Lightning(s): likeness %.2f, %d left", spot, on_it, likeness, left)
         down += not stands
-        log.info(
-            "Lightning: %d on the Air Defense at %s: %s",
-            on_it,
-            spot,
-            "still up" if stands else "down",
-        )
+        log.info("Lightning: %d on the Air Defense at %s: %s", on_it, spot, "still up" if stands else "down")
         if left <= 0:
             break
-    log.info(
-        "Lightning: %d of the %d Air Defenses found are down, %d spell(s) left",
-        down,
-        len(air),
-        left,
-    )
+    log.info("Lightning: %d of the %d Air Defenses found are down, %d spell(s) left", down, len(air), left)
     return max(left, 0)
 
 
@@ -868,15 +534,8 @@ OUT_OF_VIEW = (("the troop bar", -0.3, (0.25, 1.0)), ("the top edge", 0.2, (0.0,
 SAME_BUILDING = 40  # px: a place this near one already known, the map's move taken off, is the same building
 
 
-def zap_out_of_view(
-    game: Game,
-    cfg: Config,
-    card: Card,
-    left: int,
-    air: list[Point],
-    front: Point,
-    troop: Card,
-) -> int:
+def zap_out_of_view(game: Game, cfg: Config, card: Card, left: int, air: list[Point], front: Point,
+                    troop: Card) -> int:
     """The Lightnings ``left`` after the Air Defenses in view (``air``), on those out of it: the map is
     pulled over to show them, and put back. ``troop``: a card that casts nothing when a finger drags the
     map. Returns the spells left."""
@@ -888,45 +547,25 @@ def zap_out_of_view(
         game.tap(*troop.center)
         with game.dragged_view(0, round(pull * h)) as moved:
             if moved is None:
-                log.info(
-                    "Lightning: can't tell how far the map moved to show what's behind %s",
-                    behind,
-                )
+                log.info("Lightning: can't tell how far the map moved to show what's behind %s", behind)
                 continue
             dx, dy = moved
-            seen = _air_defenses_on(
-                game, cfg, Rect(0, round(top * h), w, round((bottom - top) * h))
-            )
-            new = [
-                (x, y)
-                for x, y in seen
-                if all(math.dist((x - dx, y - dy), a) > SAME_BUILDING for a in known)
-            ]
+            seen = _air_defenses_on(game, cfg, Rect(0, round(top * h), w, round((bottom - top) * h)))
+            new = [(x, y) for x, y in seen if all(math.dist((x - dx, y - dy), a) > SAME_BUILDING for a in known)]
             log.info("Lightning: %d more Air Defense(s) behind %s", len(new), behind)
             if new:
-                left = zap_air_defenses(
-                    game, cfg, card, left, new, (front[0] + dx, front[1] + dy)
-                )
+                left = zap_air_defenses(game, cfg, card, left, new, (front[0] + dx, front[1] + dy))
                 known += [(x - dx, y - dy) for x, y in new]
                 game.tap(*troop.center)
     return left
-
-
 RIM_FINGERS = 2  # league spells: this many go down together, as with two fingers
 RIM_PACE = (0.06, 0.14)  # s between one pair and the next, at random
 RIM_GAP = 0.04  # s between the two fingers of a pair
 
 
-def cast_round_rim(
-    game: Game,
-    card: Card,
-    edges: dict[str, list[Point]],
-    center: Point | None,
-    count: int | None,
-    cfg: Config,
-    reach: float = RIM_REACH,
-    sides: list[str] | None = None,
-) -> None:
+def cast_round_rim(game: Game, card: Card, edges: dict[str, list[Point]], center: Point | None,
+                   count: int | None, cfg: Config, reach: float = RIM_REACH,
+                   sides: list[str] | None = None) -> None:
     """Every spell on ``card`` (the Totems of a league bonus battle) evenly
     round the base's outer part, two at a time as with two fingers, a
     short pause between pairs: quick, not a burst in one blink. ``reach``:
@@ -934,33 +573,17 @@ def cast_round_rim(
     sides only (see :func:`rim_points`)."""
     taps = count or SPELL_BURST
     width = game.screen.shape[1] if game.screen is not None else None
-    spots = clear_of_bar(
-        rim_points(edges, center, taps, game.rng, reach, width, sides), game, cfg
-    )
+    spots = clear_of_bar(rim_points(edges, center, taps, game.rng, reach, width, sides), game, cfg)
     game.tap(*card.center)
     _wait(game, cfg, 0.1, SETTLE)
     for i in range(0, len(spots), RIM_FINGERS):
-        game.tap_many(spots[i : i + RIM_FINGERS], jitter=4, pause=RIM_GAP)
+        game.tap_many(spots[i:i + RIM_FINGERS], jitter=4, pause=RIM_GAP)
         if i + RIM_FINGERS < len(spots):
             game.wait(game.rng.uniform(*RIM_PACE), exact=True)
     _wait(game, cfg, 0.3, SETTLE)
     if not armybar.is_spent(game.refresh(), card, cfg.bar):
-        deploy_card(
-            game,
-            card,
-            itertools.cycle(
-                clear_of_bar(
-                    rim_points(
-                        edges, center, max(taps, 4), game.rng, reach, width, sides
-                    ),
-                    game,
-                    cfg,
-                )
-            ),
-            cfg,
-        )
-
-
+        deploy_card(game, card, itertools.cycle(clear_of_bar(rim_points(edges, center, max(taps, 4), game.rng, reach,
+                                                                        width, sides), game, cfg)), cfg)
 RAGE_BEFORE = 0.35  # the very first goes this far in just before the troops do: they run through it
 
 
@@ -972,15 +595,8 @@ def cast_one(game: Game, card: Card, spot: Point, cfg: Config) -> None:
     _wait(game, cfg, 0.2, SETTLE)
 
 
-def cast_at(
-    game: Game,
-    card: Card,
-    spot: Point | None,
-    edges: dict[str, list[Point]],
-    center: Point | None,
-    count: int | None,
-    cfg: Config,
-) -> None:
+def cast_at(game: Game, card: Card, spot: Point | None, edges: dict[str, list[Point]], center: Point | None,
+            count: int | None, cfg: Config) -> None:
     """Every spell on ``card`` on ``spot``, or (None) round the base's outer part."""
     if spot is None:
         cast_round_rim(game, card, edges, center, count, cfg)
@@ -1004,153 +620,74 @@ def cast_due(game: Game, cfg: Config) -> None:
             continue
         hurt = None
         # (a Heal one at a time: a hurt hero brings the next one sooner, but not before the last one has run out)
-        spaced = (
-            spell.one
-            and now - getattr(game, "one_cast_at", {}).get(spell.role, -HEAL_GAP)
-            < HEAL_GAP
-        )
-        if (
-            spell.role in roles.HURT
-            and spell.heroes
-            and game.screen is not None
-            and not spaced
-        ):
-            hurt = next(
-                (
-                    h
-                    for h in (armybar.hero_health(game.screen, c) for c in spell.heroes)
-                    if h is not None and h <= roles.HEAL_HURT
-                ),
-                None,
-            )
-        if (
-            spell.role in roles.FROZEN
-            and now - getattr(game, "frozen_at", -roles.FROZEN_GAP) < roles.FROZEN_GAP
-        ):
+        spaced = spell.one and now - getattr(game, "one_cast_at", {}).get(spell.role, -HEAL_GAP) < HEAL_GAP
+        if spell.role in roles.HURT and spell.heroes and game.screen is not None and not spaced:
+            hurt = next((h for h in (armybar.hero_health(game.screen, c) for c in spell.heroes)
+                         if h is not None and h <= roles.HEAL_HURT), None)
+        if spell.role in roles.FROZEN and now - getattr(game, "frozen_at", -roles.FROZEN_GAP) < roles.FROZEN_GAP:
             continue  # (the last Freeze or Ice Block still holds: this one freezes the next stretch after it)
         if now >= spell.due or hurt is not None:
             if spell.name:
-                busy = getattr(
-                    game, "abilities_waiting", False
-                )  # (their cards mustn't move meanwhile)
+                busy = getattr(game, "abilities_waiting", False)  # (their cards mustn't move meanwhile)
                 card = refind_card(game, cfg, spell, scroll=not busy)
                 if card is None and busy:
                     continue  # not on show: looked for again once the abilities are out
                 if card is None:
                     later.remove(spell)
-                    log.info(
-                        "%s Spell: its card wasn't found on the bar any more",
-                        spell.role.capitalize(),
-                    )
+                    log.info("%s Spell: its card wasn't found on the bar any more", spell.role.capitalize())
                     continue
-                for (
-                    other
-                ) in later:  # (the card's other spells, one at a time: where it is now)
+                for other in later:  # (the card's other spells, one at a time: where it is now)
                     if other.card is spell.card or other is spell:
-                        other.card, other.page = (
-                            card,
-                            getattr(game, "bar_page", other.page),
-                        )
+                        other.card, other.page = card, getattr(game, "bar_page", other.page)
             later.remove(spell)
             if spell.role in roles.FROZEN:
                 game.frozen_at = now
             if spell.one and spell.spot is not None:
                 if spell.role == roles.PUSH:
-                    log.info(
-                        "Rage ahead of the troops: one on %s",
-                        spell.spot,
-                        extra=diag.links(
-                            ("Rage ahead of the troops", "attack.rage_ahead")
-                        ),
-                    )
+                    log.info("Rage ahead of the troops: one on %s", spell.spot,
+                             extra=diag.links(("Rage ahead of the troops", "attack.rage_ahead")))
                 else:
-                    log.info(
-                        "%s Spell, one on %s, following the troops%s",
-                        spell.role.capitalize(),
-                        spell.spot,
-                        f" (a hero is hurt: {hurt:.0%})"
-                        if hurt is not None and now < spell.due
-                        else "",
-                    )
+                    log.info("%s Spell, one on %s, following the troops%s", spell.role.capitalize(), spell.spot,
+                             f" (a hero is hurt: {hurt:.0%})" if hurt is not None and now < spell.due else "")
                 cast_one(game, spell.card, spell.spot, cfg)
                 raged = True
                 if not isinstance(getattr(game, "one_cast_at", None), dict):
                     game.one_cast_at = {}
                 game.one_cast_at[spell.role] = now
-                rest = [
-                    s
-                    for s in later
-                    if s.one and s.role == spell.role and s.role in roles.HURT
-                ]
+                rest = [s for s in later if s.one and s.role == spell.role and s.role in roles.HURT]
                 for k, other in enumerate(sorted(rest, key=lambda s: s.due), start=1):
-                    other.due = max(
-                        other.due, now + k * HEAL_GAP
-                    )  # (one brought sooner: the rest keep their gaps)
+                    other.due = max(other.due, now + k * HEAL_GAP)  # (one brought sooner: the rest keep their gaps)
                 continue
-            log.info(
-                "%s Spell %s%s",
-                spell.role.capitalize(),
-                f"now a hero is hurt ({hurt:.0%})"
-                if hurt is not None and now < spell.due
-                else "on its time",
-                f", on {spell.spot}"
-                if spell.spot is not None
-                else ", round the base with the troops",
-            )
-            cast_at(
-                game,
-                spell.card,
-                spell.spot,
-                spell.edges,
-                spell.center,
-                spell.count,
-                cfg,
-            )
+            log.info("%s Spell %s%s", spell.role.capitalize(),
+                     f"now a hero is hurt ({hurt:.0%})" if hurt is not None and now < spell.due else "on its time",
+                     f", on {spell.spot}" if spell.spot is not None else ", round the base with the troops")
+            cast_at(game, spell.card, spell.spot, spell.edges, spell.center, spell.count, cfg)
 
 
 HERO_LIKE = 0.75  # a card is a hero when its picture (in grey: a fallen card is too) matches this well...
 HERO_MARGIN = 0.2  # ...and better by this than any other hero's (seen 12 Dec: 0.95-0.99 against 0.43 at most)
-HERO_TITLES = {
-    "king": "Barbarian King",
-    "queen": "Archer Queen",
-    "warden": "Grand Warden",
-    "champion": "Royal Champion",
-    "prince": "Minion Prince",
-    "duke": "Dragon Duke",
-}
+HERO_TITLES = {"king": "Barbarian King", "queen": "Archer Queen", "warden": "Grand Warden",
+               "champion": "Royal Champion", "prince": "Minion Prince", "duke": "Dragon Duke"}
 REVIVE_TRIES = 3  # taps of a Revive that bring no one back before it's given up on
-REVIVE_SETTLE = (
-    1.2  # s at most for a revived hero's card to light again (it flashes green first)
-)
+REVIVE_SETTLE = 1.2  # s at most for a revived hero's card to light again (it flashes green first)
 REVIVE_SELECT = 0.5  # s at most for the Revive's card to show selected
 REVIVE_LOOK = 0.15  # s between looks for either
 REVIVE_AGAIN = 3.0  # s before a Revive the game wouldn't select is tried again
 
 
-def name_heroes(
-    screen: np.ndarray, cards: list[Card], pictures: dict[str, list[np.ndarray]]
-) -> dict[str, Card]:
+def name_heroes(screen: np.ndarray, cards: list[Card], pictures: dict[str, list[np.ndarray]]) -> dict[str, Card]:
     """Which hero's card each of ``cards`` is, by its picture. Any card but a
     spell: a placed Dragon Duke's card is taken for a troop's (12 Dec)."""
     best: dict[str, tuple[float, Card]] = {}
     for card in cards:
         if card.kind == "spell":
             continue
-        scores = sorted(
-            (
-                (hero_likeness(screen, card, pics), hero)
-                for hero, pics in pictures.items()
-            ),
-            reverse=True,
-        )
+        scores = sorted(((hero_likeness(screen, card, pics), hero) for hero, pics in pictures.items()), reverse=True)
         if not scores:
             continue
         top, hero = scores[0]
-        if (
-            top >= HERO_LIKE
-            and top - (scores[1][0] if len(scores) > 1 else 0.0) >= HERO_MARGIN
-            and top > best.get(hero, (0.0, card))[0]
-        ):
+        if top >= HERO_LIKE and top - (scores[1][0] if len(scores) > 1 else 0.0) >= HERO_MARGIN \
+                and top > best.get(hero, (0.0, card))[0]:
             best[hero] = (top, card)
     return {hero: card for hero, (_, card) in best.items()}
 
@@ -1163,9 +700,7 @@ def note_heroes(game: Game, cards: list[Card]) -> None:
         game.heroes_out |= set(name_heroes(game.screen, cards, hero_pictures(game)))
 
 
-def _seen(
-    game: Game, cfg: Config, what: Callable[[np.ndarray], bool], seconds: float
-) -> bool:
+def _seen(game: Game, cfg: Config, what: Callable[[np.ndarray], bool], seconds: float) -> bool:
     """Look until ``what`` shows on the screen, ``seconds`` at most."""
     for _ in range(max(1, round(seconds / REVIVE_LOOK))):
         _wait(game, cfg, REVIVE_LOOK, SETTLE)
@@ -1181,9 +716,7 @@ def revive(game: Game, cfg: Config, spell: LaterSpell) -> None:
             return
 
 
-def _air_defenses_on(
-    game: Game, cfg: Config, region: Rect | None = None
-) -> list[Point]:
+def _air_defenses_on(game: Game, cfg: Config, region: Rect | None = None) -> list[Point]:
     """The Air Defenses on the screen, but for those under the game's own
     buttons (a tap there would press the button)."""
     h, w = game.screen.shape[:2]
@@ -1191,11 +724,7 @@ def _air_defenses_on(
     found = buildings.air_defenses(game.vision, game.screen, region)
     size = game.vision.building_size or 1.0
     taps = [(place, buildings.ground_of(place, size)) for place in found]
-    return [
-        p
-        for p, (x, y) in taps
-        if not any(r.x <= x < r.x + r.w and r.y <= y < r.y + r.h for r in covered)
-    ]
+    return [p for p, (x, y) in taps if not any(r.x <= x < r.x + r.w and r.y <= y < r.y + r.h for r in covered)]
 
 
 def air_defenses(game: Game, cfg: Config, troops: list[Card]) -> list[Point] | None:
@@ -1203,20 +732,14 @@ def air_defenses(game: Game, cfg: Config, troops: list[Card]) -> list[Point] | N
     ``troops`` cards are air troops."""
     kind = army_kind(game, troops)
     if kind != "air":
-        log.info(
-            "Lightning: not aimed at the Air Defenses (the army is %s)",
-            kind or "not known to be an air army",
-        )
+        log.info("Lightning: not aimed at the Air Defenses (the army is %s)", kind or "not known to be an air army")
         return None
     found = _air_defenses_on(game, cfg)
     if len(found) < AIR_DEFENSES_EXPECTED:
         from farmbot.tasks.village import _keep_screen
 
-        log.info(
-            "Lightning: %d Air Defense(s) found on this base (its picture is kept in %s)",
-            len(found),
-            FEW_AIR_DEFENSES_SCREENS,
-        )
+        log.info("Lightning: %d Air Defense(s) found on this base (its picture is kept in %s)", len(found),
+                 FEW_AIR_DEFENSES_SCREENS)
         _keep_screen(FEW_AIR_DEFENSES_SCREENS, game.screen)
     return found
 
@@ -1243,127 +766,71 @@ def _revive_one(game: Game, cfg: Config, spell: LaterSpell) -> bool:
     if not known.get(page):
         pictures = hero_pictures(game)
         known[page] = name_heroes(screen, armybar.find_cards(screen, cfg.bar), pictures)
-        unknown = [
-            HERO_TITLES[h] for h in cfg.attack.revive_heroes if h not in pictures
-        ]
+        unknown = [HERO_TITLES[h] for h in cfg.attack.revive_heroes if h not in pictures]
         if unknown and not getattr(game, "revive_warned", False):
             game.revive_warned = True
-            log.warning(
-                "Revive Spells: no card picture of the %s (%s/<hero>.png): they can't be told on the bar",
-                ", ".join(unknown),
-                roles.HERO_DIR,
-                extra=diag.links(("Revive Spells bring back", "attack.revive_heroes")),
-            )
+            log.warning("Revive Spells: no card picture of the %s (%s/<hero>.png): they can't be told on the bar",
+                        ", ".join(unknown), roles.HERO_DIR,
+                        extra=diag.links(("Revive Spells bring back", "attack.revive_heroes")))
         if known[page]:
-            log.info(
-                "Heroes on the bar: %s",
-                ", ".join(
-                    f"{HERO_TITLES[h]} at x={c.left}" for h, c in known[page].items()
-                ),
-            )
+            log.info("Heroes on the bar: %s", ", ".join(f"{HERO_TITLES[h]} at x={c.left}" for h, c in known[page].items()))
     wanted = cfg.attack.revive_heroes or HEROES
     selected = spell.page == page and armybar.is_selected(screen, spell.card)
-    fallen = next(
-        (
-            h
-            for h in wanted
-            if h in known[page]
-            and armybar.hero_down(screen, known[page][h], cfg.bar, lit=selected)
-        ),
-        None,
-    )
+    fallen = next((h for h in wanted if h in known[page]
+                   and armybar.hero_down(screen, known[page][h], cfg.bar, lit=selected)), None)
     if fallen is None:
         return False
     hero = known[page][fallen]
     pictures = pictures or hero_pictures(game)
     if hero_likeness(screen, hero, pictures.get(fallen, [])) < HERO_LIKE:
-        known.pop(
-            page
-        )  # (the bar moved under it: a reward's card came in) read again next look
+        known.pop(page)  # (the bar moved under it: a reward's card came in) read again next look
         return False
-    card = (
-        refind_card(game, cfg, spell, scroll=False)
-        if spell.name and not selected
-        else spell.card
-    )
+    card = refind_card(game, cfg, spell, scroll=False) if spell.name and not selected else spell.card
     if card is None:
         return False  # (on another screenful: the hero's card would scroll away; looked for again next time)
     if card is not spell.card:
         spell.card, spell.page = card, page
     if not selected:
         game.tap(*card.center)
-        selected = _seen(
-            game, cfg, lambda now: armybar.is_selected(now, card), REVIVE_SELECT
-        )
+        selected = _seen(game, cfg, lambda now: armybar.is_selected(now, card), REVIVE_SELECT)
     if not selected:
         # 12 Dec, Max: the Duke and the Warden, alive, their cards grey from their abilities and their bars
         # nearly empty, were read as fallen; the game didn't select the Revive (no one down), and a tap on
         # the Duke's card only said "You have used the ability already!". Not tapped: looked at again soon.
-        log.debug(
-            "Revive Spell: the game didn't select it; the %s isn't down after all",
-            HERO_TITLES[fallen],
-        )
+        log.debug("Revive Spell: the game didn't select it; the %s isn't down after all", HERO_TITLES[fallen])
         spell.not_before = game.clock() + REVIVE_AGAIN
         return False
-    log.info(
-        "Revive Spell: the %s has fallen; bringing them back by their card",
-        HERO_TITLES[fallen],
-        extra=diag.links(("Revive Spells bring back", "attack.revive_heroes")),
-    )
+    log.info("Revive Spell: the %s has fallen; bringing them back by their card", HERO_TITLES[fallen],
+             extra=diag.links(("Revive Spells bring back", "attack.revive_heroes")))
     game.tap(*hero.center)
-    back = _seen(
-        game,
-        cfg,
-        lambda now: (
-            not armybar.hero_down(now, hero, cfg.bar, armybar.is_selected(now, card))
-        ),
-        REVIVE_SETTLE,
-    )
+    back = _seen(game, cfg, lambda now: not armybar.hero_down(now, hero, cfg.bar, armybar.is_selected(now, card)),
+                 REVIVE_SETTLE)
     if not back:
         spell.tries += 1
-        log.warning(
-            "Revive Spell: the %s is still down after it (%d of %d tries)",
-            HERO_TITLES[fallen],
-            spell.tries,
-            REVIVE_TRIES,
-        )
+        log.warning("Revive Spell: the %s is still down after it (%d of %d tries)", HERO_TITLES[fallen],
+                    spell.tries, REVIVE_TRIES)
     else:
         spell.tries = 0
         if spell.count is not None:
             spell.count -= 1
-    if (
-        spell.tries >= REVIVE_TRIES
-        or spell.count == 0
-        or armybar.is_spent(game.screen, card, cfg.bar)
-    ):
+    if spell.tries >= REVIVE_TRIES or spell.count == 0 or armybar.is_spent(game.screen, card, cfg.bar):
         game.later_spells.remove(spell)
     return back
 
 
-def refind_card(
-    game: Game, cfg: Config, spell: LaterSpell, scroll: bool = True
-) -> Card | None:
+def refind_card(game: Game, cfg: Config, spell: LaterSpell, scroll: bool = True) -> Card | None:
     """The card of a later spell on a bar that scrolls, found again by its
     picture: on show now, or (``scroll``) a screenful back or on. After a
     scroll, the heroes the later spells watch are found again too."""
     known = getattr(game, "unit_pictures", None) or {}
-    if (
-        spell.name == roles.REVIVE_NAME
-        and spell.name not in known
-        and game.vision.library.has(REVIVE_CARD)
-    ):
-        known = {
-            **known,
-            spell.name: [p for _, p in game.vision.library.get(REVIVE_CARD)],
-        }
+    if spell.name == roles.REVIVE_NAME and spell.name not in known and game.vision.library.has(REVIVE_CARD):
+        known = {**known, spell.name: [p for _, p in game.vision.library.get(REVIVE_CARD)]}
 
     def look() -> Card | None:
         screen = game.refresh()
         cards = [c for c in armybar.find_cards(screen, cfg.bar) if c.kind == "spell"]
         if spell.page == getattr(game, "bar_page", -1) and not any(
-            min(c.right, spell.card.right) - max(c.left, spell.card.left) > 0
-            for c in cards
-        ):
+                min(c.right, spell.card.right) - max(c.left, spell.card.left) > 0 for c in cards):
             # Where it was, the bar not moved since: a card that's still selected after one of its spells
             # (a white frame, raised) isn't found by its frame (7 Dec: Max's second Heal never went).
             cards.append(spell.card)
@@ -1397,16 +864,9 @@ def refind_card(
 Rescue = Callable[[], "tuple[Iterator[Point], Iterator[Point] | None] | None"]
 
 
-def deploy_card(
-    game: Game,
-    card: Card,
-    points: Iterator[Point],
-    cfg: Config,
-    fallback: Iterator[Point] | None = None,
-    count: int | None = None,
-    rescue: Rescue | None = None,
-    keep: int = 0,
-) -> bool | None:
+def deploy_card(game: Game, card: Card, points: Iterator[Point], cfg: Config,
+                fallback: Iterator[Point] | None = None, count: int | None = None,
+                rescue: Rescue | None = None, keep: int = 0) -> bool | None:
     """Select ``card`` and deploy until it greys out. True if it emptied,
     False if it was still deploying when its batches ran out, ``None`` if
     the game wouldn't take any more of it. If the game refuses ``points``,
@@ -1421,11 +881,7 @@ def deploy_card(
     read again after each one), so the last units don't come with spare
     taps that would drop whatever the game selects once the card is empty."""
     acfg = cfg.attack
-    if card.kind in (
-        "single",
-        "siege",
-        "castle",
-    ):  # one deployment, including standalone Castle troops
+    if card.kind in ("single", "siege", "castle"):  # one deployment, including standalone Castle troops
         return place_single(game, card, points, cfg, fallback)
     stalled = 0
     progressed = False  # any of it went out
@@ -1433,16 +889,10 @@ def deploy_card(
     left = count or read_count(game, card, cfg)
     # "Hold to deploy": a big card goes down in a mix of held fingers and bursts of taps.
     round_sides = isinstance(points, DeployPoints) and points.all_round
-    holding = (
-        card.kind == "troop"
-        and isinstance(points, DeployPoints)
-        and not round_sides
-        and game.uses("hold_deploy")
-    )
+    holding = (card.kind == "troop" and isinstance(points, DeployPoints) and not round_sides
+               and game.uses("hold_deploy"))
     if keep:
-        round_sides = holding = (
-            False  # (a held finger or a round of every side could send the ones kept)
-        )
+        round_sides = holding = False  # (a held finger or a round of every side could send the ones kept)
         keep = keep if left else 0
     batches = batches_for(left, cfg)
     for _ in range(batches):
@@ -1450,13 +900,8 @@ def deploy_card(
             return True
         game.tap(*card.center)
         _wait(game, cfg, 0.15, SETTLE)
-        if (
-            holding
-            and left
-            and left >= human.HOLD_FROM
-            and game.hold_misses < HOLD_MISSES
-            and game.rng.random() < human.HOLD_SHARE
-        ):
+        if (holding and left and left >= human.HOLD_FROM and game.hold_misses < HOLD_MISSES
+                and game.rng.random() < human.HOLD_SHARE):
             now = hold_out(game, card, points, cfg, left)
             if now is None:
                 return True  # all of it went
@@ -1464,21 +909,14 @@ def deploy_card(
                 left, progressed, stalled = now, True, 0
                 before = game.refresh()
                 continue
-            holding = (
-                False  # nothing went: taps from here (they show which side is refused)
-            )
+            holding = False  # nothing went: taps from here (they show which side is refused)
         size = human.batch(game.rng, acfg.taps_per_batch, _rhythm(cfg))
         if round_sides and left:
-            size = max(
-                size, left
-            )  # league bonus farming: the whole card in one go, round every side
+            size = max(size, left)  # league bonus farming: the whole card in one go, round every side
         taps = min(size, left - keep) if left else size
         went_round = round_sides
         if round_sides:
-            side, batch = (
-                None,
-                points.round(taps),
-            )  # every side in turn, a tap each: round the whole base
+            side, batch = None, points.round(taps)  # every side in turn, a tap each: round the whole base
         elif isinstance(points, DeployPoints):
             side, batch = points.take(taps)
         else:
@@ -1487,9 +925,7 @@ def deploy_card(
         _wait(game, cfg, 0.3, SETTLE)
         after = game.refresh()
         if took_reward(game, cfg):
-            after = (
-                game.refresh()
-            )  # (the pick leaves no screen held: place_reward_troops clears it)
+            after = game.refresh()  # (the pick leaves no screen held: place_reward_troops clears it)
         if armybar.is_spent(after, card, cfg.bar):
             game.bursts_landed = True
             _landed(points, side, went_round)
@@ -1499,9 +935,7 @@ def deploy_card(
         # and once there's none left to drop, twice in a row means the game
         # is rejecting our points.
         now = read_count(game, card, cfg)
-        went = armybar.card_changed(before, after, card) or (
-            now and left and now < left
-        )
+        went = armybar.card_changed(before, after, card) or (now and left and now < left)
         if not went and side is not None:
             points.back(side, taps)
         if not went and rescue is not None:
@@ -1523,11 +957,9 @@ def deploy_card(
                 points.went(side, batch, (left - now) if now and left else len(batch))
             # Unread, it's at most the taps fewer (some may have been refused).
             left = now or (max(left - taps, 1) if left else None)
-        elif side is not None and (
-            points.redraw(side, after, cfg)
-            or points.further(acfg.hero_step_out, _map_check(game, cfg))
-            or points.refused(side)
-        ):
+        elif side is not None and (points.redraw(side, after, cfg)
+                                   or points.further(acfg.hero_step_out, _map_check(game, cfg))
+                                   or points.refused(side)):
             continue  # before stays: nothing changed
         else:
             stalled += 1
@@ -1546,10 +978,7 @@ def deploy_card(
                     points.restore()  # the sides dropped lost their bursts, not their points
                 continue
             if fallback is not None and points is not fallback:
-                log.info(
-                    "Card at x=%d is not deploying; trying the fixed deploy lines",
-                    card.left,
-                )
+                log.info("Card at x=%d is not deploying; trying the fixed deploy lines", card.left)
                 points, stalled = fallback, 0
                 continue
             log.warning("Card at x=%d is not deploying; moving on", card.left)
@@ -1560,18 +989,12 @@ def deploy_card(
         return None
     log.warning("Card at x=%d still has units after %d batches", card.left, batches)
     return False
-
-
 ROUND_LANDED = 0.8  # a round-every-side burst with fewer of its taps landing: a side at a time after it
-HOLD_MISSES = (
-    3  # holds in a session that dropped nothing before it goes back to taps for good
-)
+HOLD_MISSES = 3  # holds in a session that dropped nothing before it goes back to taps for good
 
 
-def hold_out(
-    game: Game, card: Card, points: DeployPoints, cfg: Config, left: int
-) -> int | None:
-    """ "Hold to deploy": stream some of a big card's units (it is selected)
+def hold_out(game: Game, card: Card, points: DeployPoints, cfg: Config, left: int) -> int | None:
+    """"Hold to deploy": stream some of a big card's units (it is selected)
     with one held finger: mostly sliding along a stretch of a side, now
     and then on one spot (always, where the device can't slide it), and
     read the card's count after. Returns the units left (never fewer
@@ -1599,19 +1022,11 @@ def hold_out(
         _wait(game, cfg, 0.3, SETTLE)
         after = game.refresh()
         if took_reward(game, cfg):
-            after = (
-                game.refresh()
-            )  # (the pick leaves no screen held: place_reward_troops clears it)
+            after = game.refresh()  # (the pick leaves no screen held: place_reward_troops clears it)
         if armybar.is_spent(after, card, cfg.bar):
             # More went than the hold was for (the device held longer than asked, or the card reads as empty).
-            log.info(
-                "Card at x=%d: held %d ms for %d of its %d (the hold took %.1f s); the card emptied",
-                card.left,
-                ms,
-                units,
-                left,
-                took,
-            )
+            log.info("Card at x=%d: held %d ms for %d of its %d (the hold took %.1f s); the card emptied",
+                     card.left, ms, units, left, took)
             return None
         now = read_count(game, card, cfg)
         if not now:
@@ -1622,33 +1037,18 @@ def hold_out(
         if not now or now >= left:
             # Refused there, or not read: the taps take it from here (and show which side is refused).
             game.hold_misses += 1
-            log.info(
-                "Card at x=%d: a held finger dropped nothing (%d ms, %s; the count read %s after %d); "
-                "tapping instead",
-                card.left,
-                ms,
-                f"slid {path[0]} to {path[-1]}" if len(path) > 1 else f"on {path[0]}",
-                now,
-                left,
-            )
+            log.info("Card at x=%d: a held finger dropped nothing (%d ms, %s; the count read %s after %d); "
+                     "tapping instead", card.left, ms,
+                     f"slid {path[0]} to {path[-1]}" if len(path) > 1 else f"on {path[0]}", now, left)
             return left
         game.hold_rate = human.hold_rate(left - now, ms, game.hold_rate)
         game.hold_misses = 0
-        log.debug(
-            "Card at x=%d: held %d ms for %d (took %.1f s, %s), %d went (stream: %s a second)",
-            card.left,
-            ms,
-            units,
-            took,
-            f"slid {path[0]} to {path[-1]}" if len(path) > 1 else f"on {path[0]}",
-            left - now,
-            f"{game.hold_rate:.1f}" if game.hold_rate else "not measured",
-        )
+        log.debug("Card at x=%d: held %d ms for %d (took %.1f s, %s), %d went (stream: %s a second)", card.left, ms,
+                  units, took, f"slid {path[0]} to {path[-1]}" if len(path) > 1 else f"on {path[0]}", left - now,
+                  f"{game.hold_rate:.1f}" if game.hold_rate else "not measured")
         points.landed(side)
         points.went(side, path, left - now)
-        points.dropped[side] = (
-            points.dropped.get(side, 0) + (left - now) - 1
-        )  # (take counted one)
+        points.dropped[side] = points.dropped.get(side, 0) + (left - now) - 1  # (take counted one)
         left = now
     return left
 
@@ -1656,13 +1056,8 @@ def hold_out(
 SINGLE_TRIES = 4  # deploy points tried per hero before giving up on it
 
 
-def place_single(
-    game: Game,
-    card: Card,
-    points: Iterator[Point],
-    cfg: Config,
-    fallback: Iterator[Point] | None = None,
-) -> bool:
+def place_single(game: Game, card: Card, points: Iterator[Point], cfg: Config,
+                 fallback: Iterator[Point] | None = None) -> bool:
     """Put a hero or siege machine down, checking that it went out.
 
     Once a unit is on the field its card shows the unit's green health bar
@@ -1672,59 +1067,33 @@ def place_single(
     before = game.refresh()
     for attempt in range(SINGLE_TRIES):
         # Half the tries on the detected points, half on the fixed lines.
-        source = (
-            fallback
-            if fallback is not None and attempt >= SINGLE_TRIES // 2
-            else points
-        )
+        source = fallback if fallback is not None and attempt >= SINGLE_TRIES // 2 else points
         game.tap(*card.center)
         _wait(game, cfg, 0.15, SETTLE)
         game.tap(*next(source), jitter=3)
         _wait(game, cfg, 0.6, SETTLE)
         after = game.refresh()
         if took_reward(game, cfg):
-            after = (
-                game.refresh()
-            )  # (the pick leaves no screen held: place_reward_troops clears it)
-        if armybar.unit_on_field(before, after, card) or armybar.is_spent(
-            after, card, cfg.bar
-        ):
+            after = game.refresh()  # (the pick leaves no screen held: place_reward_troops clears it)
+        if armybar.unit_on_field(before, after, card) or armybar.is_spent(after, card, cfg.bar):
             return True
         if battle_over(game, cfg):
-            log.info(
-                "The battle is over: hero/siege/Clan Castle card at x=%d stays",
-                card.left,
-            )
+            log.info("The battle is over: hero/siege/Clan Castle card at x=%d stays", card.left)
             return False
-    log.warning(
-        "Hero/siege/Clan Castle card at x=%d was not placed after %d tries",
-        card.left,
-        SINGLE_TRIES,
-    )
+    log.warning("Hero/siege/Clan Castle card at x=%d was not placed after %d tries", card.left, SINGLE_TRIES)
     return False
 
 
-HERO_BEAT = (
-    0.6  # human-like: about this long between the last troops and the first hero
-)
+HERO_BEAT = 0.6  # human-like: about this long between the last troops and the first hero
 HERO_GAP = 0.35  # ...and between one hero and the next (else 0.08 s)
-QUICK_HERO_GAP = (
-    0.09  # league bonus farming: s between the taps of the heroes' one burst
-)
+QUICK_HERO_GAP = 0.09  # league bonus farming: s between the taps of the heroes' one burst
 
 
-def place_singles(
-    game: Game,
-    cards: list[Card],
-    points: Iterator[Point],
-    cfg: Config,
-    fallback: Iterator[Point] | None = None,
-    own: dict[Card, Iterator[Point]] | None = None,
-    tapped: dict[int, float] | None = None,
-    quick: bool = False,
-    home: DeployPoints | None = None,
-    spots: dict[int, Point] | None = None,
-) -> list[Card]:
+def place_singles(game: Game, cards: list[Card], points: Iterator[Point], cfg: Config,
+                  fallback: Iterator[Point] | None = None,
+                  own: dict[Card, Iterator[Point]] | None = None,
+                  tapped: dict[int, float] | None = None, quick: bool = False,
+                  home: DeployPoints | None = None, spots: dict[int, Point] | None = None) -> list[Card]:
     """Put every hero and siege machine down in one quick pass (card, point,
     next card...), then check them all on one screenshot; any the game
     refused get another point. ``own``: points for some cards alone (the
@@ -1752,9 +1121,7 @@ def place_singles(
     # The Warden first, straight after the troops he's to guard (they're already walking in).
     waiting = [c for c in waiting if c in own] + [c for c in waiting if c not in own]
     if waiting and not quick:
-        _beat(
-            game, cfg, HERO_BEAT
-        )  # a moment after the troops, as a person looks where to put them
+        _beat(game, cfg, HERO_BEAT)  # a moment after the troops, as a person looks where to put them
     step = cfg.attack.hero_step_out
     home = home or (points if isinstance(points, DeployPoints) else None)
     stepped = home.stepped if home is not None and step > 0 else None
@@ -1769,9 +1136,7 @@ def place_singles(
 
     def next_spot(card: Card, late: bool) -> Point:
         # (a card with a spot further out to try has that first, the fixed lines last)
-        if late and (
-            stepped is None or card.left not in stepped or attempt == SINGLE_TRIES - 1
-        ):
+        if late and (stepped is None or card.left not in stepped or attempt == SINGLE_TRIES - 1):
             aimed.pop(card.left, None)
             return next(fallback)
         p = stepped.get(card.left) if stepped is not None else None
@@ -1790,7 +1155,7 @@ def place_singles(
             for card in waiting:
                 if tapped is not None:
                     tapped[id(card)] = now
-        for card in [] if quick else waiting:
+        for card in ([] if quick else waiting):
             game.tap(*card.center)
             _wait(game, cfg, 0.08, SETTLE)
             game.tap(*spot(card, late), jitter=3)
@@ -1801,28 +1166,18 @@ def place_singles(
         after = game.refresh()
         if took_reward(game, cfg):
             after = game.refresh()
-        out = [
-            c
-            for c in waiting
-            if armybar.unit_on_field(before, after, c)
-            or armybar.is_spent(after, c, cfg.bar)
-        ]
+        out = [c for c in waiting if armybar.unit_on_field(before, after, c) or armybar.is_spent(after, c, cfg.bar)]
         placed += out
         waiting = [c for c in waiting if c not in out]
         if stepped is not None:
             outs += [home.steps.get(c.left, 0.0) for c in out if c.left in aimed]
         if waiting and battle_over(game, cfg):
-            log.info(
-                "The battle is over: %d hero/siege/Clan Castle card(s) stay",
-                len(waiting),
-            )
+            log.info("The battle is over: %d hero/siege/Clan Castle card(s) stay", len(waiting))
             return placed
         if stepped is not None:
             # Refused: inside the red line. Out from the base along the same line, not off round the sides,
             # each step longer than the last.
-            on_map = (
-                _map_check(game, cfg) if any(c.left in aimed for c in waiting) else None
-            )
+            on_map = _map_check(game, cfg) if any(c.left in aimed for c in waiting) else None
             for card in waiting:
                 if card.left not in aimed:
                     continue
@@ -1839,14 +1194,8 @@ def place_singles(
     for card in waiting:
         if fallback is not None and (placed or home is not None and home.seen_land):
             rounds[page, card.left] = rounds.get((page, card.left), 0) + 1
-        log.warning(
-            "Hero/siege/Clan Castle card at x=%d was not placed after %d tries%s",
-            card.left,
-            SINGLE_TRIES,
-            "; it stays on the bar"
-            if rounds.get((page, card.left), 0) >= CARD_ROUNDS
-            else "",
-        )
+        log.warning("Hero/siege/Clan Castle card at x=%d was not placed after %d tries%s", card.left, SINGLE_TRIES,
+                    "; it stays on the bar" if rounds.get((page, card.left), 0) >= CARD_ROUNDS else "")
     return placed
 
 
@@ -1860,43 +1209,27 @@ def _map_check(game: Game, cfg: Config) -> Callable[[Point], bool]:
         return lambda p: True
     height, width = game.screen.shape[:2]
     buttons = button_row_top(game)
-    return lambda p: (
-        clear_of_bar([p], game, cfg) == [p]
-        and not in_corner(p, width, height)
-        and (buttons is None or p[1] < buttons)
-    )
+    return lambda p: (clear_of_bar([p], game, cfg) == [p] and not in_corner(p, width, height)
+                      and (buttons is None or p[1] < buttons))
 
 
-def deploy_taps(
-    game: Game, card: Card, points: Iterator[Point], taps: int, cfg: Config
-) -> None:
+def deploy_taps(game: Game, card: Card, points: Iterator[Point], taps: int, cfg: Config) -> None:
     """Selects ``card`` and taps it out ``taps`` times along ``points``, in
     one burst."""
     game.tap(*card.center)
     _wait(game, cfg, 0.15, SETTLE)
     # (round the sides, a point each)
-    batch = (
-        points.round(taps)
-        if isinstance(points, DeployPoints)
-        else [next(points) for _ in range(taps)]
-    )
+    batch = points.round(taps) if isinstance(points, DeployPoints) else [next(points) for _ in range(taps)]
     game.tap_many(batch, jitter=3, pause=_burst(game, cfg, taps, cfg.attack.tap_delay))
 
 
 STAR_BATTLE = 240.0  # s a battle fought for stars may take: its 3 min, the 30 s before it, and a margin
 
 
-def finish_battle(
-    game: Game,
-    cfg: Config,
-    target: Loot | None = None,
-    room: dict[str, int] | None = None,
-    for_stars: bool = False,
-    league: bool = False,
-    dark: bool = False,
-    leave: bool = False,
-    war_map: bool = False,
-) -> float | None:
+def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
+                  room: dict[str, int] | None = None, for_stars: bool = False,
+                  league: bool = False, dark: bool = False, leave: bool = False,
+                  war_map: bool = False) -> float | None:
     """Wait for the battle to end. End it early once the available loot has
     stopped dropping, or once ``end_at_loot_share`` of the ``target`` loot
     (what scouting reported) is taken, or once what's taken fills the
@@ -1916,13 +1249,8 @@ def finish_battle(
     ended at once (a dark elixir run that ends after the drills)."""
     acfg = cfg.attack
     if for_stars:
-        acfg = replace(
-            acfg,
-            end_when_no_loot=False,
-            end_at_loot_share=0.0,
-            end_when_full=False,
-            battle_timeout=max(acfg.battle_timeout, STAR_BATTLE),
-        )
+        acfg = replace(acfg, end_when_no_loot=False, end_at_loot_share=0.0, end_when_full=False,
+                       battle_timeout=max(acfg.battle_timeout, STAR_BATTLE))
         target = room = None
     started = last_change = game.clock()
     if for_stars and game.star_plan:
@@ -1930,9 +1258,7 @@ def finish_battle(
     goal = target  # what the share taken and the room left are counted from
     if dark:
         # (With a loot boost on, both the target and the numbers in battle are as shown, boosted.)
-        goal = (
-            dark_only(target) if target and target.dark else None
-        )  # (0: not read while scouting)
+        goal = dark_only(target) if target and target.dark else None  # (0: not read while scouting)
         room = {"dark": room["dark"]} if room and "dark" in room else None
     seen = DarkReadings()  # (a dark elixir run's)
     last_loot = None
@@ -1949,33 +1275,19 @@ def finish_battle(
     by_damage = (league or end_damage) and not for_stars
     font = damage_font(game) if by_damage else None
     if by_damage and font is None:
-        log.warning(
-            "%s: the Overall Damage can't be read (no %s font); the battle ends by the loot rules "
-            "instead",
-            "League bonus farming" if league else "End at this damage",
-            DAMAGE_FONT,
-            extra=diag.links(
-                ("League bonus farming", "attack.league_bonus"),
-                ("End at this damage", "attack.end_at_damage"),
-            ),
-        )
-    watch = font is not None or bool(
-        end_stars
-    )  # the damage or the stars looked at often
+        log.warning("%s: the Overall Damage can't be read (no %s font); the battle ends by the loot rules "
+                    "instead", "League bonus farming" if league else "End at this damage", DAMAGE_FONT,
+                    extra=diag.links(("League bonus farming", "attack.league_bonus"),
+                                     ("End at this damage", "attack.end_at_damage")))
+    watch = font is not None or bool(end_stars)  # the damage or the stars looked at often
     wanted = round(acfg.league_bonus_damage * 100) if league else 0
     at_damage = 0  # readings in a row at the damage wanted (league)
     at_end_damage = at_stars = 0  # readings in a row at end_at_damage, at end_at_stars
     stars = None
     damage = None
-    best_damage = (
-        -1
-    )  # (league: the highest Overall Damage read, and when it last went up)
+    best_damage = -1  # (league: the highest Overall Damage read, and when it last went up)
     loot_read_at = None  # when the loot was last read (league: not on every look)
-    star = (
-        StarStay(damage_font(game))
-        if acfg.stay_for_star and not (for_stars or league or dark)
-        else None
-    )
+    star = StarStay(damage_font(game)) if acfg.stay_for_star and not (for_stars or league or dark) else None
     reconnected = False
     while True:
         # Nothing is tapped while the battle plays out, so the check made before
@@ -1991,15 +1303,8 @@ def finish_battle(
                 continue  # (past the time limit: on to the checks that end the battle, popup or not)
         if can_return and game.find(T.RETURN_HOME):
             break
-        if (
-            lost_connection(game)
-            and game.clock() - started < acfg.battle_timeout
-            and reconnect(game, look=False)
-        ):
-            reconnected, last_change = (
-                True,
-                game.clock(),
-            )  # (no loot came in meanwhile: not a stalled battle)
+        if lost_connection(game) and game.clock() - started < acfg.battle_timeout and reconnect(game, look=False):
+            reconnected, last_change = True, game.clock()  # (no loot came in meanwhile: not a stalled battle)
             continue
         if reconnected and game.find(T.BATTLE) and game.find(T.BUILD):
             break  # (it reloaded into the village: the result wait knows it)
@@ -2010,35 +1315,18 @@ def finish_battle(
         now = game.clock()
         if font is not None:
             damage = result.overall_damage(game.screen, font, *battle_hud(game))
-            at_damage = (
-                at_damage + 1
-                if wanted and damage is not None and damage >= wanted
-                else 0
-            )
-            at_end_damage = (
-                at_end_damage + 1
-                if end_damage and damage is not None and damage >= end_damage
-                else 0
-            )
-            if (
-                league
-                and damage is not None
-                and damage > best_damage
-                and (best_damage < 0 or damage - best_damage <= DAMAGE_JUMP)
-            ):
+            at_damage = at_damage + 1 if wanted and damage is not None and damage >= wanted else 0
+            at_end_damage = at_end_damage + 1 if end_damage and damage is not None and damage >= end_damage else 0
+            if league and damage is not None and damage > best_damage and (best_damage < 0 or damage - best_damage <= DAMAGE_JUMP):
                 # Still rising (defences give damage but no loot): the battle isn't stalled.
                 best_damage, last_change = damage, now
         if end_stars:
             lit = result.battle_stars(game.screen, *battle_hud(game))
             stars = None if lit is None else result.stars_earned(lit)
             at_stars = at_stars + 1 if stars is not None and stars >= end_stars else 0
-        looks_at_loot = (
-            acfg.end_when_no_loot or ((goal or dark) and acfg.end_at_loot_share) or room
-        )
+        looks_at_loot = acfg.end_when_no_loot or ((goal or dark) and acfg.end_at_loot_share) or room
         if watch and loot_read_at is not None and now - loot_read_at < 2:
-            looks_at_loot = (
-                False  # (league: the damage is looked at often, the loot as before)
-            )
+            looks_at_loot = False  # (league: the damage is looked at often, the loot as before)
         loot = loot_left(game, cfg) if looks_at_loot else None
         if looks_at_loot:
             loot_read_at = now
@@ -2046,24 +1334,14 @@ def finish_battle(
         if dark:
             seen.look(loot)
             last_loot, last_change = seen.loot, now if seen.moved else last_change
-        elif (
-            loot is not None
-            and loot != last_loot
-            and (last_loot is None or _not_more(loot, last_loot))
-        ):
+        elif loot is not None and loot != last_loot and (last_loot is None or _not_more(loot, last_loot)):
             last_loot, last_change = loot, now
         used = getattr(game, "reward_used_at", None)
         if used is not None and used > last_change:
             last_change = used  # (a reward's troops or spell just went in: they get their own time to take loot)
         wait = max(no_loot, DARK_NO_LOOT) if dark and seen.came else no_loot
-        stalled = (
-            acfg.end_when_no_loot
-            and last_loot is not None
-            and now - last_change >= wait
-        )
-        stalled = stalled and not getattr(
-            game, "reward_pending", None
-        )  # (a reward's card still on its way)
+        stalled = acfg.end_when_no_loot and last_loot is not None and now - last_change >= wait
+        stalled = stalled and not getattr(game, "reward_pending", None)  # (a reward's card still on its way)
         counted = last_loot
         if dark:
             counted = dark_only(last_loot) if seen.read else None
@@ -2073,17 +1351,9 @@ def finish_battle(
         enough = bool(acfg.end_at_loot_share) and share >= enough_share
         full = False
         if dark:
-            full = (
-                bool(room)
-                and counted is not None
-                and storages_filled(goal, counted, room)
-            )  # (confirmed already)
+            full = bool(room) and counted is not None and storages_filled(goal, counted, room)  # (confirmed already)
         elif looks_at_loot:  # (league: two readings in a row, not two looks at one)
-            filled_now = (
-                bool(room)
-                and loot is not None
-                and storages_filled(target, last_loot, room)
-            )
+            filled_now = bool(room) and loot is not None and storages_filled(target, last_loot, room)
             full, filled_once = filled_once and filled_now, filled_now
         if star is not None:
             star.look(game.screen, now)
@@ -2091,48 +1361,20 @@ def finish_battle(
                 stalled = enough = False
         bonus = at_damage >= LEAGUE_READS
         at_end = at_end_damage >= LEAGUE_READS or at_stars >= LEAGUE_READS
-        if (
-            leave
-            or bonus
-            or at_end
-            or stalled
-            or enough
-            or full
-            or now - started >= acfg.battle_timeout
-        ):
+        if leave or bonus or at_end or stalled or enough or full or now - started >= acfg.battle_timeout:
             why, links = end_reason(
-                acfg,
-                leave=leave,
-                bonus=bonus,
-                at_end_damage=at_end_damage >= LEAGUE_READS,
-                at_stars=at_end,
-                full=full,
-                enough=enough,
-                stalled=stalled,
-                damage=damage,
-                stars=stars,
-                share=share,
-                no_loot=wait,
-                league_damage=league and font is not None,
-                elapsed=now - started,
-                dark=dark and (seen.came or enough or full),
-            )  # (else any loot would have kept it going)
+                acfg, leave=leave, bonus=bonus, at_end_damage=at_end_damage >= LEAGUE_READS, at_stars=at_end, full=full,
+                enough=enough, stalled=stalled, damage=damage, stars=stars, share=share, no_loot=wait,
+                league_damage=league and font is not None, elapsed=now - started,
+                dark=dark and (seen.came or enough or full))  # (else any loot would have kept it going)
             log.info("Ending battle: %s", why, extra=diag.links(*links))
-            if (
-                stalled and wait == no_loot
-            ):  # (else the habit added nothing: it's the least a dark run waits)
-                game.note(
-                    "end_spread",
-                    human.end_wait_extra(acfg.no_loot_seconds),
-                    no_loot - acfg.no_loot_seconds,
-                )
+            if stalled and wait == no_loot:  # (else the habit added nothing: it's the least a dark run waits)
+                game.note("end_spread", human.end_wait_extra(acfg.no_loot_seconds), no_loot - acfg.no_loot_seconds)
             if not can_return:
                 # Without the Return Home / Okay pictures, closing the game is
                 # the way out: the attack ends with what it has already won,
                 # and the next round starts the game again at home.
-                log.info(
-                    "Closing the game to leave the battle (add the Return Home and Okay pictures to skip this)"
-                )
+                log.info("Closing the game to leave the battle (add the Return Home and Okay pictures to skip this)")
                 game.device.stop_app(cfg.device.package)
                 game.wait(3)
                 return
@@ -2144,10 +1386,7 @@ def finish_battle(
             game.wait(LEAGUE_LOOK, exact=True)  # (at 4x, 70% can come in a few seconds)
         else:
             # (a longer look doesn't make the battle longer; a hero down is waited for with a closer one)
-            waiting = any(
-                s.role == roles.REVIVE
-                for s in getattr(game, "later_spells", None) or []
-            )
+            waiting = any(s.role == roles.REVIVE for s in getattr(game, "later_spells", None) or [])
             _wait(game, cfg, 1 if waiting else 2, note=False)
     game.later_spells = []  # (the battle is over: any not cast yet stay in the bar)
     game.recharging = []  # (and no ability comes back)
@@ -2156,10 +1395,8 @@ def finish_battle(
     taken = taken_share(target, last_loot, cfg) if target and last_loot else None
     if seen.gone or (goal and seen.read):
         # The share returned is still all the loot's: it's shown beside all the base offered.
-        log.info(
-            "Took %d%% of the base's dark elixir",
-            100 if seen.gone else taken_share(goal, dark_only(last_loot), cfg) * 100,
-        )
+        log.info("Took %d%% of the base's dark elixir",
+                 100 if seen.gone else taken_share(goal, dark_only(last_loot), cfg) * 100)
     elif dark and goal:
         taken = None  # (its dark elixir never read: no telling)
     elif taken is not None:
@@ -2168,31 +1405,24 @@ def finish_battle(
     found = game.find(T.RETURN_HOME) or _wait_for_result(game, RESULT_TIMEOUT)
     if found == HOME:
         # (the game went home by itself, the result screen never shown: a reconnect reloads it in the village)
-        log.warning(
-            "Back in the village without a result screen (the game reloaded, a reconnect?); "
-            "the battle counts as over"
-        )
+        log.warning("Back in the village without a result screen (the game reloaded, a reconnect?); "
+                     "the battle counts as over")
         return taken
     if not found:
         if connection_lost(game):
             return None
         _keep_result_screen(game)
         _keep_result_wait(game)
-        raise ResultNotFound(
-            f"result screen not detected: return-home button never appeared {RESULT_TIMEOUT}s "
-            f"after the battle "
-            f"({game.scores(T.RETURN_HOME, T.END_BATTLE, T.SURRENDER_OK)}; UI scale "
-            f"{game.ui_scale or 1.0:.2f})"
-        )
+        raise ResultNotFound(f"result screen not detected: return-home button never appeared {RESULT_TIMEOUT}s "
+                             f"after the battle "
+                             f"({game.scores(T.RETURN_HOME, T.END_BATTLE, T.SURRENDER_OK)}; UI scale "
+                             f"{game.ui_scale or 1.0:.2f})")
     read_result(game, war=war_map)
     look_at_result(game)
     if not return_home(game):
         # Tapped, and still showing: the next round's popup check tries again.
-        log.warning(
-            "Return Home was tapped %d times and still shows (%s)",
-            RETURN_TRIES,
-            game.scores(T.RETURN_HOME),
-        )
+        log.warning("Return Home was tapped %d times and still shows (%s)", RETURN_TRIES,
+                    game.scores(T.RETURN_HOME))
         _keep_result_screen(game)
     if getattr(game, "note_wanted", False):
         # A Clan Games challenge going: the note saying it's completed shows only a few seconds.
@@ -2211,10 +1441,8 @@ def connection_lost(game: Game) -> bool:
     there). True if so."""
     for name in (T.TRY_AGAIN, T.RELOAD):
         if game.has(name) and game.find(name):
-            log.warning(
-                "The game lost its connection in the battle (%s showing): tapped it; the battle is over",
-                name.rsplit("/", 1)[-1],
-            )
+            log.warning("The game lost its connection in the battle (%s showing): tapped it; the battle is over",
+                        name.rsplit("/", 1)[-1])
             game.click(name)
             game.wait(3)
             return True
@@ -2241,11 +1469,7 @@ def attack_for_keeps(game: Game, cfg: Config, **how) -> float | None:
         try:
             if failed < KEPT_TRIES:
                 return attack(game, cfg, for_stars=True, **how)
-            game.later_spells, game.recharging, game.during_wait = (
-                [],
-                [],
-                None,
-            )  # (one of these may be what fails)
+            game.later_spells, game.recharging, game.during_wait = [], [], None  # (one of these may be what fails)
             return finish_battle(game, cfg, for_stars=True)
         except (Stopped, ResultNotFound):
             raise
@@ -2258,36 +1482,22 @@ def attack_for_keeps(game: Game, cfg: Config, **how) -> float | None:
             if went_in:
                 how["again"] = went_in
             if back:
-                log.warning(
-                    "The battle is still on after the lost connection: going on with it"
-                )
+                log.warning("The battle is still on after the lost connection: going on with it")
                 continue
-            log.warning(
-                "A step of the battle failed (%s: %s): %s",
-                type(e).__name__,
-                e,
-                "sending what's left of the army"
-                if failed < KEPT_TRIES
-                else "letting it play out",
-            )
+            log.warning("A step of the battle failed (%s: %s): %s", type(e).__name__, e,
+                        "sending what's left of the army" if failed < KEPT_TRIES else "letting it play out")
 
 
 class ResultNotFound(RuntimeError):
     """After a battle, no way home was found on its result screen."""
 
 
-RESULT_TIMEOUT = (
-    25  # s for the result screen after a battle (slow emulators, delayed results)
-)
-RESULT_SCREENS = Path(
-    "screens/results"
-)  # the last few result screens the bot couldn't leave
+RESULT_TIMEOUT = 25  # s for the result screen after a battle (slow emulators, delayed results)
+RESULT_SCREENS = Path("screens/results")  # the last few result screens the bot couldn't leave
 
 
 HOME = "home"  # _wait_for_result: the village came instead of a result screen
-RESULT_WAIT_FRAMES = (
-    8  # the last looks of a result wait kept when it fails (one a second)
-)
+RESULT_WAIT_FRAMES = 8  # the last looks of a result wait kept when it fails (one a second)
 
 
 def _keep_result_wait(game: Game) -> None:
@@ -2314,18 +1524,14 @@ def _keep_result_screen(game: Game) -> None:
     log.warning("No way home on the result screen; kept it in %s", RESULT_SCREENS)
 
 
-RECONNECT_WAIT = (
-    20.0  # s more for the result screen after a "Connection lost" Try Again
-)
+RECONNECT_WAIT = 20.0  # s more for the result screen after a "Connection lost" Try Again
 END_AGAIN_TRIES = 2  # times a battle still on after a reconnect is ended again
 TRY_AGAIN_TAPS = 3  # taps on a "Connection lost" Try Again that stays (each gives RECONNECT_WAIT more)
 
 
 def lost_connection(game: Game) -> bool:
     """Whether "Connection lost" and its Try Again cover the screen last looked at."""
-    return bool(
-        game.has(T.TRY_AGAIN) and game.find(T.TRY_AGAIN)
-    )  # (an optional picture)
+    return bool(game.has(T.TRY_AGAIN) and game.find(T.TRY_AGAIN))  # (an optional picture)
 
 
 def reconnect(game: Game, look: bool = True) -> bool:
@@ -2359,10 +1565,7 @@ def _wait_for_result(game: Game, timeout: float) -> bool | str:
     A "Connection lost" over the battle's end gets its Try Again; if the
     battle is still on once the game is back (the End Battle never got
     through), it's ended again."""
-    game.bar_shift, game.bar_top = (
-        (),
-        None,
-    )  # (the battle's over: a reward's bar shift ends with it)
+    game.bar_shift, game.bar_top = (), None  # (the battle's over: a reward's bar shift ends with it)
     game.during_wait = None  # (a popup over the results: taken below)
     deadline = game.clock() + timeout
     reconnected, ended_again, try_again = False, 0, 0
@@ -2371,20 +1574,15 @@ def _wait_for_result(game: Game, timeout: float) -> bool | str:
         game.check_in_front()  # a closed game is that, not a missing result screen
         game.refresh()
         if getattr(game, "screen", None) is not None:
-            frames[:] = [*frames[-(RESULT_WAIT_FRAMES - 1) :], game.screen]
+            frames[:] = [*frames[-(RESULT_WAIT_FRAMES - 1):], game.screen]
         if game.find(T.RETURN_HOME):  # (its pictures include "Claim Reward")
             return True
-        if game.find(T.BATTLE) and game.find(
-            T.BUILD
-        ):  # (the home village's Battle and Build buttons)
+        if game.find(T.BATTLE) and game.find(T.BUILD):  # (the home village's Battle and Build buttons)
             return HOME
         if pick_reward(game) and game.clock() < deadline:
             continue  # (True while its taps miss too: a popup that stays mustn't outlast the wait)
-        if (
-            try_again < TRY_AGAIN_TAPS
-            and game.has(T.TRY_AGAIN)  # (an optional picture)
-            and game.find(T.TRY_AGAIN)
-        ):
+        if (try_again < TRY_AGAIN_TAPS and game.has(T.TRY_AGAIN)  # (an optional picture)
+                and game.find(T.TRY_AGAIN)):
             # A button that stays (the network down) gets a few taps, not one
             # for ever: each tap gives the result screen more time.
             log.info("Connection lost as the battle ended: tapping Try Again")
@@ -2393,12 +1591,7 @@ def _wait_for_result(game: Game, timeout: float) -> bool | str:
             deadline = max(deadline, game.clock() + RECONNECT_WAIT)
             game.wait(2.0, exact=True)
             continue
-        if (
-            reconnected
-            and ended_again < END_AGAIN_TRIES
-            and game.has(T.END_BATTLE)
-            and game.find(T.END_BATTLE)
-        ):
+        if reconnected and ended_again < END_AGAIN_TRIES and game.has(T.END_BATTLE) and game.find(T.END_BATTLE):
             log.info("The battle is still on after the reconnect: ending it again")
             ended_again += 1
             game.click(T.END_BATTLE)
@@ -2444,12 +1637,8 @@ def rewind_bar(game: Game, cfg: Config) -> None:
         pass
 
 
-BASE_SCREENS = Path(
-    "screens/bases"
-)  # the last few war and ranked bases: to cut building pictures from
-LOOT_SCREENS = Path(
-    "screens/loot_bases"
-)  # the last few bases troops went toward the loot on: the same
+BASE_SCREENS = Path("screens/bases")  # the last few war and ranked bases: to cut building pictures from
+LOOT_SCREENS = Path("screens/loot_bases")  # the last few bases troops went toward the loot on: the same
 
 
 def heroes_on_show(game: Game, cfg: Config, out: int) -> list[Card]:
@@ -2458,11 +1647,7 @@ def heroes_on_show(game: Game, cfg: Config, out: int) -> list[Card]:
     the most of them, and stays there. Their cards as they show there."""
     best = _placed_on_show(game, cfg)
     at = back = 0  # screens back from the end: the best one's, and where the bar is
-    while (
-        len(best) < out
-        and back < BAR_PAGES - 1
-        and (not back or getattr(game, "bar_page", 1) > 0)
-    ):
+    while len(best) < out and back < BAR_PAGES - 1 and (not back or getattr(game, "bar_page", 1) > 0):
         if not scroll_bar(game, cfg, forward=False):
             break
         back += 1
@@ -2474,9 +1659,7 @@ def heroes_on_show(game: Game, cfg: Config, out: int) -> list[Card]:
     for _ in range(back - at):
         if not scroll_bar(game, cfg):
             break
-    return _placed_on_show(
-        game, cfg
-    )  # (a swipe back goes further than one on: where they are now)
+    return _placed_on_show(game, cfg)  # (a swipe back goes further than one on: where they are now)
 
 
 def read_army_and_base(game: Game, cfg: Config) -> BaseRead:
@@ -2494,46 +1677,21 @@ def read_army_and_base(game: Game, cfg: Config) -> BaseRead:
 
     cards = _bar_cards(game, cfg)
     units = [c for c in cards if c.kind != "spell"]
-    kind = kind_told(
-        game,
-        screen,
-        cards,
-        {c: read_count(game, c, cfg) for c in units if c.kind == "troop"},
-    ) or plan.army_kind(
-        screen, units, pictures(T.AIR_CARDS), pictures(T.GROUND_CARDS), armybar.card_is
-    )
+    kind = (kind_told(game, screen, cards, {c: read_count(game, c, cfg) for c in units if c.kind == "troop"})
+            or plan.army_kind(screen, units, pictures(T.AIR_CARDS), pictures(T.GROUND_CARDS), armybar.card_is))
     lures = pictures(T.LURE_CARDS)
-    lure = next(
-        (
-            c
-            for c in cards
-            if c.kind == "troop" and any(armybar.card_is(screen, c, p) for p in lures)
-        ),
-        None,
-    )
-    castle = (
-        next(iter(buildings.find(game.vision, screen, T.CLAN_CASTLE)), None)
-        if lure
-        else None
-    )
+    lure = next((c for c in cards if c.kind == "troop" and any(armybar.card_is(screen, c, p) for p in lures)), None)
+    castle = next(iter(buildings.find(game.vision, screen, T.CLAN_CASTLE)), None) if lure else None
     if lure is not None and castle is None:
-        log.info(
-            "Lure troop brought, but the Clan Castle wasn't found: no lure this battle"
-        )
+        log.info("Lure troop brought, but the Clan Castle wasn't found: no lure this battle")
     air = _air_defenses_on(game, cfg) if kind == "air" else []
     if kind:
         log.info("The army is a%s %s army", "n" if kind == "air" else "", kind)
     return BaseRead(kind, lure if castle else None, castle, air)
 
 
-def loot_front(
-    game: Game,
-    cfg: Config,
-    edges: dict[str, list[Point]],
-    target: Loot | None = None,
-    layout: bool = False,
-    toward: Point | None = None,
-) -> LootFront | None:
+def loot_front(game: Game, cfg: Config, edges: dict[str, list[Point]], target: Loot | None = None,
+               layout: bool = False, toward: Point | None = None) -> LootFront | None:
     """For troops going toward the loot: each big heap of loot on the base
     (storages spread round it make several), the side nearest it and the
     stretch of that side's points nearest it, troops split between those
@@ -2549,39 +1707,24 @@ def loot_front(
     from farmbot.tasks.village import _keep_screen
 
     origins = game.deploy_origins or {}
-    usable = [
-        s for s in cfg.attack.sides if origins.get(s) in plan.TRUSTED and edges.get(s)
-    ]
+    usable = [s for s in cfg.attack.sides if origins.get(s) in plan.TRUSTED and edges.get(s)]
     if not usable:
-        log.info(
-            "Toward the loot: the base's edge wasn't found; troops spread as usual"
-        )
+        log.info("Toward the loot: the base's edge wasn't found; troops spread as usual")
         return None
     if toward is not None:
         width, side = game.size[0], plan.nearest_side(edges, usable, toward)
-        log.info(
-            "Toward the Dark Elixir Storage at %s: troops go in from the %s side, on the points nearest it",
-            toward,
-            side,
-        )
-        return LootFront(
-            [side],
-            {s: lootspots.front(edges[s], toward, width) for s in usable},
-            [toward],
-        )
+        log.info("Toward the Dark Elixir Storage at %s: troops go in from the %s side, on the points nearest it",
+                 toward, side)
+        return LootFront([side], {s: lootspots.front(edges[s], toward, width) for s in usable}, [toward])
     screen = game.screen if game.screen is not None else game.refresh()
     _keep_screen(LOOT_SCREENS, screen)  # (to cut loot building pictures from)
-    outline = game.deploy_outline or [
-        p for s in usable for p in edges[s]
-    ]  # (the whole base)
+    outline = game.deploy_outline or [p for s in usable for p in edges[s]]  # (the whole base)
     taught = buildings.find(game.vision, screen, T.LOOT_BUILDINGS)
     spots = lootspots.find(screen, outline, cfg.zone.exclude, taught)
     width = screen.shape[1]
     found = [at for at, _ in lootspots.heaps(spots, width, target)]
     if not found:
-        log.info(
-            "Toward the loot: no storage or collector was seen plainly; troops spread as usual"
-        )
+        log.info("Toward the loot: no storage or collector was seen plainly; troops spread as usual")
         return None
     how = lootspots.by_layout(found, edges, usable) if layout else None
     if how is not None and how.spread:
@@ -2595,17 +1738,11 @@ def loot_front(
     sides, names = [], []
     for at in found:
         side = plan.nearest_side(edges, usable, at)
-        name = (
-            side
-            if side not in stretches
-            else f"{side}-{sum(s.split('-')[0] == side for s in sides) + 1}"
-        )
+        name = side if side not in stretches else f"{side}-{sum(s.split('-')[0] == side for s in sides) + 1}"
         stretches[name] = lootspots.front(edges[side], at, width)
         sides.append(name)
         names.append(side)
-    if (
-        how is not None and how.second and how.second not in stretches
-    ):  # (in on the core from two sides)
+    if how is not None and how.second and how.second not in stretches:  # (in on the core from two sides)
         stretches[how.second] = lootspots.front(edges[how.second], found[0], width)
         sides.append(how.second)
         names.append(how.second)
@@ -2615,26 +1752,17 @@ def loot_front(
         if s not in stretches:
             at = min(found, key=lambda h: min(math.dist(h, p) for p in edges[s]))
             stretches[s] = lootspots.front(edges[s], at, width)
-    log.info(
-        "Toward the loot: %d heap(s) of loot seen, at %s (%d elixir patch(es), %d taught building(s)); "
-        "troops go in from the %s side%s, on the points nearest each",
-        len(found),
-        ", ".join(map(str, found)),
-        sum(s.kind == "elixir" for s in spots),
-        sum(s.kind == "taught" for s in spots),
-        ", ".join(names),
-        "" if len(found) == 1 else "s",
-    )
+    log.info("Toward the loot: %d heap(s) of loot seen, at %s (%d elixir patch(es), %d taught building(s)); "
+             "troops go in from the %s side%s, on the points nearest each", len(found),
+             ", ".join(map(str, found)), sum(s.kind == "elixir" for s in spots),
+             sum(s.kind == "taught" for s in spots), ", ".join(names), "" if len(found) == 1 else "s")
     return LootFront(sides, stretches, found)
 
 
 def lure_out(game: Game, cfg: Config, card: Card, at: Point) -> None:
     """One lure troop by the Clan Castle, then a wait for its troops to come out to it."""
-    log.info(
-        "Lure: one troop at %s to pull out the Clan Castle's troops; about %.0f s for them",
-        at,
-        cfg.attack.star_lure_wait,
-    )
+    log.info("Lure: one troop at %s to pull out the Clan Castle's troops; about %.0f s for them",
+             at, cfg.attack.star_lure_wait)
     deploy_taps(game, card, iter([at]), 1, cfg)
     _wait(game, cfg, cfg.attack.star_lure_wait, SETTLE)
 
@@ -2654,17 +1782,9 @@ def _keep_screen(game: Game, cfg: Config, name: str) -> None:
         log.warning("Could not save %s: %s", path, exc)
 
 
-def attack(
-    game: Game,
-    cfg: Config,
-    target: Loot | None = None,
-    room: dict[str, int] | None = None,
-    for_stars: bool = False,
-    war_map: bool = False,
-    village: Village | None = None,
-    push: bool = True,
-    again: list[str] | None = None,
-) -> float | None:
+def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, int] | None = None,
+           for_stars: bool = False, war_map: bool = False, village: Village | None = None,
+           push: bool = True, again: list[str] | None = None) -> float | None:
     """Attack the base on screen; ``target`` is its loot as scouted, and
     ``room`` what the storages still hold (the battle ends once that's taken).
     Returns the share of it taken, when the loot could be read.
@@ -2686,11 +1806,8 @@ def attack(
     league = cfg.attack.league_bonus and not for_stars
     if league:
         cfg = league_settings(cfg)
-        log.info(
-            "League bonus farming: the whole army down at once, leaving at %d%% damage",
-            cfg.attack.league_bonus_damage * 100,
-            extra=diag.links(("League bonus farming", "attack.league_bonus")),
-        )
+        log.info("League bonus farming: the whole army down at once, leaving at %d%% damage",
+                 cfg.attack.league_bonus_damage * 100, extra=diag.links(("League bonus farming", "attack.league_bonus")))
     acfg = cfg.attack
     dark = is_dark_run(acfg, for_stars, war_map)
     game.reward_picks = (acfg.reward_first, acfg.reward_second, acfg.reward_final)
@@ -2706,29 +1823,20 @@ def attack(
     commander.new_battle(game, village)
     game.later_spells = []
     game.hero_cards = {}  # (each screenful of the bar: where each hero's card is, read while they're lit)
-    game.heroes_out = (
-        set()
-    )  # (which heroes went out, told while the Clan Games are played)
+    game.heroes_out = set()  # (which heroes went out, told while the Clan Games are played)
     game.recharging = []  # (heroes whose ability may come back: ability_again)
     game.frozen_at = -roles.FROZEN_GAP  # (a new battle: nothing frozen yet)
     game.bar_page = 0  # (the bar at its start)
     game.card_rounds = {}  # (no card refused yet: place_singles)
     game.hero_art = []  # (the heroes out from the bar's earlier screenfuls: keep_hero_art)
-    by_role = (
-        acfg.unit_roles and not league
-    )  # (league: the whole army at once, biggest card first)
+    by_role = acfg.unit_roles and not league  # (league: the whole army at once, biggest card first)
     # Spells told apart: by role, or with "Spells to cast" on auto (the troops then keep the bar's order).
     spells_by_role = (by_role or acfg.spells == "auto") and not league
     known = roles.pictures(game.vision.library) if spells_by_role else {}
-    game.unit_pictures = (
-        known  # (a later spell's card, found again on a bar that scrolls)
-    )
+    game.unit_pictures = known  # (a later spell's card, found again on a bar that scrolls)
     if spells_by_role and not known:
-        log.warning(
-            "Tanks first, then damage: no card pictures in templates/%s; the bar plays as it is",
-            roles.UNIT_DIR,
-            extra=diag.links(("Tanks first, then damage", "attack.unit_roles")),
-        )
+        log.warning("Tanks first, then damage: no card pictures in templates/%s; the bar plays as it is",
+                    roles.UNIT_DIR, extra=diag.links(("Tanks first, then damage", "attack.unit_roles")))
     game.look_around()  # "Look around before deploying": before the view is measured
     # The game centres a battle's view by itself, at the village's zoom: a
     # zoom-out is all it needs.
@@ -2744,29 +1852,19 @@ def attack(
         # Pinched for real: the view may only look like the last zoom-out's.
         game.zoom_out(force=True)
         edges, center = deploy_edges(game, cfg, war_map)
-        if (
-            center is None
-            and getattr(game.device, "refocus_app", None) is not None
-            and game.package
-        ):
+        if center is None and getattr(game.device, "refocus_app", None) is not None and game.package:
             # Still not found: the pinches changed nothing, so the game most
             # likely isn't taking them (its taps go unanswered then too).
             game.pinch_pans = True
             if mend_slid_pinch(game):
                 edges, center = deploy_edges(game, cfg, war_map)
         if center is None:
-            log.warning(
-                "Deploy points: the base still wasn't found after zooming out (the view may be zoomed "
-                "in); dropping troops on the fixed lines"
-            )
+            log.warning("Deploy points: the base still wasn't found after zooming out (the view may be zoomed "
+                        "in); dropping troops on the fixed lines")
             _keep_screen(game, cfg, "no_base.png")
     # The commander (off unless ai.commander says so) plans the battle: from here on, by a copy of the settings.
     # (Not a dark elixir run: that has its own plan.)
-    head = (
-        None
-        if league or dark
-        else commander.begin(game, cfg, mode, edges, center, started)
-    )
+    head = None if league or dark else commander.begin(game, cfg, mode, edges, center, started)
     if head is not None:
         cfg = head.cfg
         acfg = cfg.attack
@@ -2775,9 +1873,7 @@ def attack(
         known = roles.pictures(game.vision.library) if spells_by_role else {}
         game.unit_pictures = known
     drills: list[Point] = []
-    storage: Point | None = (
-        None  # the Dark Elixir Storage, for a dark elixir run's army to go at
-    )
+    storage: Point | None = None  # the Dark Elixir Storage, for a dark elixir run's army to go at
     if dark:
         from farmbot.tasks import darkrun
 
@@ -2789,23 +1885,9 @@ def attack(
     if head is not None and head.read is not None:
         read = head.read  # (read for the plan)
     else:
-        read = (
-            read_army_and_base(game, cfg)
-            if pushed and acfg.star_focus != "spread"
-            else BaseRead()
-        )
-    focus = (
-        plan.focus_sides(
-            edges,
-            game.deploy_origins,
-            acfg.sides,
-            acfg.star_focus,
-            game.rng,
-            read.toward,
-        )
-        if pushed
-        else None
-    )
+        read = read_army_and_base(game, cfg) if pushed and acfg.star_focus != "spread" else BaseRead()
+    focus = plan.focus_sides(edges, game.deploy_origins, acfg.sides, acfg.star_focus, game.rng,
+                             read.toward) if pushed else None
     if pushed and head is not None and edges.get(head.plan.side):
         focus = [head.plan.side]
     if pushed and again and any(edges.get(s) for s in again):
@@ -2815,107 +1897,50 @@ def attack(
     toward_loot = dark or not pushed and acfg.placement in ("loot", "layout")
     by_base = acfg.placement == "layout"
     troop_edges = edges  # where troops and heroes go: toward the loot, each side's stretch nearest it
-    loot_pick = (
-        loot_front(game, cfg, edges, target, by_base, toward=storage)
-        if toward_loot
-        else None
-    )
+    loot_pick = loot_front(game, cfg, edges, target, by_base, toward=storage) if toward_loot else None
     if for_stars:
-        kept = (
-            sorted(BASE_SCREENS.glob("*.png"))
-            if pushed and acfg.star_focus != "spread"
-            else []
-        )  # (read_army_and_base's)
-        game.star_plan.update(
-            push=list(focus or []),
-            kind=read.kind,
-            air_defenses=list(read.air_defenses),
-            castle=read.castle,
-            lure=read.lure is not None,
-            center=center,
-            outline=list(game.deploy_outline or []),
-            origins=dict(game.deploy_origins or {}),
-            base_screen=kept[-1].name if kept else "",
-        )
+        kept = sorted(BASE_SCREENS.glob("*.png")) if pushed and acfg.star_focus != "spread" else []  # (read_army_and_base's)
+        game.star_plan.update(push=list(focus or []), kind=read.kind, air_defenses=list(read.air_defenses),
+                              castle=read.castle, lure=read.lure is not None, center=center,
+                              outline=list(game.deploy_outline or []), origins=dict(game.deploy_origins or {}),
+                              base_screen=kept[-1].name if kept else "")
     if focus:
         sides = focus
-        log.info(
-            "Fought for stars: the army goes in from the %s side%s",
-            " and ".join(sides),
-            "" if len(sides) == 1 else "s",
-        )
+        log.info("Fought for stars: the army goes in from the %s side%s", " and ".join(sides),
+                 "" if len(sides) == 1 else "s")
     elif loot_pick:
         sides = loot_pick.sides
         troop_edges = {**edges, **loot_pick.stretches}
-    elif acfg.pair_sides and (
-        pair := plan.opposite_pair(edges, game.deploy_origins or {}, acfg.sides)
-    ):
+    elif acfg.pair_sides and (pair := plan.opposite_pair(edges, game.deploy_origins or {}, acfg.sides)):
         sides = pair
         log.info("Opposite sides: the army goes in from the %s and %s sides", *pair)
     elif game.uses("few_sides"):
         # (Only sides that have points: one with none would leave nowhere to go.)
-        sides = (
-            human.fewer_sides(game.rng, [s for s in acfg.sides if edges.get(s)])
-            or acfg.sides
-        )
+        sides = human.fewer_sides(game.rng, [s for s in acfg.sides if edges.get(s)]) or acfg.sides
         if len(sides) < len(acfg.sides):
-            log.info(
-                "This battle goes in from the %s side%s",
-                " and ".join(sides),
-                "" if len(sides) == 1 else "s",
-            )
+            log.info("This battle goes in from the %s side%s", " and ".join(sides), "" if len(sides) == 1 else "s")
     zapped, fits = None, None
     keep_lightning = dark  # what's left of it stays in the bar for the next battle
-    picks = (
-        acfg.lightning_target != zapspot.AUTO
-        and acfg.spells in ("auto", "all")
-        and not (dark or league)
-    )
+    picks = acfg.lightning_target != zapspot.AUTO and acfg.spells in ("auto", "all") and not (dark or league)
 
     def pick_lightning(known: list | None = None) -> Point | None:
         """The spot for the Lightnings, when the player picked what they go for."""
         near = [p for s in sides for p in troop_edges.get(s, [])]
-        return (
-            zapspot.aim(
-                game,
-                cfg,
-                edges,
-                center,
-                plan.middle(near) if near else None,
-                read.kind == "air",
-                known,
-            )
-            if picks
-            else None
-        )
+        return zapspot.aim(game, cfg, edges, center, plan.middle(near) if near else None, read.kind == "air",
+                           known) if picks else None
 
-    lightning_at = pick_lightning(
-        [(t.name, t.at) for t in head.targets] if head is not None else None
-    )
+    lightning_at = pick_lightning([(t.name, t.at) for t in head.targets] if head is not None else None)
     # (a commander's orders are its own; what the player picked goes before the Air Defenses)
-    may_zap = (
-        acfg.spells in ("auto", "all")
-        and not dark
-        and head is None
-        and not lightning_at
-    )
+    may_zap = acfg.spells in ("auto", "all") and not dark and head is None and not lightning_at
     zap_targets = read.air_defenses if may_zap else []
     if may_zap and acfg.zap_air_defenses and not for_stars:
-        zap_targets = buildings.find(
-            game.vision, game.refresh(), T.AIR_DEFENSE, buildings.AIR_DEFENSE_LIKENESS
-        )
+        zap_targets = buildings.find(game.vision, game.refresh(), T.AIR_DEFENSE, buildings.AIR_DEFENSE_LIKENESS)
         keep_lightning = True
     if zap_targets:
         from farmbot.tasks import airzap
 
         fits = bar_fits(game, cfg)  # (before the first, as below)
-        struck = airzap.zap(
-            game,
-            cfg,
-            zap_targets,
-            [p for s in sides for p in troop_edges.get(s, [])],
-            for_stars,
-        )
+        struck = airzap.zap(game, cfg, zap_targets, [p for s in sides for p in troop_edges.get(s, [])], for_stars)
         zapped = struck.zapped
         # (any Lightning left goes on one that still stands, or where it went before)
         read.air_defenses = [a for a in read.air_defenses if a not in struck.gone]
@@ -2932,126 +1957,62 @@ def attack(
             taken = finish_battle(game, cfg, target, room, dark=True, leave=True)
             commander.finish(game, cfg, mode, head, last_result, taken)
             return taken
-    quakes_first = quakes_ready(
-        game, cfg, fits
-    )  # Earthquakes open the way, and the troops go in through it
+    quakes_first = quakes_ready(game, cfg, fits)  # Earthquakes open the way, and the troops go in through it
     if quakes_first:
-        sides, troop_edges = quake_front(
-            edges,
-            troop_edges,
-            center,
-            sides,
-            focus,
-            game.deploy_origins,
-            game.rng,
-            game.size[0],
-        )
-        log.info(
-            "Earthquakes first, on the walls in from the %s side; the army goes in behind them",
-            " and ".join(sides),
-        )
+        sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
+                                         game.rng, game.size[0])
+        log.info("Earthquakes first, on the walls in from the %s side; the army goes in behind them",
+                 " and ".join(sides))
     from farmbot.tasks import walk as hero_walk
 
-    walking = hero_walk.ready(
-        game, cfg
-    )  # a Queen or Champion walk opens the battle: the army follows her in
-    if (
-        walking and walking != acfg.hero_walk
-    ):  # (the other one, in her place: the fox set isn't hers)
+    walking = hero_walk.ready(game, cfg)  # a Queen or Champion walk opens the battle: the army follows her in
+    if walking and walking != acfg.hero_walk:  # (the other one, in her place: the fox set isn't hers)
         cfg = replace(cfg, attack=replace(acfg, hero_walk=walking, walk_fox="off"))
         acfg = cfg.attack
     if walking and not quakes_first:
-        sides, troop_edges = quake_front(
-            edges,
-            troop_edges,
-            center,
-            sides,
-            focus,
-            game.deploy_origins,
-            game.rng,
-            game.size[0],
-        )
+        sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
+                                         game.rng, game.size[0])
     if walking:
-        log.info(
-            "%s walk from the %s side; the army follows her in",
-            hero_walk.NAMES[acfg.hero_walk],
-            sides[0],
-        )
-    heroes_lead = (
-        quakes_first and acfg.push_lead == "heroes" and not walking
-    )  # (a walker goes alone, not with them)
+        log.info("%s walk from the %s side; the army follows her in", hero_walk.NAMES[acfg.hero_walk], sides[0])
+    heroes_lead = quakes_first and acfg.push_lead == "heroes" and not walking  # (a walker goes alone, not with them)
 
     def way_in() -> tuple[Point, Point] | None:
         """Where the funnel opens the way in."""
         nonlocal troop_edges
         middle_in = plan.push_spot(troop_edges, center, sides, 0.0)
-        found = (
-            funnel_ends(
-                edges,
-                sides,
-                middle_in,
-                game.size[0],
-                HERO_LEAD_REACH if heroes_lead else FUNNEL_REACH,
-            )
-            if quakes_first and (acfg.funnel != "off" or heroes_lead)
-            else None
-        )
+        found = (funnel_ends(edges, sides, middle_in, game.size[0], HERO_LEAD_REACH if heroes_lead else FUNNEL_REACH)
+                 if quakes_first and (acfg.funnel != "off" or heroes_lead) else None)
         if heroes_lead:  # the troops all go through the middle of the opening
-            troop_edges = {
-                **troop_edges,
-                **{
-                    s: tight_front(troop_edges[s], middle_in, game.size[0])
-                    for s in sides
-                    if troop_edges.get(s)
-                },
-            }
+            troop_edges = {**troop_edges, **{s: tight_front(troop_edges[s], middle_in, game.size[0])
+                                             for s in sides if troop_edges.get(s)}}
         return found
 
     ends = way_in() if quakes_first else None
-    spare = [
-        s for s in acfg.sides if s not in sides
-    ]  # brought in if the ones picked are refused
+    spare = [s for s in acfg.sides if s not in sides]  # brought in if the ones picked are refused
     edge_points = cycle_points(troop_edges, sides, game.rng, _rhythm(cfg), spare)
     game.reward_points = edge_points  # (where a troop a reward popup brings goes)
-    game.during_wait = _reward_watch(
-        game, cfg
-    )  # (from here on, a popup is taken as it shows)
-    fixed_points = cycle_points(
-        fixed_lines(game.size[0], cfg), sides, game.rng, _rhythm(cfg), spare
-    )
+    game.during_wait = _reward_watch(game, cfg)  # (from here on, a popup is taken as it shows)
+    fixed_points = cycle_points(fixed_lines(game.size[0], cfg), sides, game.rng, _rhythm(cfg), spare)
     edge_points.war_map = fixed_points.war_map = war_map
     edge_points.all_round = league
 
     def way() -> list[str] | None:
         """The side(s) the spells follow the army in from; None: they go over the base."""
-        return focus or (
-            sides if acfg.spells_follow and (quakes_first or walking) else None
-        )
+        return focus or (sides if acfg.spells_follow and (quakes_first or walking) else None)
 
     def aim() -> Point:
         """The spells' one spot: following the push when there is one; a new one each battle."""
-        game.spell_spot = spell_aim(
-            edges, center, way(), acfg, game.rng, getattr(game, "spell_spot", None)
-        )
+        game.spell_spot = spell_aim(edges, center, way(), acfg, game.rng, getattr(game, "spell_spot", None))
         return game.spell_spot
 
     over_base = spell_points(edges, center, acfg.spell_reach, game.rng)
     spot = aim()
-    quake_at = (
-        path_spots(troop_edges, center, sides, game.size[0])
-        if quakes_first  # (Earthquakes: on the way in,
-        else quake_spots(spot, edges, center, game.rng)
-    )  # or the spells' spot, then others)
+    quake_at = (path_spots(troop_edges, center, sides, game.size[0]) if quakes_first  # (Earthquakes: on the way in,
+                else quake_spots(spot, edges, center, game.rng))  # or the spells' spot, then others)
     if acfg.spell_placement == "together":
-        log.info(
-            "Drop spells on %s (%s)",
-            spot,
-            "following the push" if way() else acfg.spell_spot,
-            extra=diag.links(("Drop spells", "attack.spell_placement")),
-        )
-    spells_held = (
-        0.0  # s the spells waited for the push (once, not again on each screenful)
-    )
+        log.info("Drop spells on %s (%s)", spot, "following the push" if way() else acfg.spell_spot,
+                 extra=diag.links(("Drop spells", "attack.spell_placement")))
+    spells_held = 0.0  # s the spells waited for the push (once, not again on each screenful)
 
     rescued = False
     front_left = False  # the front was given up for another (once)
@@ -3060,18 +2021,13 @@ def attack(
         """The deploy points and the spells' spots again, for the sides and edges as they are now."""
         nonlocal edge_points, fixed_points, over_base, spot, quake_at
         edge_points = cycle_points(troop_edges, sides, game.rng, _rhythm(cfg), spare)
-        fixed_points = cycle_points(
-            fixed_lines(game.size[0], cfg), sides, game.rng, _rhythm(cfg), spare
-        )
+        fixed_points = cycle_points(fixed_lines(game.size[0], cfg), sides, game.rng, _rhythm(cfg), spare)
         edge_points.war_map = fixed_points.war_map = war_map
         edge_points.all_round = league
         over_base = spell_points(edges, center, acfg.spell_reach, game.rng)
         spot = aim()
-        quake_at = (
-            path_spots(troop_edges, center, sides, game.size[0])
-            if quakes_first
-            else quake_spots(spot, edges, center, game.rng)
-        )
+        quake_at = (path_spots(troop_edges, center, sides, game.size[0]) if quakes_first
+                    else quake_spots(spot, edges, center, game.rng))
 
     def other_front() -> bool:
         """The heroes who go first were all refused, however far out: before
@@ -3079,43 +2035,23 @@ def attack(
         moved to the next best side (or its points found again, when the view
         was still zoomed in). True if it was: they're tried again there."""
         nonlocal sides, spare, focus, troop_edges, ends, front_left, lightning_at
-        if (
-            front_left
-            or not (focus or quakes_first)
-            or edge_points.seen_land
-            or fixed_points.seen_land
-            or battle_over(game, cfg)
-        ):
+        if front_left or not (focus or quakes_first) or edge_points.seen_land or fixed_points.seen_land \
+                or battle_over(game, cfg):
             return False
         front_left = True
         if rescue() is None:
             left = [s for s in acfg.sides if s not in sides]
-            pick = plan.focus_sides(
-                edges, game.deploy_origins or {}, left, "side", game.rng, read.toward
-            )
+            pick = plan.focus_sides(edges, game.deploy_origins or {}, left, "side", game.rng, read.toward)
             if pick is None:
                 return False
-            log.info(
-                "The %s side refused every hero: the army goes in from the %s side instead",
-                " and ".join(sides),
-                pick[0],
-            )
+            log.info("The %s side refused every hero: the army goes in from the %s side instead",
+                     " and ".join(sides), pick[0])
             sides, spare = pick, [s for s in left if s not in pick]
             focus = pick if focus else focus
             if quakes_first:
-                sides, troop_edges = quake_front(
-                    edges,
-                    troop_edges,
-                    center,
-                    sides,
-                    focus,
-                    game.deploy_origins,
-                    game.rng,
-                    game.size[0],
-                )
-            lightning_at = pick_lightning(
-                [(t.name, t.at) for t in head.targets] if head is not None else None
-            )
+                sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
+                                                 game.rng, game.size[0])
+            lightning_at = pick_lightning([(t.name, t.at) for t in head.targets] if head is not None else None)
         ends = way_in() if quakes_first else None
         lay_points()  # (after way_in: with the heroes leading, the troops go through its middle)
         game.reward_points = edge_points
@@ -3130,34 +2066,19 @@ def attack(
         this battle, pinch out for real. A view that moves was zoomed in
         (the points were measured on it, and sat inside the base): the
         deploy points are found again on the zoomed-out one."""
-        nonlocal \
-            edges, \
-            center, \
-            rescued, \
-            troop_edges, \
-            sides, \
-            spare, \
-            storage, \
-            lightning_at
+        nonlocal edges, center, rescued, troop_edges, sides, spare, storage, lightning_at
         if rescued or edge_points.seen_land or fixed_points.seen_land:
             return None
         rescued = True
         was = game.refresh()
-        if (
-            not game.zoom_out(force=True)
-            or view_change(was, game.refresh()) < VIEW_STILL
-        ):
+        if not game.zoom_out(force=True) or view_change(was, game.refresh()) < VIEW_STILL:
             return None  # all the way out already: the game refuses those points for another reason
-        log.warning(
-            "No troop was going out and the view was still zoomed in: zoomed out, finding the deploy "
-            "points again"
-        )
+        log.warning("No troop was going out and the view was still zoomed in: zoomed out, finding the deploy "
+                    "points again")
         edges, center = deploy_edges(game, cfg, war_map)
         troop_edges = edges
         if dark:
-            _, storage = darkrun.look(
-                game
-            )  # (the storage only: the drills had their Lightning)
+            _, storage = darkrun.look(game)  # (the storage only: the drills had their Lightning)
         if toward_loot:
             # (looked for again on the zoomed-out view)
             pick = loot_front(game, cfg, edges, target, by_base, toward=storage)
@@ -3167,24 +2088,14 @@ def attack(
                 sides = list(acfg.sides)
             spare = [s for s in acfg.sides if s not in sides]
         if quakes_first or walking:
-            sides, troop_edges = quake_front(
-                edges,
-                troop_edges,
-                center,
-                sides,
-                focus,
-                game.deploy_origins,
-                game.rng,
-                game.size[0],
-            )
+            sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
+                                             game.rng, game.size[0])
             spare = [s for s in acfg.sides if s not in sides]
         lay_points()
         lightning_at = pick_lightning()
         return edge_points, fixed_points
 
-    if head is not None and (
-        quakes_first or walking or (focus and read.lure is not None)
-    ):
+    if head is not None and (quakes_first or walking or (focus and read.lure is not None)):
         head.began = game.clock()  # (whatever goes in first starts the battle's clock)
     if focus and read.lure is not None:
         side = plan.nearest_side(edges, [s for s in focus if edges.get(s)], read.castle)
@@ -3194,9 +2105,7 @@ def attack(
     lead = (bool(focus) and read.kind == "ground") or quakes_first
     led_at: float | None = None  # when they went (their abilities' clocks start there)
 
-    far = (
-        quakes_first and game.quake_screen
-    )  # (the Earthquakes past the edge: the bar was seen to scroll)
+    far = quakes_first and game.quake_screen  # (the Earthquakes past the edge: the bar was seen to scroll)
     if fits is None:  # (a dark elixir run saw it before its Lightning)
         fits = bool(far) or bar_fits(game, cfg)
     scrolls = bool(far) or (not fits and scroll_bar(game, cfg))
@@ -3206,9 +2115,7 @@ def attack(
             rewind_bar(game, cfg)
     waves = 1 if scrolls else acfg.waves  # waves only when the whole army is on show
 
-    air = (
-        read.air_defenses
-    )  # an air army's Lightning goes on these (looked for below, if it wasn't yet)
+    air = read.air_defenses  # an air army's Lightning goes on these (looked for below, if it wasn't yet)
     placed: list[Card] = []
     singles_seen = placed_total = 0
     troops_seen = 0
@@ -3217,67 +2124,32 @@ def attack(
     for page in range(BAR_PAGES):
         cards = _bar_cards(game, cfg)
         if not cards and page == 0:
-            raise RuntimeError(
-                "the game lost its connection before the army went in"
-                if lost_connection(game)
-                else "no cards found in the troop bar"
-            )
+            raise RuntimeError("the game lost its connection before the army went in" if lost_connection(game)
+                               else "no cards found in the troop bar")
         if page and not cards and battle_over(game, cfg):
             # (7 Dec: the bar was swiped on 5 times more over the result, 12 s)
             log.info("The battle is over: the rest of the troop bar stays")
             over = True
             break
-        told = (
-            cards if by_role else [c for c in cards if c.kind == "spell"]
-        )  # (auto spells: not the troops)
-        found = (
-            roles.identify(game.screen, told, known) if known else {}
-        )  # (one screen, before any tap)
-        counts = {
-            card: read_count(game, card, cfg)
-            for card in cards
-            if card.kind not in ("single", "siege", "castle")
-        }
-        log.info(
-            "Troop bar%s: %s",
-            f" (screen {page + 1})" if scrolls else "",
-            ", ".join(
-                f"{roles.label(c, found)} x{counts[c]}"
-                if counts.get(c)
-                else roles.label(c, found)
-                for c in cards
-            ),
-        )
+        told = cards if by_role else [c for c in cards if c.kind == "spell"]  # (auto spells: not the troops)
+        found = roles.identify(game.screen, told, known) if known else {}  # (one screen, before any tap)
+        counts = {card: read_count(game, card, cfg) for card in cards
+                  if card.kind not in ("single", "siege", "castle")}
+        log.info("Troop bar%s: %s", f" (screen {page + 1})" if scrolls else "", ", ".join(
+            f"{roles.label(c, found)} x{counts[c]}" if counts.get(c) else roles.label(c, found) for c in cards))
         if page == 0:
             commander.note_bar(game, cards, counts)
         # The commander holds troops back in waves only with the whole bar on show, from one side.
-        commanding = (
-            head is not None
-            and focus == [head.plan.side]
-            and mode != commander.FARMING
-            and page == 0
-            and not scrolls
-        )
+        commanding = (head is not None and focus == [head.plan.side] and mode != commander.FARMING and page == 0
+                      and not scrolls)
         # (Heroes out on an earlier screenful. On the first, a card without colour is one to try.)
-        sent = [
-            c
-            for c in cards
-            if (
-                nothing_to_send(game, game.screen, c)
-                if page
-                else c.kind in ("single", "siege") and _out_already(game.screen, c)
-            )
-        ]
+        sent = [c for c in cards if (nothing_to_send(game, game.screen, c) if page else
+                                     c.kind in ("single", "siege") and _out_already(game.screen, c))]
         troops = [c for c in cards if c.kind == "troop" and c not in sent]
         if found and by_role:
-            troops = roles.troop_order(
-                troops, found
-            )  # tanks, up close, Wall Breakers, ranged
-        singles = [
-            c
-            for c in cards
-            if c.kind == "castle" or (c.kind in ("single", "siege") and c not in sent)
-        ]
+            troops = roles.troop_order(troops, found)  # tanks, up close, Wall Breakers, ranged
+        singles = [c for c in cards if c.kind == "castle"
+                   or (c.kind in ("single", "siege") and c not in sent)]
         note_heroes(game, singles)
         spells = [c for c in cards if c.kind == "spell"]
         if keep_lightning and spells:
@@ -3289,48 +2161,26 @@ def attack(
             # (With Lightning left on it, the card the run cast from is still selected, its picture a
             # little off: not told apart, it would be cast with the others. Only where that card was: used
             # up, the game selects another, which may be a spell to cast that there's no picture of.)
-            own = (
-                zapped.card if zapped and zapped.left and page == zapped.page else None
-            )
-            held = [
-                c
-                for c in spells
-                if darkrun.is_lightning(c, names or {})
-                or (
-                    own is not None
-                    and c not in (names or {})
-                    and min(c.right, own.right) > max(c.left, own.left)
-                    and (names is None or armybar.is_selected(game.screen, c))
-                )
-            ]
+            own = zapped.card if zapped and zapped.left and page == zapped.page else None
+            held = [c for c in spells if darkrun.is_lightning(c, names or {}) or (
+                own is not None and c not in (names or {}) and min(c.right, own.right) > max(c.left, own.left)
+                and (names is None or armybar.is_selected(game.screen, c)))]
             if held:
-                log.info(
-                    "Lightning stays in the bar (%s left)",
-                    sum(counts.get(c) or 0 for c in held) or "count not read",
-                )
+                log.info("Lightning stays in the bar (%s left)",
+                         sum(counts.get(c) or 0 for c in held) or "count not read")
                 spells = [c for c in spells if c not in held]
         spells = spells_to_cast(game, spells, cfg)
         quakes = quake_cards(game, spells) if acfg.spells in QUAKE_SPELLS else []
-        if (
-            far and page > 0
-        ):  # (cast before anyone went down: a card on show here is spent, or nearly)
-            spells = [
-                c
-                for c in spells
-                if c not in quakes or not armybar.is_spent(game.screen, c, cfg.bar)
-            ]
+        if far and page > 0:  # (cast before anyone went down: a card on show here is spent, or nearly)
+            spells = [c for c in spells if c not in quakes or not armybar.is_spent(game.screen, c, cfg.bar)]
             quakes = [c for c in quakes if c in spells]
         # Totems go straight after the first troops, round where they go in, to tank for them
         # (league: with the other spells after the squad, as before).
         totems = [] if league else totem_cards(game, spells)
-        revives = revive_cards(
-            game, spells
-        )  # (told by their picture: for the heroes, whatever's cast)
+        revives = revive_cards(game, spells)  # (told by their picture: for the heroes, whatever's cast)
         spells = [c for c in spells if c not in totems]
         kept = [c for c in spells if roles.spell_role(c, found) == roles.KEEP]
-        if (
-            kept
-        ):  # (a Recall: lifting units off to place them again is a step of its own)
+        if kept:  # (a Recall: lifting units off to place them again is a step of its own)
             log.info("Leaving %d Recall Spell card(s) in the bar", len(kept))
             spells = [c for c in spells if c not in kept]
 
@@ -3338,24 +2188,10 @@ def attack(
             nonlocal totems
             for card in totems:
                 along = ring_sides(sides, league)
-                log.info(
-                    "Totem Spell: card at x=%d %s, %d%% out",
-                    card.left,
-                    f"along the {' and '.join(along)} side(s)"
-                    if along
-                    else "round the base",
-                    round(acfg.totem_reach * 100),
-                )
-                cast_round_rim(
-                    game,
-                    card,
-                    edges,
-                    center,
-                    counts.get(card),
-                    cfg,
-                    acfg.totem_reach,
-                    along,
-                )
+                log.info("Totem Spell: card at x=%d %s, %d%% out", card.left,
+                         f"along the {' and '.join(along)} side(s)" if along else "round the base",
+                         round(acfg.totem_reach * 100))
+                cast_round_rim(game, card, edges, center, counts.get(card), cfg, acfg.totem_reach, along)
             totems = []
 
         if page == 0 and not league:
@@ -3367,26 +2203,12 @@ def attack(
         if heroes_lead and (quakes or far) and page == 0 and singles:
             # The heroes and siege first, where the troops go in: they clear the outside of the
             # way, then the Earthquakes open its walls, then the troops follow.
-            log.info(
-                "Heroes first, either side of the way in; the Earthquakes after them"
-            )
+            log.info("Heroes first, either side of the way in; the Earthquakes after them")
 
             def heroes_in() -> list[Card] | None:
-                return (
-                    open_funnel(
-                        game,
-                        cfg,
-                        ends,
-                        troops,
-                        singles,
-                        counts,
-                        edge_points,
-                        how="heroes",
-                        wait=HERO_LEAD_WAIT,
-                    )
-                    if ends
-                    else place_singles(game, singles, edge_points, cfg, fixed_points)
-                )
+                return (open_funnel(game, cfg, ends, troops, singles, counts, edge_points, how="heroes",
+                                    wait=HERO_LEAD_WAIT) if ends
+                        else place_singles(game, singles, edge_points, cfg, fixed_points))
 
             led_first = heroes_in()
             if led_first == [] and a_hero and other_front():
@@ -3399,111 +2221,64 @@ def attack(
             # Before anyone goes down: the walls are open when the troops get there.
             for card in quakes:
                 cast_quakes(game, card, quake_at, counts.get(card), cfg)
-            if (
-                not quakes
-            ):  # (on the bar's last screen: swiped on to them, and back after)
+            if not quakes:  # (on the bar's last screen: swiped on to them, and back after)
                 cast_far_quakes(game, cfg, quake_at)
             spells = [c for c in spells if c not in quakes]
             _beat(game, cfg, SPELL_BEAT)
 
-        jumps = (
-            [c for c in spells if roles.spell_role(c, found) == roles.JUMP]
-            if focus or quakes_first
-            else []
-        )
+        jumps = [c for c in spells if roles.spell_role(c, found) == roles.JUMP] if focus or quakes_first else []
         for card in jumps if page == 0 else []:
             # On the walls in the army's way, before it gets there.
-            log.info(
-                "%s on the walls in from the %s side",  # (a Jump, or an Overgrowth on the defences there)
-                found.get(card, "jump_spell").replace("_", " ").capitalize(),
-                " and ".join(sides),
-            )
-            cast_together(
-                game,
-                card,
-                next(path_spots(troop_edges, center, sides, game.size[0])),
-                counts.get(card),
-                cfg,
-            )
+            log.info("%s on the walls in from the %s side",  # (a Jump, or an Overgrowth on the defences there)
+                     found.get(card, "jump_spell").replace("_", " ").capitalize(), " and ".join(sides))
+            cast_together(game, card, next(path_spots(troop_edges, center, sides, game.size[0])), counts.get(card), cfg)
         spells = [c for c in spells if c not in jumps]
 
         def zap(cards: list[Card]) -> None:
             """The Lightning among ``cards`` on the Air Defenses; what's left of it is cast as usual."""
             nonlocal spells
             for card in cards:
-                front = plan.middle(
-                    [p for side in sides for p in troop_edges.get(side, [])] or [spot]
-                )
-                left = (
-                    zap_air_defenses(game, cfg, card, counts.get(card), air, front)
-                    if air
-                    else (counts.get(card) or SPELL_BURST)
-                )
+                front = plan.middle([p for side in sides for p in troop_edges.get(side, [])] or [spot])
+                left = zap_air_defenses(game, cfg, card, counts.get(card), air, front) if air else (
+                    counts.get(card) or SPELL_BURST)
                 if troops and page == 0:  # (nobody's out yet: the view may move)
                     left = zap_out_of_view(game, cfg, card, left, air, front, troops[0])
                 counts[card] = left
                 if not counts[card]:
                     spells = [c for c in spells if c is not card]
 
-        zaps = (
-            []
-            if league or dark or lightning_at or head is not None
-            else [c for c in spells if roles.spell_role(c, found) == roles.ZAP]
-        )
+        zaps = [] if league or dark or lightning_at or head is not None else [c for c in spells if roles.spell_role(c, found) == roles.ZAP]
         if zaps and not air:
             air = air_defenses(game, cfg, troops)
         if zaps and air is not None and page == 0:
-            log.info(
-                "Lightning first, on the Air Defenses: the air army goes in after it"
-            )
+            log.info("Lightning first, on the Air Defenses: the air army goes in after it")
             zap(zaps)
 
-        walked: list[
-            Card
-        ] = []  # the walker: out already, her ability still to fire (if it didn't on the walk)
+        walked: list[Card] = []  # the walker: out already, her ability still to fire (if it didn't on the walk)
         if walking and page == 0:
-            went = hero_walk.walk(
-                game,
-                cfg,
-                abilities_to_fire(singles),
-                troops,
-                [c for c in cards if c.kind == "spell"],
-                counts,
-                troop_edges,
-                sides,
-                fixed_points,
-                spear=hero_walk.spear_level(village),
-                home=edge_points,
-            )
+            went = hero_walk.walk(game, cfg, abilities_to_fire(singles), troops,
+                                  [c for c in cards if c.kind == "spell"], counts,
+                                  troop_edges, sides, fixed_points, spear=hero_walk.spear_level(village),
+                                  home=edge_points)
             if went is not None:
                 singles = [c for c in singles if c is not went.hero]
                 troops = [c for c in troops if c not in went.healers]
                 spells = [c for c in spells if c not in went.invisibility]
                 walked = [] if went.fired else [went.hero]
                 singles_seen += 1
-                placed_total += (
-                    went.fired
-                )  # (one still to fire is counted with the others, in ``here``)
+                placed_total += went.fired  # (one still to fire is counted with the others, in ``here``)
 
         here: list[Card] = list(led_first or [])
-        if (
-            ends and page == 0 and not here and led_first is None
-        ):  # (not where the heroes were just refused)
-            here = (
-                open_funnel(game, cfg, ends, troops, singles, counts, edge_points) or []
-            )
+        if ends and page == 0 and not here and led_first is None:  # (not where the heroes were just refused)
+            here = open_funnel(game, cfg, ends, troops, singles, counts, edge_points) or []
             if here:
                 led_at = game.clock()
         # (heroes that opened a funnel led already: the Warden stays with the army)
         if lead and singles and not here and not commanding:
-            log.info(
-                "%s: the heroes and siege go first, to open the way",
-                "Behind the Earthquakes" if quakes_first else "Ground army",
-            )
+            log.info("%s: the heroes and siege go first, to open the way",
+                     "Behind the Earthquakes" if quakes_first else "Ground army")
             here = place_singles(game, singles, edge_points, cfg, fixed_points)
-            if (
-                not here and a_hero and page == 0 and not singles_seen and other_front()
-            ):  # (no walker out already)
+            if not here and a_hero and page == 0 and not singles_seen and other_front():  # (no walker out already)
                 here = place_singles(game, singles, edge_points, cfg, fixed_points)
             if here:
                 led_at = game.clock() if led_at is None else led_at
@@ -3514,145 +2289,56 @@ def attack(
             if spells and not league:  # (league: straight after the squad, no pause)
                 _beat(game, cfg, SPELL_BEAT)
             if spells and league:
-                log.info(
-                    "Spells: %d card(s) round the base's outer part, straight after the squad",
-                    len(spells),
-                )
+                log.info("Spells: %d card(s) round the base's outer part, straight after the squad", len(spells))
             for card in spells:
-                role = (
-                    roles.REVIVE if card in revives else roles.spell_role(card, found)
-                )
-                name = found.get(card) or (
-                    roles.REVIVE_NAME if card in revives else None
-                )
+                role = roles.REVIVE if card in revives else roles.spell_role(card, found)
+                name = found.get(card) or (roles.REVIVE_NAME if card in revives else None)
                 if card in quakes and acfg.quake_aim == "ring":
                     # One on a spot: a second Earthquake on the same building does it far less damage.
                     along = ring_sides(sides, league)
-                    log.info(
-                        "Earthquakes: one a spot %s, %d%% out",
-                        f"along the {' and '.join(along)} side(s)"
-                        if along
-                        else "round the base",
-                        round(acfg.totem_reach * 100),
-                    )
-                    cast_round_rim(
-                        game,
-                        card,
-                        edges,
-                        center,
-                        counts.get(card),
-                        cfg,
-                        acfg.totem_reach,
-                        along,
-                    )
+                    log.info("Earthquakes: one a spot %s, %d%% out", f"along the {' and '.join(along)} side(s)"
+                             if along else "round the base", round(acfg.totem_reach * 100))
+                    cast_round_rim(game, card, edges, center, counts.get(card), cfg, acfg.totem_reach, along)
                 elif card in quakes:
                     cast_quakes(game, card, quake_at, counts.get(card), cfg)
                 elif role == roles.ZAP and lightning_at:
-                    log.info(
-                        "Lightning Spells at the corner of the defense picked, %s",
-                        lightning_at,
-                    )
+                    log.info("Lightning Spells at the corner of the defense picked, %s", lightning_at)
                     cast_together(game, card, lightning_at, counts.get(card), cfg)
-                elif (
-                    card in zaps and air and page > 0
-                ):  # (a bar that scrolls: the troops went in already)
+                elif card in zaps and air and page > 0:  # (a bar that scrolls: the troops went in already)
                     zap([card])
                 elif role in (roles.CLONE, roles.SKELETON) and way():
-                    depth = (
-                        roles.CLONE_DEPTH
-                        if role == roles.CLONE
-                        else acfg.star_spell_depth + roles.AHEAD
-                    )
+                    depth = roles.CLONE_DEPTH if role == roles.CLONE else acfg.star_spell_depth + roles.AHEAD
                     at = plan.push_spot(troop_edges, center, sides, min(depth, 0.9))
-                    log.info(
-                        "%s Spell %s, %s",
-                        role.capitalize(),
-                        "on the troops"
-                        if role == roles.CLONE
-                        else "ahead of the troops",
-                        at,
-                    )
+                    log.info("%s Spell %s, %s", role.capitalize(),
+                             "on the troops" if role == roles.CLONE else "ahead of the troops", at)
                     cast_together(game, card, at, counts.get(card), cfg)
-                elif role in (
-                    roles.CLONE,
-                    roles.SKELETON,
-                ):  # (no one side: with the troops, round the base)
+                elif role in (roles.CLONE, roles.SKELETON):  # (no one side: with the troops, round the base)
                     cast_round_rim(game, card, edges, center, counts.get(card), cfg)
                 elif role in roles.LATER and scrolls and waits_already(game, name):
                     log.debug("%s waits already", name.replace("_", " ").capitalize())
                 elif role == roles.HEAL and way() and (counts.get(card) or 1) > 1:
                     depth = min(acfg.star_spell_depth + roles.DEEPER, 0.9)
-                    for due, at in heal_plan(
-                        counts.get(card),
-                        game.clock() + roles.LATER[role],
-                        troop_edges,
-                        center,
-                        sides,
-                        depth,
-                    ):
-                        game.later_spells.append(
-                            LaterSpell(
-                                card,
-                                role,
-                                due,
-                                at,
-                                1,
-                                edges,
-                                center,
-                                one=True,
-                                name=found.get(card) if scrolls else None,
-                                page=getattr(game, "bar_page", 0),
-                            )
-                        )
-                    log.info(
-                        "Heal: %d one at a time along the push, %.0f s apart",
-                        counts.get(card),
-                        HEAL_GAP,
-                    )
+                    for due, at in heal_plan(counts.get(card), game.clock() + roles.LATER[role], troop_edges, center,
+                                             sides, depth):
+                        game.later_spells.append(LaterSpell(card, role, due, at, 1, edges, center, one=True,
+                                                            name=found.get(card) if scrolls else None,
+                                                            page=getattr(game, "bar_page", 0)))
+                    log.info("Heal: %d one at a time along the push, %.0f s apart", counts.get(card), HEAL_GAP)
                 elif role in roles.LATER:
-                    at = role_spot(
-                        role, way(), troop_edges, edges, center, sides, read.castle, cfg
-                    )
+                    at = role_spot(role, way(), troop_edges, edges, center, sides, read.castle, cfg)
                     # (a bar that scrolls: the card may have gone from where it is now; found again when due)
-                    game.later_spells.append(
-                        LaterSpell(
-                            card,
-                            role,
-                            game.clock() + roles.LATER[role],
-                            at,
-                            counts.get(card),
-                            edges,
-                            center,
-                            name=name if scrolls else None,
-                            page=getattr(game, "bar_page", 0),
-                        )
-                    )
-                elif (
-                    role == roles.PUSH
-                    and not scrolls
-                    and (
-                        acfg.rage_ahead
-                        and (focus or quakes_first)
-                        or not focus
-                        and way()
-                    )
-                ):
+                    game.later_spells.append(LaterSpell(card, role, game.clock() + roles.LATER[role], at,
+                                                        counts.get(card), edges, center,
+                                                        name=name if scrolls else None,
+                                                        page=getattr(game, "bar_page", 0)))
+                elif (role == roles.PUSH and not scrolls
+                      and (acfg.rage_ahead and (focus or quakes_first) or not focus and way())):
                     # (spells_follow: one at a time too, not all on one spot)
                     # (timed from when the troops went down: the Warden and the abilities take a while)
-                    rage_after(
-                        game,
-                        card,
-                        counts.get(card),
-                        troops_at or game.clock(),
-                        edges,
-                        troop_edges,
-                        center,
-                        sides,
-                    )
+                    rage_after(game, card, counts.get(card), troops_at or game.clock(), edges, troop_edges, center,
+                               sides)
                 elif role == roles.PUSH and not way():
-                    cast_round_rim(
-                        game, card, edges, center, counts.get(card), cfg
-                    )  # where the troops are
+                    cast_round_rim(game, card, edges, center, counts.get(card), cfg)  # where the troops are
                 elif acfg.spell_placement == "together":
                     cast_together(game, card, spot, counts.get(card), cfg)
                 elif league:
@@ -3667,14 +2353,10 @@ def attack(
         # Troops in waves: earlier waves send a share of each card (by its
         # count, or one batch when unreadable); the last wave empties them.
         if acfg.totem_timing == "before" and totems:
-            log.info(
-                "Totem Spells first, before the troops: the defences are on them as the troops get there"
-            )
+            log.info("Totem Spells first, before the troops: the defences are on them as the troops get there")
             cast_totems()
         if commanding:
-            early = [
-                c for c in spells if c in quakes or c in revives
-            ]  # (cast, or set waiting, as they always are)
+            early = [c for c in spells if c in quakes or c in revives]  # (cast, or set waiting, as they always are)
             spells = [c for c in spells if c not in early]
 
             def after_first_wave() -> None:
@@ -3686,29 +2368,11 @@ def attack(
 
             singles = [c for c in singles if c not in here]
             out, brought = here + walked, len(singles)
-            left = head.command(
-                commander.Field(
-                    troops,
-                    singles,
-                    list(spells),
-                    counts,
-                    found,
-                    first=after_first_wave,
-                    rescue=rescue,
-                    view=lambda: (
-                        edges,
-                        troop_edges,
-                        center,
-                        edge_points,
-                        fixed_points,
-                    ),
-                    out=list(out),
-                    castle=read.castle,
-                    air_defense=nearest_air_defense(read, troop_edges, sides),
-                    zap_at=lambda: lightning_at,
-                    other_front=other_front,
-                )
-            )
+            left = head.command(commander.Field(
+                troops, singles, list(spells), counts, found, first=after_first_wave, rescue=rescue,
+                view=lambda: (edges, troop_edges, center, edge_points, fixed_points), out=list(out),
+                castle=read.castle, air_defense=nearest_air_defense(read, troop_edges, sides),
+                zap_at=lambda: lightning_at, other_front=other_front))
             # What it left (all of it, had it given up at once) goes in the usual way, from here on.
             troops, singles, here, walked = left.troops, left.singles, left.out, []
             spells = [] if left.ended else early + left.spells
@@ -3719,11 +2383,7 @@ def attack(
             led_at = left.heroes_at if left.heroes_at is not None else led_at
         if acfg.rage_ahead and way() and troops and not (commanding or scrolls):
             # The first Rage lies on the way in before the troops do; the others follow once they're down.
-            for card in [
-                c
-                for c in spells
-                if c not in quakes and roles.spell_role(c, found) == roles.PUSH
-            ]:
+            for card in [c for c in spells if c not in quakes and roles.spell_role(c, found) == roles.PUSH]:
                 at = plan.push_spot(troop_edges, center, sides, RAGE_BEFORE)
                 log.info("Rage before the troops: one on %s", at)
                 cast_one(game, card, at, cfg)
@@ -3740,21 +2400,10 @@ def attack(
             last = wave == waves - 1
             for card in troops:
                 # Wall Breakers a group to a spot, not one at a time round the cycle.
-                points_for = (
-                    roles.grouped(edge_points)
-                    if roles.is_breaker(card, found)
-                    else edge_points
-                )
+                points_for = roles.grouped(edge_points) if roles.is_breaker(card, found) else edge_points
                 if last:
-                    went = deploy_card(
-                        game,
-                        card,
-                        points_for,
-                        cfg,
-                        fixed_points,
-                        remaining.get(card),
-                        rescue=rescue,
-                    )
+                    went = deploy_card(game, card, points_for, cfg, fixed_points, remaining.get(card),
+                                       rescue=rescue)
                     troops_out = troops_out or went is not None
                     if went is False:
                         unfinished.append(card)
@@ -3764,11 +2413,8 @@ def attack(
                         cast_totems()
                     continue
                 left = remaining.get(card)
-                share = (
-                    human.share(game.rng, left, waves - wave, _rhythm(cfg))
-                    if left
-                    else human.batch(game.rng, acfg.taps_per_batch, _rhythm(cfg))
-                )
+                share = (human.share(game.rng, left, waves - wave, _rhythm(cfg)) if left else
+                         human.batch(game.rng, acfg.taps_per_batch, _rhythm(cfg)))
                 deploy_taps(game, card, points_for, share, cfg)
                 if left:
                     remaining[card] = left - share
@@ -3785,9 +2431,7 @@ def attack(
         own = warden_points(game, rest, edge_points)
         if acfg.hero_side == "troops":
             own = troop_side_points(rest, edge_points, own)
-        here += place_singles(
-            game, rest, edge_points, cfg, fixed_points, own, quick=league
-        )
+        here += place_singles(game, rest, edge_points, cfg, fixed_points, own, quick=league)
         for card in unfinished:
             # Troops a card still holds: another go, now the others are down.
             if not armybar.is_spent(game.refresh(), card, cfg.bar):
@@ -3795,22 +2439,13 @@ def attack(
                 deploy_card(game, card, edge_points, cfg, fixed_points)
         if spells and focus and acfg.star_spell_delay > 0 and not spells_held:
             # The troops are walking in: the spells go once they're at it, not ahead of them.
-            log.info(
-                "Spells: about %.0f s for the push to get going", acfg.star_spell_delay
-            )
+            log.info("Spells: about %.0f s for the push to get going", acfg.star_spell_delay)
             began = game.clock()
             _wait(game, cfg, acfg.star_spell_delay, SETTLE)
             spells_held = game.clock() - began
         cast_spells()
         # One more go for any hero that was refused, now on other points.
-        here += place_singles(
-            game,
-            [c for c in singles if c not in here],
-            edge_points,
-            cfg,
-            fixed_points,
-            own,
-        )
+        here += place_singles(game, [c for c in singles if c not in here], edge_points, cfg, fixed_points, own)
         here += walked
         note_heroes(game, here)
         singles_seen += len(singles)
@@ -3824,20 +2459,14 @@ def attack(
         if not scrolls or not scroll_bar(game, cfg):
             break
     if singles_seen:
-        log.info(
-            "Placed %d of %d hero/siege/Clan Castle card(s)", placed_total, singles_seen
-        )
-    landed = (
-        troops_out or placed_total or edge_points.seen_land or fixed_points.seen_land
-    )
+        log.info("Placed %d of %d hero/siege/Clan Castle card(s)", placed_total, singles_seen)
+    landed = troops_out or placed_total or edge_points.seen_land or fixed_points.seen_land
     if (troops_seen or singles_seen) and not landed:
         # Every card was given up on: plain taps, the fixed lines, a zoom-out, 4 points per hero.
         # (Only ever set here: the bot reads and clears it after the round, so a later battle in the
         # same round, ranked or war, doesn't wipe it.)
-        game.deploy_failed = (
-            f"No troop or hero went down: {troops_seen} troop card(s) and {singles_seen} "
-            "hero/siege/Clan Castle card(s) were refused after every retry"
-        )
+        game.deploy_failed = (f"No troop or hero went down: {troops_seen} troop card(s) and {singles_seen} "
+                              "hero/siege/Clan Castle card(s) were refused after every retry")
         log.warning("%s", game.deploy_failed)
     if over:
         placed = []
@@ -3853,30 +2482,17 @@ def attack(
         # seen; the spells of one role move together, keeping their gaps)
         for role in {s.role for s in game.later_spells if s.role in roles.WATCH_HEROES}:
             group = [s for s in game.later_spells if s.role == role]
-            shift = max(
-                0.0, game.clock() + roles.LATER[role] - min(s.due for s in group)
-            )
+            shift = max(0.0, game.clock() + roles.LATER[role] - min(s.due for s in group))
             for spell in group:
                 spell.due += shift
     if game.later_spells:
-        log.info(
-            "Later: %s",
-            ", ".join(
-                f"{s.role} in {s.due - game.clock():.0f} s"
-                if s.role != roles.REVIVE
-                else "revive once a hero falls"
-                for s in game.later_spells
-            ),
-        )
+        log.info("Later: %s", ", ".join(f"{s.role} in {s.due - game.clock():.0f} s" if s.role != roles.REVIVE
+                                        else "revive once a hero falls" for s in game.later_spells))
     if placed and acfg.hero_abilities:
         # Heroes: a second tap fires the ability.
         # (Their clocks leave out the spells' wait for the push: the heroes were out meanwhile.)
-        since = (
-            game.clock() - spells_held if led_at is None else led_at
-        )  # (heroes that led: from then)
-        game.abilities_waiting = (
-            True  # (a later spell found again doesn't scroll their cards away)
-        )
+        since = game.clock() - spells_held if led_at is None else led_at  # (heroes that led: from then)
+        game.abilities_waiting = True  # (a later spell found again doesn't scroll their cards away)
         try:
             if acfg.ability_health > 0:
                 fire_abilities_when_hurt(game, placed, cfg, since)
@@ -3885,24 +2501,15 @@ def attack(
         finally:
             game.abilities_waiting = False
         log.info("Activated %d hero ability(s)", len(placed))
-    place_reward_troops(
-        game, cfg
-    )  # (a popup during the deploy: its troop after the army)
+    place_reward_troops(game, cfg)  # (a popup during the deploy: its troop after the army)
     game.refresh()
-    speed_up(
-        game, cfg
-    )  # everything is down: troops, spells, heroes and siege (and their abilities)
+    speed_up(game, cfg)  # everything is down: troops, spells, heroes and siege (and their abilities)
     try:
-        taken = finish_battle(
-            game, cfg, target, room, for_stars, league, dark=dark, war_map=war_map
-        )
+        taken = finish_battle(game, cfg, target, room, for_stars, league, dark=dark, war_map=war_map)
         commander.finish(game, cfg, mode, head, last_result, taken)
         return taken
     finally:
-        game.bar_shift, game.bar_top = (
-            (),
-            None,
-        )  # (the village's buttons are where they are)
+        game.bar_shift, game.bar_top = (), None  # (the village's buttons are where they are)
         game.during_wait = None
 
 
@@ -3914,7 +2521,6 @@ REWARD_USED_LOOK = 3.0  # s after a reward card's use to see it used up
 def _reward_watch(game: Game, cfg: Config) -> Callable[[], None]:
     """A look for a reward popup, made while the battle waits (``Game.wait``):
     one showing is taken at once. The screen the wait began with is kept."""
-
     def look() -> None:
         if getattr(game, "in_reward", False):
             return  # (a wait inside the pick itself)
@@ -3930,7 +2536,6 @@ def _reward_watch(game: Game, cfg: Config) -> Callable[[], None]:
         finally:
             game.in_reward = False
             game.screen, game.raw, game._has = saved
-
     return look
 
 
@@ -3942,21 +2547,15 @@ def took_reward(game: Game, cfg: Config, prior: np.ndarray | None = None) -> boo
     if not pick_reward(game):
         _keep_look(game)
         return False
-    before = (
-        _bar_before(game, cfg) or _bar_on(game, cfg, popup) or _bar_on(game, cfg, prior)
-    )
+    before = _bar_before(game, cfg) or _bar_on(game, cfg, popup) or _bar_on(game, cfg, prior)
     game.bar_looks = ()
     if getattr(game, "reward_picked", False):
         follow_bar(game, cfg, before)
-        place_reward_troops(
-            game, cfg
-        )  # (at once: not after the army, by which time the battle has moved on)
+        place_reward_troops(game, cfg)  # (at once: not after the army, by which time the battle has moved on)
     return True
 
 
-def follow_bar(
-    game: Game, cfg: Config, before: list[tuple[Card, bool]] | None = None
-) -> None:
+def follow_bar(game: Game, cfg: Config, before: list[tuple[Card, bool]] | None = None) -> None:
     """After a pick: a troop or spell card the reward brought slides into the bar
     (at its left for a troop; a spell may go among the spells) and pushes the cards
     right of it along. From then on those cards (spells, heroes, troops left) are
@@ -3995,9 +2594,7 @@ def check_late_reward(game: Game, cfg: Config) -> None:
         return
     game.reward_pending = None
     if new is None:
-        log.info(
-            "Reward popup: no card came into the bar (the reward wasn't a troop or spell)"
-        )
+        log.info("Reward popup: no card came into the bar (the reward wasn't a troop or spell)")
         game.reward_picked = False
         return
     _card_came_in(game, before, after, new)
@@ -4013,14 +2610,9 @@ def place_reward_troops(game: Game, cfg: Config) -> int:
     game.reward_picked = False
     waiting, game.reward_cards = getattr(game, "reward_cards", []), []
     points = getattr(game, "reward_points", None)
-    if (
-        not waiting or points is None or game.find(T.RETURN_HOME)
-    ):  # (the battle over: nothing to use)
+    if not waiting or points is None or game.find(T.RETURN_HOME):  # (the battle over: nothing to use)
         return 0
-    shift, game.bar_shift = (
-        game.bar_shift,
-        (),
-    )  # (the bar as it is: taps where the cards really are)
+    shift, game.bar_shift = game.bar_shift, ()  # (the bar as it is: taps where the cards really are)
     used = 0
     try:
         for left, kind, since in waiting:
@@ -4031,16 +2623,8 @@ def place_reward_troops(game: Game, cfg: Config) -> int:
             card, until = None, game.clock() + REWARD_BAR_WAIT
             while card is None:
                 bar = armybar.find_cards(game.refresh(), cfg.bar)
-                card = next(
-                    (
-                        c
-                        for c in bar
-                        if c.kind in ("troop", "spell")
-                        and abs(c.left - x) <= CARD_MOVED * 2
-                        and not armybar.is_spent(game.screen, c, cfg.bar)
-                    ),
-                    None,
-                )
+                card = next((c for c in bar if c.kind in ("troop", "spell") and abs(c.left - x) <= CARD_MOVED * 2
+                             and not armybar.is_spent(game.screen, c, cfg.bar)), None)
                 if card is None and game.clock() < until:
                     game.wait(0.4, exact=True)
                 elif card is None:
@@ -4052,44 +2636,24 @@ def place_reward_troops(game: Game, cfg: Config) -> int:
                 continue
             spot = getattr(game, "spell_spot", None)
             if kind == "spell" and spot is not None:
-                log.info(
-                    "Reward popup: casting the spell card at x=%d on %s",
-                    card.left,
-                    spot,
-                )
+                log.info("Reward popup: casting the spell card at x=%d on %s", card.left, spot)
                 cast_together(game, card, spot, None, cfg)
             elif kind == "troop":
                 log.info("Reward popup: placing the troop card at x=%d", card.left)
                 deploy_card(game, card, points, cfg)
             else:
-                log.info(
-                    "Reward popup: a %s card at x=%d left as it is", kind, card.left
-                )
+                log.info("Reward popup: a %s card at x=%d left as it is", kind, card.left)
                 continue
             used += 1
             game.reward_used_at = game.clock()
             until, left_over = game.clock() + REWARD_USED_LOOK, True
-            while (
-                left_over and game.clock() < until
-            ):  # (a held finger's troops still streaming out)
+            while left_over and game.clock() < until:  # (a held finger's troops still streaming out)
                 game.wait(0.5, exact=True)
-                after = next(
-                    (
-                        c
-                        for c in armybar.find_cards(game.refresh(), cfg.bar)
-                        if abs(c.left - card.left) <= CARD_MOVED * 2
-                    ),
-                    None,
-                )
-                left_over = after is not None and not armybar.is_spent(
-                    game.screen, after, cfg.bar
-                )
-            log.info(
-                "Reward popup: the %s card at x=%d %s",
-                kind,
-                card.left,
-                "still has units after its use" if left_over else "is used up",
-            )
+                after = next((c for c in armybar.find_cards(game.refresh(), cfg.bar)
+                              if abs(c.left - card.left) <= CARD_MOVED * 2), None)
+                left_over = after is not None and not armybar.is_spent(game.screen, after, cfg.bar)
+            log.info("Reward popup: the %s card at x=%d %s", kind, card.left,
+                     "still has units after its use" if left_over else "is used up")
         return used
     finally:
         game.bar_shift = shift
@@ -4100,16 +2664,12 @@ ABILITY_CHECK = 0.5  # seconds between looks at the heroes' health
 SPELL_BEAT = 0.8  # human-like: about this long between the heroes and the spells
 
 
-def fire_abilities_on_time(
-    game: Game, cards: list[Card], cfg: Config, since: float | None = None
-) -> None:
+def fire_abilities_on_time(game: Game, cards: list[Card], cfg: Config, since: float | None = None) -> None:
     """Fire each ability ``hero_ability_delay`` after the heroes landed:
     all together, or, human-like, each at its own time around it.
     ``since``: when the clock started (now, if not given)."""
     acfg = cfg.attack
-    times = human.ability_times(
-        game.rng, len(cards), acfg.hero_ability_delay, _rhythm(cfg)
-    )
+    times = human.ability_times(game.rng, len(cards), acfg.hero_ability_delay, _rhythm(cfg))
     start = game.clock() if since is None else since
     for card, at in zip(human.order(game.rng, cards, _rhythm(cfg)), times):
         cast_due(game, cfg)
@@ -4121,9 +2681,7 @@ def fire_abilities_on_time(
         game.wait(0.2)
 
 
-def fire_abilities_when_hurt(
-    game: Game, cards: list[Card], cfg: Config, since: float | None = None
-) -> None:
+def fire_abilities_when_hurt(game: Game, cards: list[Card], cfg: Config, since: float | None = None) -> None:
     """Watch each placed hero's health bar and fire its ability once it drops
     to ``ability_health``, or when its bar disappears (about to fall), or at
     ``ability_max_wait`` at the latest (counted from ``since``, or now).
@@ -4141,21 +2699,14 @@ def fire_abilities_when_hurt(
     start = game.clock() if since is None else since
     # "At the latest" stays the latest: a hero's own deadline is a little
     # before it, never after.
-    deadline = {
-        card: start
-        + acfg.ability_max_wait * (game.rng.uniform(0.85, 1.0) if on else 1.0)
-        for card in cards
-    }
+    deadline = {card: start + acfg.ability_max_wait * (game.rng.uniform(0.85, 1.0) if on else 1.0)
+                for card in cards}
     while waiting:
         screen = game.refresh()
-        if took_reward(game, cfg) and game.clock() < max(
-            deadline[card] for card in waiting
-        ):
+        if took_reward(game, cfg) and game.clock() < max(deadline[card] for card in waiting):
             continue  # (a popup that stays: the abilities still go at their latest)
         cast_due(game, cfg)
-        ability_again(
-            game, cfg
-        )  # (one fired early may be ready again before the rest go)
+        ability_again(game, cfg)  # (one fired early may be ready again before the rest go)
         now = game.clock()
         for card in list(waiting):
             health = armybar.hero_health(screen, card)
@@ -4163,11 +2714,7 @@ def fire_abilities_when_hurt(
             if health is not None:
                 seen.add(id(card))
             gone = health is None and id(card) in seen
-            unread = (
-                health is None
-                and id(card) not in seen
-                and now - start >= acfg.hero_ability_delay
-            )
+            unread = health is None and id(card) not in seen and now - start >= acfg.hero_ability_delay
             if late or gone or unread or (health is not None and health <= limit[card]):
                 if on and not late and health is not None:
                     game.wait(human.reaction(game.rng), exact=True)  # seen, then tapped
@@ -4175,16 +2722,8 @@ def fire_abilities_when_hurt(
                 watch_ability(game, card)
                 game.wait(0.15)
                 waiting.remove(card)
-                log.info(
-                    "Ability at x=%d: %s",
-                    card.left,
-                    "time's up"
-                    if late
-                    else "health gone"
-                    if gone
-                    else "no bar seen, on the timer"
-                    if unread
-                    else f"health {health:.0%}",
-                )
+                log.info("Ability at x=%d: %s", card.left, "time's up" if late else
+                         "health gone" if gone else "no bar seen, on the timer" if unread
+                         else f"health {health:.0%}")
         if waiting:
             game.wait(ABILITY_CHECK)
