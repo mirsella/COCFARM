@@ -1,4 +1,4 @@
-"""Builder base collecting with what it remembers between passes: fewer
+"""The builder base's views with what's remembered between passes: fewer
 looks, drags and screenshots, and the same (or better) taps."""
 
 import random
@@ -83,38 +83,23 @@ def _game(real_vision, world):
                 rng=random.Random(0))
 
 
-def test_both_bases_are_emptied_in_few_looks_and_later_passes_drag_less(real_vision):
-    frame = normalize(fixture("bb_clock_ready.png"))
-    world = World(frame, TAGS)
-    game = _game(real_vision, world)
-    assert sorted(builder.collect_resources(game, restore=False)) == ["elixir", "gold"]
-    assert world.left() == [] and "miss" not in world.events
-    first = (world.shots, world.swipes)
-    # Two drags to the second base, one more to see the camera stop; left
-    # there (what comes next goes by the Build list and the Battle button).
-    assert first[1] == 3
-    assert (world.ox, world.oy) != (OFF, OFF) and builder.memory(game).on_second
-    # No battle since: the next round starts back on the first base, by the drags remembered.
-    world.swipes = 0
-    builder.back_to_first_base(game)
-    assert world.swipes == 2 and (world.ox, world.oy) == (OFF, OFF)
-    # Next pass (refilled): the drags it took are remembered.
-    world.__init__(frame, TAGS)
-    builder.collect_resources(game, restore=False)
-    assert world.left() == [] and "miss" not in world.events
-    assert world.swipes == 2 and world.shots < first[0]
+def test_the_first_base_is_emptied_and_the_second_isnt_visited(real_vision):
+    world = World(normalize(fixture("bb_clock_ready.png")), TAGS)
+    assert sorted(builder.collect_resources(_game(real_vision, world))) == ["elixir", "gold"]
+    assert world.left() == ["elixir", "gold"] and "miss" not in world.events  # (the second base's own)
+    assert world.swipes == 0
 
 
 def test_a_remembered_drag_count_that_falls_short_drags_on(real_vision):
-    frame = normalize(fixture("bb_clock_ready.png"))
-    world = World(frame, TAGS)
+    noise = np.random.default_rng(0).integers(0, 256, (23, 30, 3), np.uint8)
+    world = World(cv2.resize(noise, (1177, 920), interpolation=cv2.INTER_NEAREST), [])
     game = _game(real_vision, world)
-    builder.collect_resources(game, restore=False)
+    builder._to_second_base(game)
+    assert (world.ox, world.oy) == (0, 0) and builder.memory(game).second_drags == 2
     builder.memory(game).second_drags = 1  # out of date
-    world.__init__(frame, TAGS)
-    builder.collect_resources(game, restore=False)
-    assert world.left() == []
-    assert builder.memory(game).second_drags == 2
+    world.ox = world.oy = OFF
+    builder._to_second_base(game)
+    assert (world.ox, world.oy) == (0, 0) and builder.memory(game).second_drags == 2
 
 
 def test_one_bubble_seen_by_two_pictures_is_tapped_once(real_vision):

@@ -432,6 +432,32 @@ def test_auto_farms_home_when_there_is_no_boat(tmp_path, monkeypatch):
         bot.builder_cycle()
 
 
+def test_a_boat_a_popup_hid_is_looked_for_again(tmp_path, monkeypatch):
+    """26 Dec: an event chest's popup opened over the village, and the Builder Base wasn't played again that run."""
+    from farmbot import screens
+    from farmbot.tasks import builder
+
+    bot, cfg = _bot(tmp_path, None)
+    cfg.bot.read_village = False
+    cfg.bot.mode, cfg.bot.auto_first = "auto", "builder"
+    popup, sailed = [], []
+    monkeypatch.setattr(screens, "settle", lambda game: popup.clear() or screens.Screen.HOME)
+
+    def sail(game):
+        if popup:
+            raise builder.BuilderError("boat to the builder base not visible; is the home village showing?")
+        sailed.append(1)
+
+    monkeypatch.setattr(builder, "go_to_builder_base", sail)
+    bot.game.refresh = lambda: None
+    monkeypatch.setattr(Bot, "check_account", lambda self: True)  # (there: the round itself isn't played here)
+    monkeypatch.setattr(Bot, "cycle", lambda self: False)
+    centred = iter([lambda: popup.append(1), lambda: None])
+    monkeypatch.setattr(Bot, "_centred", lambda self, zoom=False: next(centred)())
+    bot.builder_cycle()
+    assert sailed == [1] and not bot._no_boat
+
+
 def test_a_new_building_has_the_village_read_again_the_same_day(tmp_path, monkeypatch):
     # Read this morning without a Laboratory; the upgrades then built one:
     # research is unlocked next round, not tomorrow.

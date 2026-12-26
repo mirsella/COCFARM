@@ -42,7 +42,6 @@ def test_only_what_is_switched_on_is_paid_for(tmp_path, upgrades, walls):
     with patch("farmbot.bot.screens.settle", return_value=start), \
          patch("farmbot.bot.screens.identify", return_value=start), \
          patch.object(builder, "go_to_builder_base"), \
-         patch.object(builder, "back_to_first_base"), \
          patch("farmbot.bot.village.clear_popups"), \
          patch("farmbot.bot.export.copy_village"), \
          patch.object(upgrade, "upgrade_builder_base", return_value=0) as paid_upgrades, \

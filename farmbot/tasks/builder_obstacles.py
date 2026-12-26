@@ -285,7 +285,6 @@ def remove_obstacles(game: Game, read_bank: Callable[[], Loot | None], keep: dic
     removed += _clear(game, SECOND_BASE, read_bank, keep, checkpoint, second)
     removed += _clear(game, SECOND_BASE, read_bank, keep, checkpoint, look)
     builder._to_first_base(game)
-    builder.memory(game).on_second = False
     if removed:
         log.info("Builder base: %d obstacle%s removed", removed, "" if removed == 1 else "s")
     return removed
