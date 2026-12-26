@@ -1033,14 +1033,16 @@ ARMY_FRESH = 2 * 60 * 60  # s an army reading is kept
 
 
 def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None = None, full: Collection[str] = (),
-         per_battle: dict | None = None, home: bool = True, ended: Callable[[], None] | None = None) -> Visit:
+         per_battle: dict | None = None, home: bool = True, ended: Callable[[], None] | None = None,
+         left: bool = False) -> Visit:
     """Look at the board (the home village showing) and start the best
     challenge the farm can do; with none, trade one in (``cfg.trade_in``).
     ``builder``, ``home``: that village's battles count (it's farmed).
     ``full``: the storages full or close to it: loot challenges for them
     are skipped (and one going is traded in, ``cfg.trade_in``).
     ``ended``: called from the village once the challenge that was going is
-    found over, before the next is chosen (the player's own army put back)."""
+    found over, before the next is chosen (the player's own army put back).
+    ``left``: the one going gets no more battles: traded in (``cfg.trade_in``)."""
     visit = Visit()
     _scroll.update(page=0, swipe=None)
     if not ready(game):
@@ -1084,12 +1086,12 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
                 return visit
             done = read_progress(game) if going(game) else None
         if going(game):
-            return _while_going(game, cfg, memory, done, score, full)
+            return _while_going(game, cfg, memory, done, score, full, left)
         if memory is not None and memory.going is not None and not game.find_all(T.CG_MEDAL):
             # The others are still grey: it's going on, only its stopwatch wasn't found.
             log.info("Clan Games: no other challenge can be started: %r is taken to be going still", memory.going[0])
             _keep_board(game)
-            return _while_going(game, cfg, memory, None, score, full)
+            return _while_going(game, cfg, memory, None, score, full, left)
         if memory is not None and memory.going is not None:
             memory.new_going(None)  # it's over: its points may still be flying to the score
             finished = True
@@ -1118,8 +1120,9 @@ def _keep_board(game: Game) -> None:
 
 
 def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] | None,
-                 score: tuple[int, int] | None, full) -> Visit:
-    """A challenge is going: kept on, or traded in when it's stuck or its storage is full."""
+                 score: tuple[int, int] | None, full, left: bool = False) -> Visit:
+    """A challenge is going: kept on, or traded in when it's stuck, its storage is full or its
+    village isn't farmed any more (``left``)."""
     kept = memory.going if memory is not None and memory.sure else None
     what = kept or read_going(game)
     if memory is not None:
@@ -1137,13 +1140,13 @@ def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] |
     if memory is not None and memory.unread and memory.idle < stuck:
         log.info("Clan Games: %r: no note in %d battles, but how far it is doesn't read: kept until %d",
                  name or "?", memory.idle, stuck)
-    if stuck and memory is not None and memory.idle >= stuck and cfg.trade_in:
+    if cfg.trade_in and memory is not None and (left or stuck and memory.idle >= stuck):
+        why = "its village is done for now" if left else f"no progress in {memory.idle} of its battles"
         if trash_going(game):
-            log.info("Clan Games: traded in %r: no progress in %d of its battles", name or "the challenge",
-                     memory.idle)
+            log.info("Clan Games: traded in %r: %s", name or "the challenge", why)
             memory.new_going(None)
             return Visit(traded=True, wait=TRASH_WAIT)
-        log.info("Clan Games: couldn't trade in %r (no progress in %d battles)", name or "?", memory.idle)
+        log.info("Clan Games: couldn't trade in %r (%s)", name or "?", why)
     if kind == "loot" and name and _filled(name, "", full):
         if not cfg.trade_in:
             log.info("Clan Games: %r is going, but its storage is (nearly) full", name)

@@ -1297,12 +1297,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         """Whether ``village`` is done: the ``wanted`` storages are full (any one, with
         ``bot.stop_when_any``) and, with ``bot.finish_star_bonus``, its day's Star Bonus is earned.
         With ``past_full`` it's never done, but that mode "auto" goes on to the other village once
-        this one's Star Bonus is earned and no Clan Games challenge is going in it, and stays there.
-        ``games`` False: whatever challenge is going."""
+        this one's Star Bonus is earned, and stays there. It isn't done either while a Clan Games
+        challenge is fought for in it, with ``past_full`` or extra battles for the games (unless ``games`` is off)."""
         cfg = self.config
+        if games and (self._for_games(village) or self.past_full and self._games_here(village)):
+            return False
         if self.past_full:
-            if games and self._games_here(village):
-                return False
             if cfg.bot.mode != "auto" or self.full_villages - {village} or (
                     village == "home" and (self._no_boat or "builder_base" in self.locked()
                                            or self._extra_off("builder"))):
@@ -1354,7 +1354,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         """What the home storages that count (``wanted``, or all whose size
         is known) can still take: the battle ends once that's taken (None: it doesn't)."""
         maxes = self._storage_sizes("home")
-        if self.past_full or not self.config.attack.end_when_full or before is None or not maxes:
+        if (self.past_full or self._for_games("home") or not self.config.attack.end_when_full
+                or before is None or not maxes):
             return None
         kinds = [k for k in (wanted or maxes) if k in maxes]
         return {k: max(round(maxes[k] * search.FULL_AMOUNT) - getattr(before, k), 0) for k in kinds} or None
@@ -2413,6 +2414,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if self._games_building():
             return "builder"  # a Clan Games Builder Base challenge going
         village = (self.auto_village or self.config.bot.auto_first) if mode == "auto" else mode
+        if mode == "auto" and self._for_games("home"):
+            village = "home"  # a home one, its storages full or not
         if self._wake_visit and mode != "home" and self._wake_on():
             village = self._wake_visit  # (Close between upgrades: to read the village data, or for loot)
         if village == "builder" and self._not_yet("builder_base", "the Builder Base (farming the home village)"):
@@ -2433,9 +2436,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._mend_pinch()
         if self._check_account_first():
             return self.cycle()  # with that account's settings
+        if self.playing() == "builder" and self._games_look_due():
+            self._extra(self._games_look)  # (it may start a challenge for the home village)
         if self.playing() == "builder":
-            if self._games_look_due():
-                self._extra(self._games_look)
             return self.builder_cycle()
         where = screens.settle(self.game)  # deal with chests, rewards, results, popups...
         if where in (screens.Screen.HOME, screens.Screen.BUILDER) and self.check_account():
@@ -2488,7 +2491,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             return self._stop_storage_full(wanted)
         if self.resting_full:
             self.resting_full = False
-            log.info("Room in the storages again: attacking again")
+            log.info("Attacking again")
         reached = [] if waiting or self.past_full else targets_reached(cfg.bot, before)
         if reached:
             self._no_battle()
@@ -2583,7 +2586,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             return False
         if self._switch_when_full():
             return False
-        if cfg.bot.keep_on_when_full:
+        if cfg.bot.keep_on_when_full or self._games_waiting():
             self.rest_full(", ".join(wanted))
             return False
         self.storage_full = True
@@ -2849,14 +2852,16 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         return True
 
     def rest_full(self, what: str) -> None:
-        """bot.keep_on_when_full: the storages are full (``what``), so no
-        attacks; donating, collecting and upgrades go on. Said once."""
+        """bot.keep_on_when_full, or the next Clan Games challenge can't start
+        yet: the storages are full (``what``), so no attacks; donating,
+        collecting and upgrades go on. Said once."""
         if self.resting_full:
             return
         self.resting_full = True
         log.info("Storage full (%s): not attacking; donating, collecting and upgrades go on", what)
+        again = "with the next Clan Games challenge" if self._games_waiting() else "once there's room"
         self.notifier.send("Storage full", f"Storage full ({what}): the bot stopped attacking and goes on "
-                           "donating, collecting and upgrading. It attacks again once there's room.",
+                           f"donating, collecting and upgrading. It attacks again {again}.",
                            "on_storage_full", "good", attacks=self.attacks, loot=self.gained,
                            fields=self.session_fields())
         self.status(f"Storage full ({what}): not attacking, the rest goes on")

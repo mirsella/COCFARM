@@ -662,7 +662,8 @@ class ClanGamesConfig:
     # battles aren't ended early over loot (as for the Star Bonus).
     fight_on: bool = True
     # Battles may be fought for a challenge alone (a Builder Base one is
-    # sailed over for in any mode, its storages full or not). Off: challenges
+    # sailed over for in any mode, its storages full or not; on a phone, a
+    # home one is fought for with full storages too). Off: challenges
     # ride along with the battles farmed anyway, and none is started for a
     # village that's done.
     extra_battles: bool = True

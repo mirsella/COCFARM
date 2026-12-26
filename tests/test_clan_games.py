@@ -1172,6 +1172,81 @@ def test_told_to_continue_full_storages_dont_stop_it(make_game, monkeypatch):
     assert not bot._farmed("builder", both, loot)
 
 
+def test_extra_battles_for_the_games_are_fought_with_full_storages(make_game, monkeypatch):
+    """26 Dec: a run stopped for full storages with a challenge at 4 of 5."""
+    bot, loot, _, _ = _riding_bot(make_game, monkeypatch, (1000, 1000))
+    both, cfg = ["gold", "elixir"], bot.config
+    cfg.clan_games.extra_battles, cfg.device.mode = True, "phone"
+    bot._games_going, bot.auto_village = ("Elixir Pump Elimination", "destroy"), "builder"
+
+    def fought_for():
+        assert (bot.playing() == "home") == (not bot._farmed("home", both, loot)) == (bot._room(loot, both) is None)
+        return bot.playing() == "home"
+
+    assert fought_for() and bot._farmed("builder", both, loot) and bot._farmed("home", both, loot, games=False)
+    cfg.device.mode = "bluestacks"  # (no switch for it there)
+    assert not fought_for()
+    cfg.device.mode, bot._games_memory.idle = "phone", 12  # it gets nowhere, and couldn't be traded in
+    assert not fought_for()
+    bot._games_memory.idle, cfg.search.maintain_only = 0, True  # no battles in the home village
+    assert not fought_for()
+    cfg.search.maintain_only, bot._games_going = False, None  # its goal reached, or none it can do
+    assert not fought_for()
+    bot._games_going, bot._games_quiet = ("Gem Heist", "builder"), 5  # the look at the board falls due meanwhile
+    assert not bot._farmed("builder", both, loot)
+
+
+@pytest.mark.parametrize("mode", ["auto", "home"])
+def test_full_storages_dont_end_the_run_before_the_next_challenge_can_start(make_game, monkeypatch, mode):
+    bot, _, _, clock = _riding_bot(make_game, monkeypatch, (1000, 1000))
+    bot.config.device.mode, bot.config.bot.mode = "phone", mode
+    bot.full_villages, bot.auto_village, bot._games_kept = {"builder"}, "home", True
+    visits = [clan_games.Visit(traded=True, wait=clan_games.TRASH_WAIT), clan_games.Visit()]
+
+    def play(*a, **_):
+        clock["now"] += timedelta(seconds=75)  # (the board is read before the trade-in)
+        return visits.pop(0)
+
+    monkeypatch.setattr(clan_games, "play", play)
+    bot._clan_games()
+    bot.config.clan_games.extra_battles = True
+    clock["now"] += timedelta(minutes=10)
+    bot._clan_games()
+    assert len(visits) == 1  # the next can't start yet
+    clock["now"] += timedelta(seconds=40)  # it can by now, but the look comes next round
+    bot._stop_storage_full(["gold"])
+    assert bot.resting_full and not bot.storage_full
+    bot._clan_games()  # it starts none
+    bot._stop_storage_full(["gold"])
+    assert bot.storage_full
+
+
+def test_a_home_challenge_started_from_the_builder_base_is_fought_for_at_home(make_game, monkeypatch):
+    """Sailing back to a full Builder Base first would end the run, the home village being full too."""
+    bot, _, _, _ = _riding_bot(make_game, monkeypatch, (1000, 1000))
+    bot.config.clan_games.extra_battles, bot.auto_village = True, "builder"
+    bot.config.device.mode = "phone"
+    bot.full_villages.add("home")
+    looks = []
+
+    def look():
+        looks.append(1)
+        bot._games_going, bot._games_after = ("Star Collector", "stars"), datetime(2026, 11, 24)
+
+    def settle(game):
+        raise LookupError("a round in the home village")
+
+    monkeypatch.setattr(bot, "_games_look", look)
+    monkeypatch.setattr(bot, "ensure_game_running", lambda: None)
+    monkeypatch.setattr(bot, "builder_cycle", lambda: "builder")
+    monkeypatch.setattr("farmbot.bot.screens.settle", settle)
+    with pytest.raises(LookupError):
+        bot.cycle()
+    assert looks == [1]
+    bot._games_going = ("Gem Heist", "builder")
+    assert bot.cycle() == "builder" and looks == [1]
+
+
 def test_told_to_continue_a_village_isnt_left_before_its_challenge_is_done(make_game, monkeypatch):
     """24 Dec: a Builder Base challenge was started, sailed over for, and left at once, its Star Bonus earned."""
     bot, loot, _, _ = _riding_bot(make_game, monkeypatch, (1000, 1000))
@@ -1219,6 +1294,34 @@ def test_no_builder_battles_for_a_challenge_once_that_village_is_done(make_game,
     assert not bot._games_building()
     bot.config.clan_games.extra_battles = True
     assert bot._games_building()
+
+
+def test_a_challenge_for_a_village_thats_done_is_traded_in_after_a_few_battles_in_the_other(make_game, monkeypatch):
+    """26 Dec: one started for a Builder Base that turned out full stayed on, with only home battles after it."""
+    trashed = []
+    monkeypatch.setattr(clan_games, "ready", lambda game: True)
+    monkeypatch.setattr(clan_games, "open_board", lambda game: True)
+    monkeypatch.setattr(clan_games, "close_board", lambda game: None)
+    monkeypatch.setattr(clan_games, "read_score", lambda game: (7800, 10000))
+    monkeypatch.setattr(clan_games, "read_progress", lambda game: (1, 4))
+    monkeypatch.setattr(clan_games, "going", lambda game: True)
+    monkeypatch.setattr(clan_games, "trash_going", lambda game: trashed.append(1) or True)
+    bot, _, _, _ = _riding_bot(make_game, monkeypatch, (0, 0))
+    monkeypatch.setattr(bot.game, "find_all", lambda *a, **_: [])
+    memory = bot._games_memory
+    bot._games_kept = True
+
+    def look(done, extra=False, quiet=5):
+        memory.going = bot._games_going = ("Gem Heist", "builder")
+        memory.sure, bot._games_after = True, datetime(2026, 11, 23, 13, 0)
+        bot.full_villages, bot._games_quiet = set(done), quiet
+        bot.config.clan_games.extra_battles = extra
+        bot._clan_games()
+        return len(trashed)
+
+    assert look([]) == look(["home"]) == look(["builder"], extra=True) == look(["builder"], quiet=4) == 0
+    assert look(["home", "builder"]) == 0  # the run ends: the next one may go on with it
+    assert look(["builder"]) == 1 and bot._games_going is None
 
 
 def _told_board(monkeypatch, *told):

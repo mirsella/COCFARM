@@ -4,7 +4,7 @@ note after each battle."""
 from __future__ import annotations
 
 import logging
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from farmbot import army, armydata, gamedata, screens, townhall
@@ -15,6 +15,7 @@ from farmbot.tasks.village import _keep_screen
 log = logging.getLogger("farmbot.bot")  # (its lines keep the name they had in bot.py)
 
 GAMES_QUIET = 5  # battles fought on for a challenge with no note after them: the board is looked at
+GAMES_IDLE = 12  # ...its own ones: no more are fought for it (trading it in, tried before that, is off or failed)
 OWN_ARMY_TRIES = 3  # times the player's own army is put back, if it fails, until another challenge ends
 NOTE_SCREENS = Path("screens/notes")  # the last few challenge notes that didn't read, for a look later
 
@@ -23,6 +24,7 @@ class ClanGamesMixin:
     """Clan Games (a part of :class:`farmbot.bot.Bot`)."""
 
     _own_army_tries = 0
+    _games_next: datetime | None = None  # one was traded in: until when the next is waited for
 
     def _games_on(self) -> bool:
         """The Clan Games are running."""
@@ -38,22 +40,32 @@ class ClanGamesMixin:
     def _games_building(self) -> bool:
         """A Clan Games Builder Base challenge going: builder base battles
         are fought for it (whatever the mode), until the board is due a look."""
-        cfg = self.config.clan_games
-        if not (cfg.enabled and self._games_going and self._games_going[1] == "builder"):
+        if not self._games_here("builder") or self._no_boat or "builder_base" in self.locked():
             return False
-        if self._no_boat or "builder_base" in self.locked():
+        if not self.config.clan_games.extra_battles and not self._still_farmed("builder"):
             return False
-        if not cfg.extra_battles and not self._still_farmed("builder"):
-            return False
-        if (self._games_after is None or self._now() >= self._games_after or self._games_quiet >= GAMES_QUIET
-                or self._games_stuck()):
-            return False  # (the look is made at home)
-        return self._games_on()
+        return not (self._games_after is None or self._now() >= self._games_after or self._games_quiet >= GAMES_QUIET
+                    or self._games_stuck())  # (the look is made at home)
 
     def _games_here(self, village: str) -> bool:
         """A Clan Games challenge going that this village's battles go on with."""
-        return bool(self.config.clan_games.enabled and self._games_going and self._games_going[1]
-                    and (self._games_going[1] == "builder") == (village == "builder") and self._games_on())
+        if not (self.config.clan_games.enabled and self._games_going and self._games_going[1]):
+            return False
+        if (self._games_going[1] == "builder") != (village == "builder") or self._games_memory.idle >= GAMES_IDLE:
+            return False
+        return self._games_on() and not (village == "home" and self.config.search.maintain_only)
+
+    def _for_games(self, village: str) -> bool:
+        """Extra battles are fought in this village for the challenge going, its storages full or not
+        (in the home village on a phone only: its controls have the switch)."""
+        return (self.config.clan_games.extra_battles and self._games_here(village)
+                and (village == "builder" or self.config.device.mode == "phone"))
+
+    def _games_waiting(self) -> bool:
+        """One was just traded in, with extra battles for them (on a phone, likewise): full storages
+        don't end the run before the next can start."""
+        return (self.config.clan_games.extra_battles and self.config.device.mode == "phone"
+                and self._games_next is not None and self._now() < self._games_next)
 
     def _still_farmed(self, where: str) -> bool:
         """Whether battles are fought in this village whatever the Clan Games."""
@@ -151,12 +163,21 @@ class ClanGamesMixin:
         return {k: v / home for k, v in (("gold", g.gold), ("elixir", g.elixir), ("dark", g.dark)) if v > 0}
 
     def _games_stuck(self) -> bool:
-        """The challenge going made no progress in its last few battles: the
-        board is looked at, to trade it in ("Trash a stuck challenge after")."""
+        """The challenge going made no progress in its last few battles ("Trash a stuck
+        challenge after"), or gets no more of them: the board is looked at, to trade it in."""
         cfg = self.config.clan_games
         stuck = clan_games.stuck_after(cfg, self._games_memory)
-        return bool(cfg.enabled and cfg.trade_in and stuck and self._games_going
-                    and self._games_memory.idle >= stuck)
+        return bool(cfg.enabled and cfg.trade_in and self._games_going
+                    and (self._games_left() or stuck and self._games_memory.idle >= stuck))
+
+    def _games_left(self) -> bool:
+        """The challenge going is for a village that's done, with no extra battles for the games:
+        the other's battles since the last look did nothing for it. (With both done it's kept: the
+        next run may go on with it.)"""
+        if self.config.clan_games.extra_battles or not (self._games_going and self._games_going[1]):
+            return False
+        its, other = ("builder", "home") if self._games_going[1] == "builder" else ("home", "builder")
+        return self._games_quiet >= GAMES_QUIET and self._still_farmed(other) and not self._still_farmed(its)
 
     def _fight_for_games(self) -> bool:
         """This home battle is fought to its end for the Clan Games challenge going."""
@@ -216,14 +237,17 @@ class ClanGamesMixin:
                 if (slug := name.lower().replace(" ", "_")) in clan_games.HOME_HEROES and i in export.levels}
             try:
                 visit = clan_games.play(self.game, cfg, builder_too, self._games_memory, self._nearly_full(),
-                                        self._loot_per_battle(), home=home_too, ended=self._own_army)
+                                        self._loot_per_battle(), home=home_too, ended=self._own_army,
+                                        left=self._games_left())
             finally:  # (kept even when stopped during the look)
                 if self._games_memory.ended:
                     self._challenge_over()
                 self._games_memory.save(kept, ends)
             self._own_army()  # (one trashed, or the last one)
-            self._games_after = min(now + timedelta(seconds=visit.wait), ends)
+            self._games_after = min(self._now() + timedelta(seconds=visit.wait), ends)  # (the look took a while)
             self._games_choose = visit.going or bool(visit.started)
+            # (Some minutes more: that look comes first, whatever else the round does.)
+            self._games_next = self._games_after + timedelta(minutes=5) if visit.traded else None
             if visit.capped and not self._games_goal_said:
                 self._games_goal_said = True
                 self.notifier.send("Clan Games", "Your Clan Games score reached its goal: no more challenges are "
