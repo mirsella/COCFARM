@@ -70,7 +70,6 @@ class OrdinaryCards(unittest.TestCase):
                     with patch('farmbot.bot.screens.settle', return_value=start), \
                          patch('farmbot.bot.screens.identify', return_value=start), \
                          patch.object(builder, 'go_to_builder_base'), \
-                         patch.object(builder, 'back_to_first_base'), \
                          patch('farmbot.bot.village.clear_popups'), \
                          patch('farmbot.bot.export.copy_village') as copy_export, \
                          patch.object(builder, 'attack', side_effect=AtAttack) as attack:

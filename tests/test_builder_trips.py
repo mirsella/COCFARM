@@ -1,5 +1,5 @@
 """Trips the builder base round saves: the Build list with nothing free,
-heroes with nothing to upgrade, the second base with nothing to collect."""
+heroes with nothing to upgrade."""
 
 from types import SimpleNamespace
 
@@ -70,23 +70,6 @@ class _Base:
         return np.zeros((4, 4, 3), np.uint8)
 
 
-def test_an_empty_second_base_rests_a_while(monkeypatch):
-    game = _Base()
-    second = iter([[], ["gold"], []])
-    monkeypatch.setattr(builder, "_to_second_base", lambda g: (setattr(g, "trips", g.trips + 1), None)[1])
-    monkeypatch.setattr(builder, "_back_from_second_base", lambda g: None)
-    monkeypatch.setattr(builder, "_collect_in_view", lambda g, tries, kinds, view:
-                        next(second) if "gems" not in kinds else [])
-    builder.collect_resources(game, restore=False)  # nothing there
-    builder.collect_resources(game, restore=False)  # not gone back
-    assert game.trips == 1
-    builder.collect_resources(game, kinds=("gold", "elixir", "gems", "extra"), restore=False)  # more wanted: gone
-    assert game.trips == 2
-    game.now += builder.SECOND_BASE_REST
-    builder.collect_resources(game, restore=False)
-    assert game.trips == 3
-
-
 def test_the_sort_is_the_end_the_row_was_fewer_pages_from():
     from farmbot.game import T
 
@@ -102,20 +85,6 @@ def test_the_sort_is_the_end_the_row_was_fewer_pages_from():
     assert upgrade._sort_for(game, key, 5_000_000) == T.SORT_COST_MAX  # a budget unlike those: not known
     upgrade._sorted_pages(game, key, T.SORT_COST_MAX, 1, 3_000_000)
     assert upgrade._sort_for(game, key, 3_000_000) == T.SORT_COST_MAX  # found at once: kept
-
-
-def test_left_on_the_second_base_the_next_round_starts_back_on_the_first(monkeypatch):
-    game = _Base()
-    back = []
-    monkeypatch.setattr(builder, "_to_second_base", lambda g: None)
-    monkeypatch.setattr(builder, "_back_from_second_base", lambda g: back.append(1))
-    monkeypatch.setattr(builder, "_collect_in_view", lambda g, tries, kinds, view: ["gold"])
-    builder.collect_resources(game, restore=False)
-    assert not back  # not dragged back for the upgrades and walls: the Build list works from there
-    builder.back_to_first_base(game)  # no battle since
-    assert back == [1]
-    builder.back_to_first_base(game)
-    assert back == [1]  # once
 
 
 def test_home_isnt_taken_as_loaded_while_the_builder_base_still_shows(monkeypatch):

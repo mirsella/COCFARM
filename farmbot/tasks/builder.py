@@ -190,7 +190,6 @@ def go_to_builder_base(game: Game) -> bool:
     """Sail from the home village to the builder base. True once there."""
     if in_builder_base(game):
         return True
-    memory(game).on_second = False  # the boat lands on the first base
     game.zoom_out()
     boat = _home_boat(game)
     if boat is None:
@@ -417,45 +416,18 @@ def _in_cart_area(x: int, y: int) -> bool:
     return x0 <= x <= x1 and y0 <= y <= y1
 
 
-def collect_resources(game: Game, tries: int = 4, second_base: bool = True,
-                      kinds: tuple[str, ...] = ("gold", "elixir", "gems"), restore: bool = True) -> list[str]:
-    """Empty the builder base's full gold mines, elixir collectors and gem
+def collect_resources(game: Game, tries: int = 4,
+                      kinds: tuple[str, ...] = ("gold", "elixir", "gems")) -> list[str]:
+    """Empty the first base's full gold mines, elixir collectors and gem
     mine (of ``kinds``: leave out a full storage's, whose collectors can't
-    be emptied) by tapping their bubbles (never the elixir cart's tag), on
-    the first base and then, with ``second_base``, the second one, after
-    which (with ``restore``) the view is put back. Returns what was collected."""
+    be emptied) by tapping their bubbles (never the elixir cart's tag).
+    Returns what was collected. The second base isn't visited: 15 of 17
+    trips there on a phone found nothing."""
     game.zoom_out()
-    view = game.refresh().copy()
-    collected = _collect_in_view(game, tries, kinds, view)
-    mem = memory(game)
-    on_second = tuple(k for k in kinds if k != "gems")
-    if (second_base and on_second and game.clock() < mem.second_rest_until
-            and set(on_second) <= mem.second_rest_kinds):
-        log.debug("Builder base: the second base had nothing to collect lately; not going there yet")
-    elif second_base and {"gold", "elixir"} & set(kinds):  # the gem mine is on the first base
-        screen = _to_second_base(game)
-        there = _collect_in_view(game, tries, on_second, screen)
-        collected += [k for k in there if k not in collected]
-        # Nothing there: its collectors were emptied lately, so the trip
-        # (a few drags each way) waits a while.
-        mem.second_rest_until = 0.0 if there else game.clock() + SECOND_BASE_REST
-        mem.second_rest_kinds = set() if there else set(on_second)
-        if not there:
-            log.info("Builder base: nothing to collect on the second base; back in %d min",
-                     SECOND_BASE_REST // 60)
-        if restore:
-            restore_view(game, view)
-        else:
-            mem.on_second = True
-        # Otherwise left on the second base: what comes next goes by the
-        # Build list (a row tapped takes the camera to its building, wherever
-        # the view) or the Battle button, and the boat home is found from there.
+    collected = _collect_in_view(game, tries, kinds)
     if collected:
         log.info("Collected builder base %s", ", ".join(collected))
     return collected
-
-
-SECOND_BASE_REST = 1800.0  # s the second base isn't visited after a visit that collected nothing
 
 
 @dataclass
@@ -472,9 +444,6 @@ class Memory:
     cart_view: np.ndarray | None = None
     cart: tuple[int, int] | None = None
     sizes: dict[str, float] = field(default_factory=dict)  # picture -> the size it last matched at (boat, clock)
-    second_rest_until: float = 0.0  # game clock: the second base had nothing to collect, not visited till then
-    second_rest_kinds: set[str] = field(default_factory=set)  # ...of these (more wanted than looked for: it's visited)
-    on_second: bool = False  # the view was left on the second base (a battle, or the boat, brings it back)
 
     def remember_cart(self, screen: np.ndarray, point: tuple[int, int]) -> None:
         """Keeps where the cart was seen, and the screen it was seen on."""
@@ -524,31 +493,6 @@ def _to_second_base(game: Game) -> np.ndarray:
         drags += 1
         before = game.screen.copy()
     return game.screen
-
-
-def back_to_first_base(game: Game) -> None:
-    """Where the round starts (the cart, the Clock Tower, the first base's
-    collectors are looked for there): back from the second base, if the
-    last round left the view there and no battle brought it back."""
-    mem = memory(game)
-    if mem.on_second:
-        log.debug("Builder base: left on the second base last round; back to the first")
-        _back_from_second_base(game)
-        mem.on_second = False
-
-
-def _back_from_second_base(game: Game) -> None:
-    """Undo :func:`_to_second_base`: as many drags the other way as it
-    took to get there (each moves the map the same distance), with no
-    look between them. Not known how many: drag until it stops."""
-    drags = memory(game).second_drags
-    if not drags:
-        _to_first_base(game)
-        return
-    for _ in range(drags):
-        game.swipe(*FIRST_BASE_DRAG)
-        game.wait(SHORT_DRAG_SETTLE)
-    game.refresh()
 
 
 BUBBLE_NAMES = (("gold", T.BB_COLLECT_GOLD), ("elixir", T.BB_COLLECT_ELIXIR), ("gems", T.BB_COLLECT_GEMS))
@@ -608,13 +552,12 @@ def _tap_order(spots: list[tuple[str, int, int]]) -> list[tuple[str, int, int]]:
     return order or [s for s in spots if _by_the_dock(*s)][:1]
 
 
-def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "elixir", "gems"),
-                     screen: np.ndarray | None = None) -> list[str]:
+def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "elixir", "gems")) -> list[str]:
     """Tap every bubble in view, all kinds from one look, then look again:
     a bubble still there after its tap means its storage is full (or it
     isn't a bubble), and it isn't tapped again (that only selects the
-    building, and a drag starting on it would move it). ``screen``: a
-    screenshot of the view just taken (else one is)."""
+    building, and a drag starting on it would move it)."""
+    screen: np.ndarray | None = None
     collected: list[str] = []
     tapped: list[tuple[int, int]] = []
     cart: list[tuple[int, int]] = []  # bubbles that turned out to be the elixir cart's
@@ -1914,7 +1857,6 @@ def _finish(game: Game, stages: int, button: Match | None = None) -> BattleResul
 
             game.games_note = clan_games.catch_note(game)
         _settle_home(game)
-    memory(game).on_second = False  # home from a battle: on the first base
     return result
 
 

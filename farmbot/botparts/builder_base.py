@@ -88,18 +88,25 @@ class BuilderBaseMixin:
                 if self.playing() != "builder":
                     return self.cycle()
             self.status("Sailing to the builder base")
-            if where is screens.Screen.HOME:
-                self._centre_due = True  # (the boat: wherever the village was left)
-                self._centred(zoom=True)
-            try:
-                builder.go_to_builder_base(self.game)
-            except builder.BuilderError as exc:
-                if self.config.bot.mode != "auto" or "not visible" not in str(exc):
-                    raise
-                # Auto: the home village is farmed too, so farm it rather than stop.
-                log.warning("No boat to the builder base (%s): farming the home village only", exc)
-                self._no_boat = True
-                return self.cycle()
+            for last in (False, True):
+                if where is screens.Screen.HOME:
+                    self._centre_due = True  # (the boat: wherever the village was left)
+                    self._centred(zoom=True)
+                try:
+                    builder.go_to_builder_base(self.game)
+                    break
+                except builder.BuilderError as exc:
+                    if "not visible" not in str(exc):
+                        raise
+                    if not last:  # (a popup may have opened over the village since, as after an event chest)
+                        where = screens.settle(self.game)
+                        continue
+                    if self.config.bot.mode != "auto":
+                        raise
+                    # Auto: the home village is farmed too, so farm it rather than stop.
+                    log.warning("No boat to the builder base (%s): farming the home village only", exc)
+                    self._no_boat = True
+                    return self.cycle()
             self.game.refresh()
         if self.check_account():
             return self.cycle()
@@ -113,15 +120,8 @@ class BuilderBaseMixin:
         bcfg = self.config.builder
         self.read_storage_max("builder")
         self.checkpoint()
-        # The Clock Tower and the elixir cart are looked for on the first base,
-        # where the boat lands: before collecting takes the view to the second
-        # base. Collecting comes back to the first base by the same drags
-        # (an upgrade tapped in the list would send the camera across the
-        # map); nothing after drags the view back to a picture of it (walls
-        # and upgrades go by the Build list, the battle by its button, the
-        # boat home finds its way to the first base).
-        # Both on the first base ("Village jobs in a new order": either first).
-        builder.back_to_first_base(self.game)
+        # The Clock Tower and the elixir cart, both on the first base, where the boat
+        # lands and a battle ends ("Village jobs in a new order": either first).
         carted: list[bool] = []
         for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
                                self.game.uses("chore_order")):
@@ -269,7 +269,7 @@ class BuilderBaseMixin:
             full = self.full_storages("builder")
             kinds = tuple(k for k in ("gold", "elixir", "gems") if k not in full)
             if {"gold", "elixir"} & set(kinds):
-                builder.collect_resources(self.game, kinds=kinds, restore=False)
+                builder.collect_resources(self.game, kinds=kinds)
             else:
                 log.info("Builder storages full: not collecting")
             self._bb_collected_at = self.game.clock()

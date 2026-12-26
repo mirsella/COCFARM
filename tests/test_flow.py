@@ -1564,12 +1564,12 @@ def test_builder_collectors_are_looked_at_once_enough_time_has_passed(make_game,
     monkeypatch.setattr(game, "clock", lambda: now[0])
     monkeypatch.setattr(screen_check, "settle", lambda g, steps=None: screen_check.Screen.BUILDER)
     looked = []
-    monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(), restore=True: looked.append(restore) or [])
+    monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(): looked.append(now[0] / 60) or [])
     monkeypatch.setattr(builder_tasks, "attack", lambda g, c, on_stage=None, **kw: SimpleNamespace(stages=1, screen=None))
     for _ in range(7):
         assert bot.builder_cycle()
         now[0] += 12 * 60  # a battle every 12 min
-    assert looked == [False] * 3  # at 0, 36 and 72 min; the view isn't dragged back after
+    assert looked == [0, 36, 72]
 
 
 def test_home_collectors_are_looked_at_every_few_rounds(make_game, monkeypatch):
@@ -2233,7 +2233,7 @@ def test_the_builder_round_looks_at_the_first_base_before_collecting_moves_off_i
     monkeypatch.setattr(builder_tasks, "clock_ready", lambda g: True)  # (the bubble shows: the gems are read, then boosted)
     monkeypatch.setattr(builder_tasks, "boost_clock_tower", lambda g: order.append("clock") or False)
     monkeypatch.setattr(builder_tasks, "collect_elixir_cart", lambda g, **k: order.append("cart") or False)
-    monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(), restore=True: order.append("collect") or [])
+    monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(): order.append("collect") or [])
     monkeypatch.setattr(builder_tasks, "attack", lambda g, c, on_stage=None, **kw: SimpleNamespace(stages=1, screen=None))
     assert bot.builder_cycle()
     assert order == ["clock", "cart", "collect"]
