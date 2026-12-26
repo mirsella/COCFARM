@@ -44,6 +44,7 @@ MIDDLE = (13, 13, 13, 9)
 ALIKE = 0.6
 ALIKE_MOST = 8  # places; more, and it's a piece of wall or a tree (a base has four Air Defenses)
 SAME_PLACE = 25  # px (likewise): nearer than this, it's the one already found
+GROUND = 14  # px (likewise) from an Air Defense's middle, its launcher, down to the middle of the tiles it stands on
 
 
 def _at(vision: Vision, screen: np.ndarray, name: str, threshold: float, size: float,
@@ -120,6 +121,11 @@ def air_defenses(vision: Vision, screen: np.ndarray, region: Rect | None = None)
     if alike != found:
         log.info("Air Defenses by the look of those found: %s", ", ".join(f"{p}" for p in alike))
     return alike
+
+
+def ground_of(place: Point, size: float) -> Point:
+    """The middle of the tiles the Air Defense at ``place`` stands on: where a spell is dropped to be centred on it."""
+    return place[0], place[1] + round(GROUND * size)
 
 
 ITS_LOOK = (19, 21, 19, 14)  # px (at the pictures' own size) left, above, right, below its middle: likeness_to's cut

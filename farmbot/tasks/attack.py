@@ -1040,7 +1040,7 @@ def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air
         on_it, stands = 0, True
         while stands and left > 0 and on_it < ZAP_MOST:
             taps = min(ZAP_VOLLEY if not on_it else 1, left)
-            _spell_burst(game, card, spot, taps, cfg)
+            _spell_burst(game, card, buildings.ground_of(spot, size), taps, cfg)
             on_it += taps
             _wait(game, cfg, ZAP_LAND, SETTLE)
             if armybar.is_spent(game.refresh(), card, cfg.bar):
@@ -1062,8 +1062,9 @@ def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air
 AIR_DEFENSES_MOST = 4  # no base has more
 # Where the rest are when fewer show: how far the map is pulled (a share of the screen's height, down the
 # screen), and which part of the screen shows something new then (from, to). On a wide phone a base's
-# bottom corner lies behind the troop bar, and its top one past the screen's edge.
-OUT_OF_VIEW = (("the troop bar", -0.3, (0.4, 1.0)), ("the top edge", 0.2, (0.0, 0.4)))
+# bottom corner lies behind the troop bar and the buttons above it (Boost: a tap there would press one
+# before the battle begins), and its top one past the screen's edge.
+OUT_OF_VIEW = (("the troop bar", -0.3, (0.25, 1.0)), ("the top edge", 0.2, (0.0, 0.4)))
 SAME_BUILDING = 40  # px: a place this near one already known, the map's move taken off, is the same building
 
 
@@ -1485,7 +1486,9 @@ def _air_defenses_on(game: Game, cfg: Config, region: Rect | None = None) -> lis
     h, w = game.screen.shape[:2]
     covered = [Rect.from_list(r).resolve(w, h) for r in cfg.zone.exclude]
     found = buildings.air_defenses(game.vision, game.screen, region)
-    return [(x, y) for x, y in found if not any(r.x <= x < r.x + r.w and r.y <= y < r.y + r.h for r in covered)]
+    size = game.vision.building_size or 1.0
+    taps = [(place, buildings.ground_of(place, size)) for place in found]
+    return [p for p, (x, y) in taps if not any(r.x <= x < r.x + r.w and r.y <= y < r.y + r.h for r in covered)]
 
 
 def air_defenses(game: Game, cfg: Config, troops: list[Card]) -> list[Point] | None:

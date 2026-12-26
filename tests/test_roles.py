@@ -374,7 +374,8 @@ def _zapping(monkeypatch, make_game, spells, takes):
     state = {"left": spells}
 
     def burst(game, card, spot, taps, cfg):
-        hit[spot] = hit.get(spot, 0) + taps
+        (place,) = [p for p in takes if attack.buildings.ground_of(p, 1.0) == spot]  # (the ground, not the launcher)
+        hit[place] = hit.get(place, 0) + taps
         state["left"] -= taps
 
     monkeypatch.setattr(attack, "_spell_burst", burst)
@@ -402,24 +403,27 @@ def test_lightning_left_over_is_kept_and_none_is_poured_on_one_that_stays_up(mak
 
 
 def test_lightning_left_over_goes_on_the_air_defenses_out_of_view(make_game, monkeypatch):
-    """7 of the base's defences behind the troop bar, its four Air Defenses with them (24 Dec)."""
-    known, hidden = (700, 300), (640, 400)
-    game, card, hit = _zapping(monkeypatch, make_game, 8, {hidden: 4})
+    """7 of the base's defences behind the troop bar, its four Air Defenses with them (24 Dec),
+    or behind the Boost buttons above it (two of the four, 26 Dec)."""
+    known, hidden, boost = (700, 480), (640, 400), (560, 514 - 232)
+    game, card, hit = _zapping(monkeypatch, make_game, 11, {boost: 3, hidden: 4})
     game.screen = np.zeros((773, 1718, 3), np.uint8)
     pulls, tapped = [], []
 
     @contextlib.contextmanager
     def dragged(dx, dy):
         pulls.append(dy)
-        yield (0, -200) if dy < 0 else None
+        yield (0, -232) if dy < 0 else None
         pulls.append("back")
 
     monkeypatch.setattr(game, "dragged_view", dragged)
     monkeypatch.setattr(game, "tap", lambda *p, **k: tapped.append(p))
-    monkeypatch.setattr(attack, "_air_defenses_on", lambda game, cfg, region: [(705, 98), hidden])  # (the known one, moved)
+    monkeypatch.setattr(attack, "_air_defenses_on", lambda game, cfg, region: [
+        (x, y) for x, y in [(705, 250), hidden, boost]  # (the first: the known one, moved)
+        if region.y <= y < region.y + region.h])
     troop = Card(270, 365, 640, 750, "troop", 120.0)
-    assert attack.zap_out_of_view(game, Config(), card, 8, [known], (650, 500), troop) == 4
-    assert hit == {hidden: 4}
+    assert attack.zap_out_of_view(game, Config(), card, 11, [known], (650, 500), troop) == 4
+    assert hit == {boost: 3, hidden: 4}
     assert pulls[0] < 0 < pulls[2] and pulls[1] == pulls[3] == "back"
     assert tapped == [troop.center] * 3  # before each drag: one with a Lightning picked could cast it
     pulls.clear()
@@ -442,6 +446,15 @@ def test_air_defenses_are_looked_for_with_an_air_army_only(make_game, monkeypatc
     monkeypatch.setattr(attack, "FEW_AIR_DEFENSES_SCREENS", tmp_path / "none")
     assert attack.air_defenses(game, Config(), []) == []
     assert len(list((tmp_path / "none").iterdir())) == 1  # the base is kept, for more pictures to be cut
+
+
+def test_an_air_defense_is_left_out_by_where_its_tapped(make_game, monkeypatch):
+    game, _ = make_game([np.zeros((773, 1718, 3), np.uint8)])
+    game.screen, cfg = np.zeros((773, 1718, 3), np.uint8), Config()
+    cfg.zone.exclude = [[300, 500, 400, 70]]  # buttons
+    # The first's launcher shows above them, the middle of its tiles is under them; the second the other way round.
+    monkeypatch.setattr(attack.buildings, "air_defenses", lambda *a: [(400, 490), (400, 560)])
+    assert attack._air_defenses_on(game, cfg) == [(400, 560)]
 
 
 def test_a_lightning_goes_on_the_clan_castle():
