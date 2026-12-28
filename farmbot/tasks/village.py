@@ -41,7 +41,7 @@ from farmbot.villageparts.obstacles import (_hazy, _in_village, _lowest, _obstac
                                             OBSTACLE_REMOVE, OBSTACLE_TITLE, OBSTACLE_VIEW, OBSTACLE_VILLAGE,
                                             obstacles_on_map, SAME_SPOT, TITLE_SURE, TITLE_WORD_GAP)
 from farmbot.villageparts.popups import (_await_reload, _confirm_is_free, AD_CLOSE_RIGHT, another_device,
-                                         attack_despite_obstructed_layout, chest_room, close_ad, close_all_windows,
+                                         attack_despite_obstructed_layout, chest_looks, chest_room, close_ad, close_all_windows,
                                          close_rate_dialog, deselect, DIALOG_AREA, disconnected, DISCONNECTS,
                                          leave_battle, OTHER_DEVICE_LIKE, other_device_reload, OTHER_DEVICE_WORDS,
                                          POPUP_BUTTONS, SKIP_AREA, TAP_AREA)

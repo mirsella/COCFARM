@@ -216,7 +216,7 @@ def test_a_taught_spot_off_the_screen_is_left_out(monkeypatch):
 
 
 def test_no_stars_on_a_picture_too_small_for_them(monkeypatch):
-    monkeypatch.setattr(result, "_overall_label", lambda screen: True)
+    monkeypatch.setattr(result, "_overall_label", lambda screen, scale, inset: True)
     assert result.battle_stars(np.zeros((0, 860, 3), np.uint8)) is None
 
 

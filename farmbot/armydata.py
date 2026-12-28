@@ -19,7 +19,14 @@ def load(path: Path) -> dict:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    # Android 0.19 used "own" for [id, count] pairs. The player's saved army
+    # in 1.16 uses the same key for dictionaries. Migrate on the next write.
+    own = data.get("own")
+    if isinstance(own, list) and own and all(isinstance(row, list) and len(row) == 2 for row in own):
+        data.setdefault("restored", data.pop("own"))
+    return data
 
 
 def _rows(entries: list | None) -> set[tuple[int, int]]:
@@ -60,10 +67,10 @@ def army_file(village: object) -> Path:
 
 
 def save(path: Path, *, army: list[Entry] | None = None, space: dict[str, int] | None = None,
-         given_up: list | None = None, own: list | None = None, today: date) -> None:
+         given_up: list | None = None, restored: list | None = None, today: date) -> None:
     """Merges into the file: what isn't passed stays as it was.
     ``given_up``: the shared army (attack.army as [id, count] pairs) the
-    bot stopped trying to build on this account; [] forgets it. ``own``: the
+    bot stopped trying to build on this account; [] forgets it. ``restored``: the
     army (as those pairs) put back since a Clan Games challenge last ended;
     [] forgets it (it's put back again)."""
     path = Path(path)
@@ -76,9 +83,9 @@ def save(path: Path, *, army: list[Entry] | None = None, space: dict[str, int] |
         kept["given_up"] = given_up
     elif given_up is not None:
         kept.pop("given_up", None)
-    if own:
-        kept["restored"] = own
-    elif own is not None:
+    if restored:
+        kept["restored"] = restored
+    elif restored is not None:
         kept.pop("restored", None)
     _write(path, kept, today)
 

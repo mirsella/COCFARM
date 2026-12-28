@@ -21,14 +21,60 @@ the first battle on your phone.
    settings. The bot stands still while they're open, and folds them itself after
    a minute.
 
-It plays a Clan Games challenge that's already going first, then the home
-village, then the Builder Base. A village is done when its gold or elixir is 90%
-full; **Earn the Star Bonus first** on the controls has it wait for that too. With
-both villages done, the bot stops. It never spends gems.
+**Stop after Star Bonus** is on by default. Choose **Home**, **Builder** or
+**Both** under **Play in**. The bot finishes each
+battle and checks for another available bonus after a claim. It skips battles
+in a village that already has its bonus. If it can't read the count after
+three tries, or the count stays the same for three battles, it stops and tells
+you why. Daily runs skip random distractions between rounds. The configured
+delay, breaks and pauses after a touch still apply.
 
-With **Extra battles for the games** on, Clan Games challenges come before full
-storages: the bot plays on until your score reaches its goal, then stops as above.
-After trading a challenge in, it waits the 10 minutes until the next one can start.
+At TH15 and above, daily Home searches count only loot that fits. The
+automatic target is 1.2M each of gold and elixir, or 2.4M combined plus
+10,000 dark elixir, before boosts. With only dark elixir left to fill,
+the bot spends up to four offers looking for it. It can take a little less
+loot for an exposed Town Hall, especially with one star left, when it also
+looks for exposed resource buildings. From opponent four, a loot boost can
+add 25% to the gold and elixir the bot counts.
+
+With one star left, 50% destruction is enough to finish the bonus. Even
+with a well-protected Town Hall, the bot can take 90% of each useful loot
+target from opponent three, 75% from opponent eight and 60% from opponent
+sixteen. With more stars left, it can take 85% from opponent eight and 75%
+from opponent sixteen. Manual minimums, ordinary farming and active Home
+Clan Games challenges keep their usual filters.
+
+For the Home bonus, an all-Electro Dragon army looks for a short approach to
+the Town Hall with room for one dragon on each flank. Lightning targets Air
+Defenses along that route. Donated Lightning continues where the first
+card left off. The free C.O.O.K.I.E. troops join the dragons without
+changing their approach. If the Town Hall is obscured or unfamiliar, the
+bot uses the Air Defenses and the width of the deployment area to pick a side.
+
+**Choose P.E.K.K.A. entry** is on by default for close Builder drops. When a
+Power P.E.K.K.A. leads, the bot looks for a route to the Builder Hall or
+O.T.T.O.'s Outpost that avoids Crushers, Mega Teslas and Giant Cannons.
+On each stage, it checks the objective at the usual zoom and, if missing,
+at the wider zoom. It uses the same scale for defenses and distances.
+With at least four P.E.K.K.A.s, it tries a nearby flank and checks the first
+drop there before sending a partner. Overcharge can fire near a key defense
+before the troop reaches half health. In stage two, fresh reinforcements
+lead wounded survivors. The bot can switch a wounded hero sooner if the
+route exposes the Battle Machine to heavy ground defenses or the Battle
+Copter to Firecrackers.
+If it can't identify the objective or the game refuses the drop, it retries
+from the configured corner. Turn the option off to use that corner every time.
+
+To farm longer, turn off **Stop after Star Bonus**. The bot then farms until
+gold or elixir reaches **Stop at storage** (90% by default). Turn on **Earn
+the Star Bonus first** to require both the storage target and the bonus.
+It never spends gems.
+
+With **Extra battles for the games** on, Clan Games challenges take priority
+over either stopping rule. Leave it off for a short run. Trading in an active
+challenge starts a ten-minute wait. An expired challenge can be discarded
+immediately if trading is enabled. The bot checks for the red **Trash**
+button and never buys extra time.
 
 After a stop for full storages, **Continue** plays on until you press **Stop**: the
 home village until its Star Bonus is earned, then the Builder Base. To stay in one

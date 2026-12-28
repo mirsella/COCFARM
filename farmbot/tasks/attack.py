@@ -294,12 +294,6 @@ HERO_LEAD_WAIT = 3.0
 WARDEN_BUTTON = (0.72, 0.87)  # the green walk/fly button on his card (before he's out): across, down, in card shares
 
 
-
-
-
-
-
-
 def set_warden_mode(game: Game, cfg: Config, cards: list[Card], singles: list[Card]) -> None:
     """Before anyone goes down: the Grand Warden walks or flies as
     ``warden_mode`` says ("auto": as the army does: 30 Nov, he walked behind

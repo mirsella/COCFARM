@@ -400,7 +400,7 @@ def start(game: Game, tile: Tile, memory: Memory | None = None) -> bool:
     button = _open_tile(game, found)
     if button is None:
         return False
-    name, _ = read_popup(game.screen, button.point, button.name.startswith(T.CG_TRASH))
+    name, text = read_popup(game.screen, button.point, button.name.startswith(T.CG_TRASH))
     if name and tile.name and key_of(name) != key_of(tile.name) and \
             difflib.SequenceMatcher(None, _plain(name), _plain(tile.name)).ratio() < NAME_ALIKE:
         log.info("Clan Games: %r opened instead of %r: not started", name, tile.name)
@@ -410,9 +410,8 @@ def start(game: Game, tile: Tile, memory: Memory | None = None) -> bool:
         return False
     if not button.name.startswith(T.CG_START):
         return True  # its Trash: it's the one going already
-    name, text = read_popup(game.screen, button.point)
-    if tile.name and difflib.SequenceMatcher(None, _plain(f"{name} {text}"),
-                                             _plain(f"{tile.name} {tile.text}")).ratio() < NAME_ALIKE:
+    if tile.text and text and difflib.SequenceMatcher(None, _plain(f"{name} {text}"),
+                                                       _plain(f"{tile.name} {tile.text}")).ratio() < NAME_ALIKE:
         log.warning("Clan Games: the window open is %r, not %r; not starting it", name or "?", tile.name)
         _close_popup(game)
         return False
@@ -784,9 +783,12 @@ def _army_has(tile: Tile, army: dict[str, bool], memory: Memory | None) -> bool:
     """The unit the challenge asks for is in the army; a hero: in the last two battles."""
     if tile.kind == "walls":
         return any(army.get(u, False) for u in WALL_BREAKERS)
-    if tile.unit:
+    if tile.unit and tile.unit not in HOME_HEROES:
         return army.get(tile.unit, False)
-    return memory is not None and hero_in(tile.name, tile.text) in memory.heroes
+    # A recent deployment also identifies a hero whose portrait or level
+    # can't be distinguished in the army window.
+    return bool(tile.unit and army.get(tile.unit)) or (
+        memory is not None and hero_in(tile.name, tile.text) in memory.heroes)
 
 
 def cant_do(tile: Tile, builder: bool, memory: Memory | None) -> bool:
@@ -824,7 +826,8 @@ def _choose(game: Game, tiles: list[Tile], builder: bool, memory: Memory | None,
     rates = {id(t): per_minute(t, memory, per_battle) for t in doable}
     doable.sort(key=lambda t: -rates[id(t)])
     log.debug("Clan Games: points a minute: %s", ", ".join(f"{t.name!r} {rates[id(t)]:.0f}" for t in doable))
-    units = [t.unit for t in doable if t.kind == "unit" and t.unit]
+    units = [t.unit for t in doable if t.kind == "unit" and t.unit
+             and (t.unit not in HOME_HEROES or (memory is not None and t.unit in memory.hero_levels))]
     if any(t.kind == "walls" for t in doable):
         units += [u for u in WALL_BREAKERS if u not in units]
     has: dict[str, bool] = {}

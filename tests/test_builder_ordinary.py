@@ -196,7 +196,7 @@ class OrdinaryCards(unittest.TestCase):
                 return
             if uncertain:
                 with patch.object(builder, 'start_battle'), \
-                     patch.object(builder, '_finish', side_effect=lambda *args: game.events.append('returned_home')), \
+                     patch.object(builder, '_finish', side_effect=lambda g, stages: game.events.append('returned_home') or builder.BattleResult(stages)), \
                      patch.object(builder, '_fire_abilities', side_effect=AssertionError('ability after uncertainty')):
                     call = lambda: builder.attack(game, cfg, on_deployment_error=lambda: game.events.append('original_frame'))
                     if run_bot:

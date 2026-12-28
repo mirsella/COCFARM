@@ -277,7 +277,7 @@ def test_what_a_builder_battle_came_to_is_kept_and_logged(real_vision, make_game
     game, _ = make_game(lambda d: shown)
     monkeypatch.setattr(builder, "start_battle", lambda g: None)
     start = game.clock()
-    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False: (start, []))
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False, layout=None: (start, []))
     monkeypatch.setattr(builder, "stage_reset", lambda g: False)
     monkeypatch.setattr(builder, "_finish", lambda g, stages: builder.BattleResult(stages))
     monkeypatch.setattr(game, "find", lambda name, *a, **k: name == T.BB_RETURN_HOME and game.clock() - start > 5)
@@ -465,7 +465,7 @@ def _lost_battle(make_game, monkeypatch, shows, front=None):
     clicked = []
     on = lambda name: name in shows(game.clock(), clicked)  # noqa: E731
     monkeypatch.setattr(builder, "start_battle", lambda g: None)
-    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False: (0.0, []))
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False, layout=None: (0.0, []))
     monkeypatch.setattr(builder, "stage_reset", lambda g: False)
     monkeypatch.setattr(builder, "_finish", lambda g, stages: builder.BattleResult(stages, "result"))
     monkeypatch.setattr(village, "clear_popups", lambda g, rounds=4: 0)

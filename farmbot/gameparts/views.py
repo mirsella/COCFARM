@@ -72,7 +72,10 @@ _view_features_lock = threading.Lock()
 def view_area(image: np.ndarray) -> tuple[int, int, int, int]:
     """:data:`VIEW_AREA` on ``image``."""
     h, w = image.shape[:2]
-    x0, y0, x1, y1 = VIEW_AREA
+    # The phone sets the public game.VIEW_AREA when the runner starts.
+    from farmbot import game
+
+    x0, y0, x1, y1 = game.VIEW_AREA
     return x0, y0, x1 if x1 > 0 else w + x1, y1 if y1 > 0 else h + y1
 
 

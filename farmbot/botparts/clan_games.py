@@ -114,7 +114,7 @@ class ClanGamesMixin:
         self._games_memory.army_due = False
         if path is not None and self.config.attack.army:
             self._own_army_tries = 0
-            armydata.save(armydata.army_file(path), own=[], today=self._now().date())
+            armydata.save(armydata.army_file(path), restored=[], today=self._now().date())
 
     def _own_army(self) -> None:
         """The player's own army (attack.army) put back on My Army, once
@@ -147,7 +147,7 @@ class ClanGamesMixin:
         if built:
             log.info("Army: your own army is on: %s", army.describe(wanted))
             self._own_army_tries = 0
-            armydata.save(kept, own=own, today=self._now().date())
+            armydata.save(kept, restored=own, today=self._now().date())
         elif self._own_army_tries < OWN_ARMY_TRIES:
             log.warning("Army: your own army couldn't be put back: tried again at the next visit home")
         else:
@@ -160,7 +160,7 @@ class ClanGamesMixin:
         """A Clan Games challenge going that home battles do (loot, stars,
         destroying): they're made for it though the storages are full, as the
         Builder Base's are, until the board is due a look."""
-        if not (self._games_fighting() or self._games_loot()):
+        if not self.config.clan_games.extra_battles or not (self._games_fighting() or self._games_loot()):
             return False
         if (self._games_after is None or self._now() >= self._games_after or self._games_quiet >= GAMES_QUIET
                 or self._games_stuck()):

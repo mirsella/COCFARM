@@ -83,7 +83,30 @@ def _game(real_vision, world):
                 rng=random.Random(0))
 
 
-def test_the_first_base_is_emptied_and_the_second_isnt_visited(real_vision):
+def test_both_bases_are_emptied_in_few_looks_and_later_passes_drag_less(real_vision):
+    frame = normalize(fixture("bb_clock_ready.png"))
+    world = World(frame, TAGS)
+    game = _game(real_vision, world)
+    assert sorted(builder.collect_resources(game, restore=False)) == ["elixir", "gold"]
+    assert world.left() == [] and "miss" not in world.events
+    first = (world.shots, world.swipes)
+    # Two drags to the second base, one more to see the camera stop; left
+    # there (what comes next goes by the Build list and the Battle button).
+    assert first[1] == 3
+    assert (world.ox, world.oy) != (OFF, OFF) and builder.memory(game).on_second
+    # No battle since: the next round starts back on the first base, by the drags remembered.
+    world.swipes = 0
+    builder.back_to_first_base(game)
+    assert world.swipes == 2 and (world.ox, world.oy) == (OFF, OFF)
+    # Next pass (refilled): the drags it took are remembered.
+    world.__init__(frame, TAGS)
+    builder.collect_resources(game, restore=False)
+    assert world.left() == [] and "miss" not in world.events
+    assert world.swipes == 2 and world.shots < first[0]
+
+
+def test_the_first_base_is_emptied_and_the_second_isnt_visited_on_a_phone(real_vision, monkeypatch):
+    monkeypatch.setattr(builder.hud, "on_phone", lambda game: True)
     world = World(normalize(fixture("bb_clock_ready.png")), TAGS)
     assert sorted(builder.collect_resources(_game(real_vision, world))) == ["elixir", "gold"]
     assert world.left() == ["elixir", "gold"] and "miss" not in world.events  # (the second base's own)

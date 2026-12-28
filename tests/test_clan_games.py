@@ -564,7 +564,7 @@ def test_expired_challenge_is_trashed_without_gems_or_a_cooldown(repo_vision, mo
         SimpleNamespace(trade_in=True),
         False,
         memory,
-        ended=lambda: restored.append(memory.ended),
+        ended=lambda: restored.append(memory.army_due),
     )
     assert visit.started == "Gold Grab" and not visit.going
     (x, y), (tx, ty) = device.taps
@@ -968,7 +968,7 @@ def test_its_battles_with_no_progress_are_counted(make_game, monkeypatch):
     """No note, or one no further: counted (its own village's battles only); then the board is looked at."""
     notes, calls = [], []
     monkeypatch.setattr(clan_games, "note_says", lambda part, vision=None: notes.pop(0))
-    monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, per_battle=None: calls.append(1) or
+    monkeypatch.setattr(clan_games, "play", lambda *args, **kwargs: calls.append(1) or
                         clan_games.Visit(going=True, kind="destroy", name="Destroy X-Bows", wait=clan_games.LOOK_EVERY))
     bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))
     bot._clan_games()
@@ -1244,6 +1244,7 @@ def test_start_isnt_pressed_in_another_challenges_window(repo_vision, monkeypatc
     tile = clan_games.Tile((400, 300), 600, np.zeros((1, 1, 3), np.uint8), name="Building Breakdown", text=text)
     button = SimpleNamespace(name="clan_games/start", point=(500, 400), x=500, y=400, w=80, h=36)
     window = {"says": ("Fire All Barrels!", "Destroy 4x Multi Mortar in Builder Battles.")}
+    monkeypatch.setattr(clan_games, "_where_now", lambda game, tile: tile)
     monkeypatch.setattr(clan_games, "_open_tile", lambda game, tile: button)
     monkeypatch.setattr(clan_games, "_close_popup", lambda game: None)
     monkeypatch.setattr(clan_games, "_green", lambda screen, match: True)
@@ -1476,7 +1477,7 @@ def _told_board(monkeypatch, *told):
     monkeypatch.setattr(clan_games, "open_board", lambda game: True)
     monkeypatch.setattr(clan_games, "close_board", lambda game: None)
     monkeypatch.setattr(clan_games, "going", lambda game: False)
-    monkeypatch.setattr(clan_games, "start", lambda game, tile: done.append(("start", tile.name)) or True)
+    monkeypatch.setattr(clan_games, "start", lambda game, tile, memory=None: done.append(("start", tile.name)) or True)
     monkeypatch.setattr(clan_games, "trash", lambda game: done.append(("trash",)) or True)
     return tiles, done
 
@@ -1607,6 +1608,25 @@ def test_the_players_own_army_is_put_back_each_time_a_challenge_ends(make_game, 
 
     _looks(monkeypatch, bot, clock, trashed)
     assert built == [OWN] * 4
+
+
+def test_phone_restore_marker_survives_upgrade_without_replacing_the_players_army(make_game, monkeypatch, tmp_path):
+    import json
+    from farmbot import armydata
+
+    bot, built, clock = _own_army_bot(make_game, monkeypatch, tmp_path)
+    path = tmp_path / "Ava.army.json"
+    path.write_text(json.dumps({"own": [[e["id"], e["count"]] for e in OWN]}))
+    bot._own_army()
+    assert not built
+    original = [{"id": 4000008, "count": 5}]
+    armydata.about_to_change(path, original, clock["now"].date())
+    bot._own_army()
+    assert not built
+    bot._challenge_over()
+    bot._own_army()
+    assert built == [OWN]
+    assert armydata.own(path) == original
 
 
 def test_the_own_army_waits_for_a_unit_challenge_and_survives_a_restart(make_game, monkeypatch, tmp_path):

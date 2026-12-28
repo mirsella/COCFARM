@@ -8,7 +8,7 @@ from typing import Sequence
 
 import numpy as np
 
-from farmbot import armybar, diag, text
+from farmbot import armybar, diag, hud, text
 from farmbot.armybar import Card
 from farmbot.config import Config
 from farmbot.game import Game, T
@@ -44,6 +44,8 @@ def read_count(game: Game, card: Card, cfg: Config) -> int | None:
         digits.append(char)
     count = int("".join(digits))
     return count if 0 < count <= 400 else None
+
+
 BAR_SAME = 0.6  # the middle of the bar still matches this well where it was: it didn't scroll
 
 
@@ -109,7 +111,7 @@ def bar_fits(game: Game, cfg: Config) -> bool:
     end (empty slots after them), so there is nothing to scroll to and no
     test swipe is needed."""
     cards = sorted(armybar.find_cards(game.refresh(), cfg.bar), key=lambda c: c.left)
-    inset = bar_inset(game)
+    inset = bar_inset(game) if hud.on_phone(game) else 0
     if not cards or cards[0].left > inset + BAR_GAP * cfg.bar.card_width:
         return False
     # a gap in the row: a card not found, so maybe more past the edge too

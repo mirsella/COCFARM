@@ -863,7 +863,6 @@ def enemy_bars(screen: np.ndarray) -> list[tuple[int, int]]:
 
 
 def _bars(screen: np.ndarray) -> list[tuple[int, int]]:
-    
     top, bottom = bar_area(screen.shape[0])
     hsv = cv2.cvtColor(screen[top:bottom], cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]

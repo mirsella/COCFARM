@@ -125,6 +125,7 @@ class BuilderBaseMixin:
         self.checkpoint()
         # The Clock Tower and the elixir cart, both on the first base, where the boat
         # lands and a battle ends ("Village jobs in a new order": either first).
+        builder.back_to_first_base(self.game)
         carted: list[bool] = []
         for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
                                self.game.uses("chore_order")):
@@ -278,7 +279,7 @@ class BuilderBaseMixin:
             full = self.full_storages("builder")
             kinds = tuple(k for k in ("gold", "elixir", "gems") if k not in full)
             if {"gold", "elixir"} & set(kinds):
-                builder.collect_resources(self.game, kinds=kinds)
+                builder.collect_resources(self.game, kinds=kinds, restore=False)
             else:
                 log.info("Builder storages full: not collecting")
             self._bb_collected_at = self.game.clock()

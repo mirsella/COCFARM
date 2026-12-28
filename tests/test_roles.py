@@ -400,6 +400,16 @@ def test_a_heroic_waits_for_a_hurt_hero(monkeypatch):
     assert cast == [heroic] and roles.spell_role(heroic, {heroic: "heroic_spell"}) == roles.HEROIC
 
 
+def test_a_lightning_with_an_air_army_goes_on_the_nearest_air_defense():
+    edges = {"ne": [(1000, 200), (1100, 260)], "sw": [(300, 600), (400, 660)]}
+    near, far = (950, 300), (450, 520)
+    air = attack.BaseRead("air", air_defenses=[far, near])
+    assert attack.nearest_air_defense(air, edges, ["ne"]) == near
+    assert attack.nearest_air_defense(air, edges, ["sw"]) == far
+    assert attack.nearest_air_defense(attack.BaseRead("ground", air_defenses=[near]), edges, ["ne"]) is None
+    assert attack.nearest_air_defense(attack.BaseRead("air"), edges, ["ne"]) is None  # none found: the castle
+
+
 def _zapping(monkeypatch, make_game, spells, takes):
     """A Lightning card of ``spells`` and Air Defenses that take ``takes`` (place -> bolts) to go down."""
     game, _ = make_game([np.zeros((720, 1280, 3), np.uint8)])

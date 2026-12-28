@@ -1664,12 +1664,13 @@ def test_builder_collectors_are_looked_at_once_enough_time_has_passed(make_game,
     monkeypatch.setattr(game, "clock", lambda: now[0])
     monkeypatch.setattr(screen_check, "settle", lambda g, steps=None: screen_check.Screen.BUILDER)
     looked = []
-    monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(): looked.append(now[0] / 60) or [])
+    monkeypatch.setattr(builder_tasks, "collect_resources",
+                        lambda g, kinds=(), restore=True: looked.append((now[0] / 60, restore)) or [])
     monkeypatch.setattr(builder_tasks, "attack", lambda g, c, on_stage=None, **kw: SimpleNamespace(stages=1, screen=None))
     for _ in range(7):
         assert bot.builder_cycle()
         now[0] += 12 * 60  # a battle every 12 min
-    assert looked == [0, 36, 72]
+    assert looked == [(0, False), (36, False), (72, False)]
 
 
 def test_home_collectors_are_looked_at_every_few_rounds(make_game, monkeypatch):
@@ -2432,7 +2433,7 @@ def test_the_builder_round_looks_at_the_first_base_before_collecting_moves_off_i
     monkeypatch.setattr(builder_tasks, "clock_ready", lambda g: True)  # (the bubble shows: the gems are read, then boosted)
     monkeypatch.setattr(builder_tasks, "boost_clock_tower", lambda g: order.append("clock") or False)
     monkeypatch.setattr(builder_tasks, "collect_elixir_cart", lambda g, **k: order.append("cart") or False)
-    monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(): order.append("collect") or [])
+    monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(), restore=True: order.append("collect") or [])
     monkeypatch.setattr(builder_tasks, "attack", lambda g, c, on_stage=None, **kw: SimpleNamespace(stages=1, screen=None))
     assert bot.builder_cycle()
     assert order == ["clock", "cart", "collect"]
@@ -3568,12 +3569,15 @@ def test_full_storages_dont_stop_a_clan_games_challenge(make_game, monkeypatch, 
 
     from farmbot.botparts import clan_games as part
 
-    bot = _dark_bot(make_game, monkeypatch, attack__dark_run=False, clan_games__enabled=True,
-                    bot__stop_when_full=["gold", "elixir"], bot__keep_on_when_full=False, bot__mode="home")
+    bot = _dark_bot(make_game, monkeypatch, gold=300_000, elixir=400_000, attack__dark_run=False,
+                    clan_games__enabled=True, bot__stop_when_full=["gold", "elixir"],
+                    bot__keep_on_when_full=False, bot__mode="home")
     monkeypatch.setattr(part.clan_games, "phase", lambda now: ("games", now + timedelta(days=1)))
-    monkeypatch.setattr(bot, "full_storages", lambda *a, **k: {"gold", "elixir"})
     monkeypatch.setattr(bot, "_clan_games", lambda: None)
     bot._games_going = ("A challenge", kind) if going else None
     bot._games_after = bot._now() + timedelta(hours=after)
     assert _searches(bot) is not stops
     assert bot.storage_full is stops
+    if not stops:
+        bot.config.clan_games.extra_battles = False
+        assert not _searches(bot) and bot.storage_full

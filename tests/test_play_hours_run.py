@@ -53,7 +53,7 @@ def test_close_the_emulator_outside_the_hours_sleeps_through_the_schedules_pause
     bot = Bot(game, cfg, sleep_device=lambda: seen.append("slept"))
     monkeypatch.setattr(bot, "pause_reason", lambda: next(reasons))
     monkeypatch.setattr(bot, "_wait_offline", lambda s: seen.append("waited"))
-    monkeypatch.setattr(bot, "_go_offline", lambda why: seen.append("game closed"))
+    monkeypatch.setattr(bot, "_go_offline", lambda why, always=False: seen.append("game closed"))
 
     def cycle():
         seen.append("played")

@@ -100,6 +100,7 @@ def make_bot(monkeypatch, attacks=2):
     bot = botmodule.Bot.__new__(botmodule.Bot)
     bot.config = Config()
     bot.config.bot.max_attacks = attacks
+    bot._bonus_stop = None
     bot.game = SimpleNamespace(device=None)
     bot.attacks, bot.gained, bot.errors, bot._repeats = 0, None, 0, {}
     bot._now = datetime.now

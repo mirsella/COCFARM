@@ -480,7 +480,7 @@ def test_the_goal_is_seen_as_the_last_points_land(monkeypatch):
         monkeypatch.setattr(clan_games, name, lambda *a, value=value, **k: value)
     monkeypatch.setattr(clan_games, "read_score", lambda game: scores.pop(0))
     monkeypatch.setattr(clan_games, "read_board", lambda game: pytest.fail("looked for another challenge"))
-    game = SimpleNamespace(wait=lambda *a, **k: None, find_all=lambda *a, **k: [])
+    game = SimpleNamespace(screen=None, wait=lambda *a, **k: None, find_all=lambda *a, **k: [])
     memory = clan_games.Memory(going=("Bombs Away!", "builder"), going_points=600)
     visit = clan_games.play(game, ClanGamesConfig(enabled=True, goal="10000"), True, memory)
     assert visit.capped and memory.score == 10000 and memory.going is None

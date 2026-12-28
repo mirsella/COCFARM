@@ -10,6 +10,7 @@ on phones), matched as well.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import weakref
@@ -23,6 +24,8 @@ import numpy as np
 from farmbot import imagefile, native
 from farmbot.geometry import Rect
 from farmbot.text import Font, TextStyle
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -223,8 +226,14 @@ def _half(area: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def _scores(image: np.ndarray, picture: np.ndarray, bar: float) -> np.ndarray:
     """The score of ``picture`` at every place in ``image``; with the Rust search, 0 for those under ``bar``."""
+    # The Rust matcher shrinks this already half-size picture again. If a
+    # one-pixel shift changes it as much as its entire contrast, that extra
+    # reduction can miss a perfect match (End Battle on a narrow screen).
     search = native.search(image)
     if search is None:
+        return cv2.matchTemplate(image, picture, cv2.TM_CCOEFF_NORMED)
+    if np.diff(picture.astype(np.int16), axis=0).std() >= picture.std():
+        log.debug("Matching detailed %s template with OpenCV to avoid further downsampling", picture.shape)
         return cv2.matchTemplate(image, picture, cv2.TM_CCOEFF_NORMED)
     scores = np.zeros((image.shape[0] - picture.shape[0] + 1, image.shape[1] - picture.shape[1] + 1), np.float32)
     hits = search.hits(picture, bar)
