@@ -10,8 +10,9 @@ it. Tapping one shows its name, what it asks ("Collect a total of 3x Stars
 from Multiplayer Battles."), its points and its time, and Start. Only one
 runs at a time: it moves to the first place, with a gold frame and its
 progress ("0/3"), and the others grey out. A started challenge can be
-trashed (only a started one: the board shows no other way to get rid of
-one); no other can be started for 10 minutes after.
+trashed; no other can be started for 10 minutes after. An expired one
+has a red frame and a red X instead of a stopwatch. Trashing it frees
+the board immediately, without buying more time.
 
 Which challenges the farm can do:
 
@@ -232,6 +233,7 @@ class Memory:
     def new_going(self, what: tuple[str, str | None] | None, points: int | None = None) -> None:
         """Another challenge is going (or none): its progress starts over."""
         self.ended = self.ended or (self.going is not None and what != self.going)
+        self.sure = False
         self.going, self.going_points, self.progress, self.idle, self.unread = what, points, None, 0, False
 
     def recall(self, tile: Tile) -> bool:
@@ -607,6 +609,31 @@ GOING_SURE = 0.68
 def _clock(game: Game):
     """The stopwatch on the going challenge's tile, if one is going."""
     return game.find(T.CG_GOING, threshold=GOING_SURE) if game.has(T.CG_GOING) else None
+
+
+def _red(image: np.ndarray) -> np.ndarray:
+    return cv2.inRange(image, (0, 0, 155), (112, 112, 255))
+
+
+def _expired_tile(screen: np.ndarray) -> Tile | None:
+    """The red frame around a failed challenge and the red X over its picture.
+    The picture is square; the progress bar adds about a third to its height."""
+    red = _red(screen)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(red)
+    for x, y, w, h, area in stats[1:]:
+        if not (100 <= w <= 190 and 1.2 * w < h < 1.4 * w and 0.18 < area / (w * h) < 0.44):
+            continue
+        # Look for both sides of the frame and both strokes of the X.
+        picture = cv2.resize(red[y:y + w, x:x + w], (16, 16), interpolation=cv2.INTER_AREA)
+        if min(picture[2:-2, 0].mean(), picture[2:-2, -1].mean()) < 128:
+            continue
+        cross = picture[6:10, 6:10]
+        if min(cross.diagonal().mean(), cross[:, ::-1].diagonal().mean()) < 100:
+            continue
+        middle = int(x + w // 2), int(y + w // 2)
+        size = int(w) / (2 * FRAME_SIDE[1])
+        return Tile(middle, None, _picture(screen, middle, size), size=size)
+    return None
 
 
 # Where the board is scrolled to, and the swipe that scrolled it (from the
@@ -1002,6 +1029,30 @@ def trash_going(game: Game) -> bool:
     return trash(game)
 
 
+def _trash_expired(game: Game, tile: Tile) -> bool:
+    """Out of Time offers Add Time (gems) and Trash. Only Trash is safe.
+    There's no Okay: the other challenges come back in colour straight away."""
+    button = _open_tile(game, tile)
+    if button is None or not button.name.startswith(T.CG_TRASH):
+        return False
+    # The lower threshold for noticing a popup isn't enough to tap next
+    # to Add Time. Check the label and its red background on this frame.
+    if button.score < 0.85 or _expired_tile(game.screen) is None:
+        return False
+    x, y = button.point
+    w, h = button.w // 2, button.h // 2
+    if _red(game.screen[y - h:y + h, x - w:x + w]).mean() < 0.25 * 255:
+        return False
+    game.tap_match(button)
+    deadline = game.clock() + POPUP_WAIT
+    while game.clock() < deadline:
+        game.wait(LOOK_POLL, exact=True)
+        game.refresh()
+        if _expired_tile(game.screen) is None and _title(game) is not None and game.find(T.CG_MEDAL):
+            return True
+    return False
+
+
 def army_units(game: Game, wanted: list[str], pictures: dict[str, np.ndarray],
                hero_levels: dict[str, int] | None = None) -> dict[str, bool] | None:
     """Which of ``wanted`` (donate picture names, or ``HOME_HEROES``) the
@@ -1032,6 +1083,36 @@ def army_units(game: Game, wanted: list[str], pictures: dict[str, np.ndarray],
 ARMY_FRESH = 2 * 60 * 60  # s an army reading is kept
 
 
+def _board_score(game: Game, memory: Memory | None,
+                 minimum: tuple[int, int] | None = None) -> tuple[int, int] | None:
+    """A completed challenge sets a lower bound while its medals are flying."""
+    score = read_score(game)
+    if memory is None:
+        return score
+    if score is not None and memory.first_score is None:
+        memory.first_score = score[0]
+    if minimum and (score is None or score[0] < minimum[0]):
+        log.info("Clan Games: score %s hasn't caught up with the completed challenge; counting %d",
+                 score, minimum[0])
+        score = minimum if score is None else (min(minimum[0], score[1]), score[1])
+    if score is None:
+        if memory.score is None:
+            return None
+        log.info("Clan Games: the score didn't read; using the count (%d)", memory.score)
+        return memory.score, 10000
+    memory.score = score[0]
+    return score
+
+
+def _at_goal(score: tuple[int, int] | None, cfg: ClanGamesConfig, memory: Memory | None) -> bool:
+    if score is None or score[0] < min(goal_of(cfg), score[1]):
+        return False
+    log.info("Clan Games: your score reached its goal (%d/%d, goal %d)", *score, goal_of(cfg))
+    if memory is not None:
+        memory.new_going(None)
+    return True
+
+
 def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None = None, full: Collection[str] = (),
          per_battle: dict | None = None, home: bool = True, ended: Callable[[], None] | None = None,
          left: bool = False) -> Visit:
@@ -1051,61 +1132,66 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
     if not open_board(game):
         log.info("Clan Games: the board didn't open (no event button or caravan in view)")
         return visit
-    finished = False  # a challenge was just done: one the farm can't do may be cleared out first
     try:
-        score = read_score(game)
-        if memory is not None:
-            if score is not None:
-                memory.score = score[0]
-                if memory.first_score is None:
-                    memory.first_score = score[0]
-            elif memory.score is not None:
-                score = (memory.score, 10000)  # (as counted: it didn't read)
-        if score is not None and score[0] >= min(goal_of(cfg), score[1]):
-            log.info("Clan Games: your score reached its goal (%d/%d, goal %d)", *score, goal_of(cfg))
+        previous = memory.score if memory is not None else None
+        score = _board_score(game, memory)
+        if _at_goal(score, cfg, memory):
+            return Visit(capped=True, wait=24 * 60 * 60)
+        # The alternatives stay grey after expiry. The Out of Time popup
+        # has a stopwatch of its own, so check the tile first.
+        expired = _expired_tile(game.screen) if game.screen is not None else None
+        active = expired is None and going(game)
+        done = read_progress(game) if active else None
+        remembered = memory is not None and memory.going is not None
+        finished = False
+        minimum = None
+        if expired is not None:
+            log.info("Clan Games: the challenge is out of time")
             if memory is not None:
                 memory.new_going(None)
-            return Visit(capped=True, wait=24 * 60 * 60)
-        done = read_progress(game) if going(game) else None
-        if going(game) and ((done is not None and done[0] >= done[1]) or game.find_all(T.CG_MEDAL)):
-            # (Others in colour while it's going: it's done, whatever the OCR read.)
-            # Done: opening the board just sent its points to the score. The board is
-            # opened again for the next challenge, once they're in.
+            if not cfg.trade_in:
+                log.info("Clan Games: trading in is off; leaving the expired challenge alone")
+                return visit
+            if not _trash_expired(game, expired):
+                log.warning("Clan Games: couldn't confirm the board is free after expiry; looking again later")
+                return Visit(wait=TRASH_WAIT)
+            log.info("Clan Games: trashed the expired challenge")
+        elif active or remembered:
+            # Coloured alternatives mean the challenge ended, even if the
+            # stopwatch is still there. Grey ones alone don't prove expiry.
+            if not ((done and done[0] >= done[1]) or game.find_all(T.CG_MEDAL)):
+                if not active:
+                    log.info("Clan Games: no other challenge can be started: %r is taken to be going still",
+                             memory.going[0])
+                    _keep_board(game)
+                return _while_going(game, cfg, memory, done, score, full, left)
             log.info("Clan Games: %r is done: its points go to your score",
-                     ((memory.going if memory is not None else None) or ("the challenge",))[0])
+                     memory.going[0] if remembered else "the challenge")
             if memory is not None:
-                if memory.score is not None and memory.going_points:
-                    memory.score += memory.going_points  # (counted, in case the score doesn't read)
+                if active and score is not None and previous is not None and memory.going_points:
+                    # The animation can finish before the first read. Count
+                    # from the saved score, in case the second read fails.
+                    memory.score = min(score[1], max(score[0], previous + memory.going_points))
+                    minimum = memory.score, score[1]
                 memory.new_going(None)
             finished = True
             game.wait(MEDALS_WAIT)
+
+        # Restore the player's army once, before choosing a replacement.
+        if active or (ended is not None and (finished or expired is not None)):
             close_board(game)
             if ended is not None:
                 ended()
             if not open_board(game):
                 return visit
-            done = read_progress(game) if going(game) else None
-        if going(game):
-            return _while_going(game, cfg, memory, done, score, full, left)
-        if memory is not None and memory.going is not None and not game.find_all(T.CG_MEDAL):
-            # The others are still grey: it's going on, only its stopwatch wasn't found.
-            log.info("Clan Games: no other challenge can be started: %r is taken to be going still", memory.going[0])
-            _keep_board(game)
-            return _while_going(game, cfg, memory, None, score, full, left)
-        if memory is not None and memory.going is not None:
-            memory.new_going(None)  # it's over: its points may still be flying to the score
-            finished = True
-            game.wait(MEDALS_WAIT)
-            if ended is not None:
-                close_board(game)
-                ended()
-                if not open_board(game):
-                    return visit
-            game.screen = None
+        elif finished:
             game.refresh()
-        score = read_score(game) if finished and memory is not None else None
-        if score is not None:  # (it was read before the points of the challenge just done were in)
-            memory.score = max(score[0], memory.score or 0)
+        if finished:
+            score = _board_score(game, memory, minimum)
+            if _at_goal(score, cfg, memory):
+                return Visit(capped=True, wait=24 * 60 * 60)
+            if going(game):
+                return _while_going(game, cfg, memory, read_progress(game), score, full, left)
         return _from_board(game, cfg, builder, memory, full, per_battle, finished, visit, home)
     finally:
         close_board(game)
@@ -1128,7 +1214,7 @@ def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] |
     if memory is not None:
         if what and what != memory.going:
             memory.new_going(what)  # (another than was kept: its points aren't known)
-        memory.going, memory.sure = what, True
+        memory.sure = what is not None  # a missed read doesn't erase the name or confirm a stale one
     name, kind = what or ("", None)
     if memory is not None and done is not None:
         if done[0] > (memory.progress or 0):

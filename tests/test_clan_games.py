@@ -490,6 +490,137 @@ def test_a_going_challenge_whose_stopwatch_isnt_found_is_kept_while_the_others_a
     assert list((tmp_path / clan_games.BOARD_SCREENS).glob("*.png"))  # kept, to see why
 
 
+def test_a_missed_read_does_not_forget_or_confirm_a_previous_challenge(monkeypatch):
+    memory = clan_games.Memory(going=("Star Collector", "stars"), going_points=800, progress=4)
+    monkeypatch.setattr(clan_games, "read_going", lambda game: None)
+    visit = clan_games._while_going(None, SimpleNamespace(trade_in=False), memory, None, None, ())
+    assert not visit.kind and not memory.sure
+    assert (memory.going == ("Star Collector", "stars") and memory.going_points == 800 and memory.progress == 4)
+
+
+def _expired_board():
+    # On a phone the red frame measures 138 x 181. The X sits over the
+    # picture, above the old progress bar.
+    screen = np.full((920, 1600, 3), 225, np.uint8)
+    red = (30, 20, 230)
+    cv2.rectangle(screen, (690, 140), (827, 320), red, -1)
+    cv2.rectangle(screen, (700, 150), (817, 267), (220, 200, 190), -1)
+    cv2.rectangle(screen, (696, 285), (821, 312), (65, 65, 65), -1)
+    cv2.drawMarker(screen, (759, 209), red, cv2.MARKER_TILTED_CROSS, 40, 10)
+    return screen
+
+
+def test_expiry_needs_both_the_frame_and_the_cross():
+    board = _expired_board()
+    assert clan_games._expired_tile(board).point == (759, 209)
+    board[160:260, 710:810] = 220
+    assert clan_games._expired_tile(board) is None
+    cv2.line(board, (739, 189), (779, 229), (30, 20, 230), 8)
+    assert clan_games._expired_tile(board) is None
+    board = _expired_board()
+    board[:, :702] = 220
+    assert clan_games._expired_tile(board) is None
+
+
+def test_expired_challenge_is_trashed_without_gems_or_a_cooldown(repo_vision, monkeypatch):
+    expired = _expired_board()
+    popup = expired.copy()
+    popup[320:420, 890:1190] = (40, 215, 120)  # Add Time (gems)
+    trash = repo_vision.library.get(T.CG_TRASH)[0][1]
+    h, w = trash.shape[:2]
+    popup[366:366 + h, 1231:1231 + w] = trash
+    free = np.full_like(expired, 225)
+    medal = repo_vision.library.get(T.CG_MEDAL)[0][1]
+    mh, mw = medal.shape[:2]
+    free[285:285 + mh, 799:799 + mw] = medal
+    after_trash = iter([popup, free])
+
+    def screen(device):
+        if len(device.taps) == 2:
+            return next(after_trash, free)
+        return popup if device.taps else expired
+
+    game, device = real_game(repo_vision, screen)
+    monkeypatch.setattr(clan_games, "open_board", lambda game: game.refresh() is not None)
+    monkeypatch.setattr(clan_games, "close_board", lambda game: None)
+    monkeypatch.setattr(clan_games, "_title", lambda game: object())
+    monkeypatch.setattr(clan_games, "read_score", lambda game: (9650, 10000))
+    monkeypatch.setattr(clan_games, "going", lambda game: pytest.fail("the expired tile takes precedence"))
+    memory = clan_games.Memory(going=("Star Collector", "stars"), going_points=800, progress=4, idle=2)
+    restored = []
+
+    def choose(game, cfg, builder, memory, full, per_battle, finished, visit, home):
+        assert game.screen is free and restored == [True] and not finished
+        assert memory.going is memory.going_points is memory.progress is None
+        assert memory.idle == 0 and memory.score == 9650
+        return clan_games.Visit(started="Gold Grab")
+
+    monkeypatch.setattr(clan_games, "_from_board", choose)
+    visit = clan_games.play(
+        game,
+        SimpleNamespace(trade_in=True),
+        False,
+        memory,
+        ended=lambda: restored.append(memory.ended),
+    )
+    assert visit.started == "Gold Grab" and not visit.going
+    (x, y), (tx, ty) = device.taps
+    assert abs(x - 759) < 10 and abs(y - 209) < 10
+    assert 1231 < tx < 1231 + w and 366 < ty < 366 + h
+
+
+@pytest.mark.parametrize("trade_in, button", [(False, None), (True, T.CG_START), (True, T.CG_TRASH)])
+def test_expired_challenge_never_keeps_battles_going(make_game, monkeypatch, trade_in, button):
+    board = _expired_board()
+    board[320:420, 890:1190] = (40, 215, 120)  # Only the paid button is visible.
+    game, device = make_game(lambda d: board)
+    game.refresh()
+    for name, result in (("ready", True), ("open_board", True), ("close_board", None), ("read_score", (9650, 10000))):
+        monkeypatch.setattr(clan_games, name, lambda *_, result=result: result)
+
+    def open_tile(game, tile):
+        assert trade_in
+        return SimpleNamespace(name=button, point=(1020, 360), score=0.9, w=90, h=38)
+
+    monkeypatch.setattr(clan_games, "_open_tile", open_tile)
+    memory = clan_games.Memory(going=("Star Collector", "stars"), going_points=800, sure=True, progress=4)
+    visit = clan_games.play(game, SimpleNamespace(trade_in=trade_in), False, memory)
+    assert not (visit.going or visit.started or visit.traded or device.taps)
+    assert not memory.sure
+    assert memory.going is memory.going_points is memory.progress is None
+    assert memory.score == 9650
+
+
+@pytest.mark.parametrize("active,second_read", [(False, (10000, 10000)), (True, (9950, 10000)), (True, None)])
+def test_medals_reaching_the_goal_prevent_starting_another_challenge(make_game, monkeypatch, active, second_read):
+    game, _ = make_game(lambda d: np.zeros((920, 1600, 3), np.uint8))
+    for name, result in (("ready", True), ("open_board", True), ("close_board", None), ("read_progress", (1, 1))):
+        monkeypatch.setattr(clan_games, name, lambda *_, result=result: result)
+    monkeypatch.setattr(clan_games, "going", lambda game: active and game.clock() < clan_games.MEDALS_WAIT)
+    scores = iter(((9950, 10000), second_read))
+    monkeypatch.setattr(clan_games, "read_score", lambda game: next(scores))
+    monkeypatch.setattr(game, "find_all", lambda *_: [1])
+    monkeypatch.setattr(clan_games, "_from_board", lambda *_: pytest.fail("already at goal"))
+    memory = clan_games.Memory(score=9950, going=("Gold Grab", "loot"), going_points=150)
+    visit = clan_games.play(game, SimpleNamespace(trade_in=True), False, memory)
+    assert visit.capped and memory.score == 10000 and memory.first_score == 9950
+
+
+@pytest.mark.parametrize("previous", [9500, None])
+def test_already_awarded_points_are_not_counted_twice_on_a_failed_reread(make_game, monkeypatch, previous):
+    game, _ = make_game(lambda d: np.zeros((920, 1600, 3), np.uint8))
+    for name in ("ready", "open_board", "close_board"):
+        monkeypatch.setattr(clan_games, name, lambda *_: True)
+    monkeypatch.setattr(clan_games, "going", lambda game: game.clock() < clan_games.MEDALS_WAIT)
+    monkeypatch.setattr(clan_games, "read_progress", lambda game: (1, 1))
+    scores = iter(((9800, 10000), None))
+    monkeypatch.setattr(clan_games, "read_score", lambda game: next(scores))
+    monkeypatch.setattr(clan_games, "_from_board", lambda *_: clan_games.Visit())
+    memory = clan_games.Memory(score=previous, going=("Gold Grab", "loot"), going_points=300)
+    visit = clan_games.play(game, SimpleNamespace(trade_in=True), False, memory)
+    assert not visit.capped and memory.score == 9800
+
+
 def test_a_done_challenges_medals_are_let_land_before_the_board_is_read(repo_vision, monkeypatch):
     """Star Collector done (recorded 2026-11-22): opening the board sends its medals
     flying to the score, over the next tiles; once they're in, all 8 read."""
