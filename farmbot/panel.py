@@ -228,6 +228,8 @@ def points(command: str) -> list[tuple[int, int]] | None:
 ON_OFF = [["true", "On"], ["false", "Off"]]
 SETTINGS: list[tuple[str, str, list[list[str]]]] = [
     ("bot.mode", "Play in", [["auto", "Both"], ["home", "Home"], ["builder", "Builder"]]),
+    ("bot.star_bonus_only", "Stop after Star Bonus", ON_OFF),
+    ("builder.scout_pekka", "Choose P.E.K.K.A. entry", ON_OFF),
     ("bot.full_share", "Stop at storage", [["0.75", "75%"], ["0.9", "90%"], ["0.99", "Full"]]),
     ("bot.finish_star_bonus", "Earn the Star Bonus first", ON_OFF),
     ("clan_games.enabled", "Clan Games", ON_OFF),
@@ -241,6 +243,8 @@ def offered(cfg: Any) -> list[dict[str, Any]]:
     """The settings as the panel shows them."""
     shown = []
     for key, label, choices in SETTINGS:
+        if cfg.bot.star_bonus_only and key in ("bot.full_share", "bot.finish_star_bonus"):
+            continue
         if key == "clan_games.extra_battles" and not cfg.clan_games.enabled:
             continue
         part, name = key.split(".")

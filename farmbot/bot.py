@@ -285,6 +285,10 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self.auto_village: str | None = None
         self._moved_on = False  # this round ended by going on to the other village: it's played next, with no idle wait
         self.full_villages: set[str] = set()
+        # The player can switch between storage and bonus runs on the phone.
+        self._bonus_villages: set[str] = set()
+        self._bonus_stop: str | None = None  # last status of a daily run, including an unreadable strip
+        self._bonus_progress: dict[str, tuple[starbonus.Stars, int]] = {}
         # Mode "auto": no boat to sail to the builder base (it isn't repaired yet), so home only.
         self._no_boat = False
         self._maintenance_since: datetime | None = None  # when this maintenance break was first seen
@@ -607,6 +611,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         cfg = self.config
         if games and (self._for_games(village) or self.past_full and self._games_here(village)):
             return False
+        if self._bonus_only:
+            # The Clan Games board asks before taking a challenge. Don't take
+            # one for Home unless there's a battle left to play there.
+            self.game.refresh()
+            stars = starbonus.read(self.game) if village == "home" else starbonus.read_builder(self.game)
+            return stars is None or stars.done
         if self.past_full:
             if cfg.bot.mode != "auto" or self.full_villages - {village} or (
                     village == "home" and (self._no_boat or "builder_base" in self.locked()
@@ -630,6 +640,73 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 return False
         return True
 
+    @property
+    def _bonus_only(self) -> bool:
+        return self.config.bot.star_bonus_only and not self.past_full
+
+    def _daily_stars(self, where: str) -> starbonus.Stars | None:
+        """A claim can reveal a stacked bonus. Confirm two consecutive
+        completed strips before leaving a village."""
+        read = starbonus.read if where == "home" else starbonus.read_builder
+        done = False
+        for attempt in range(3):
+            if attempt:
+                self.game.wait(0.6)
+                village.clear_popups(self.game)
+            self.game.refresh()
+            stars = read(self.game)
+            if stars is not None and (not stars.done or done):
+                return stars
+            done = stars is not None and stars.done
+        return None
+
+    def _daily_done(self, where: str) -> bool:
+        """Check the selected village just before matchmaking. True means no
+        battle here this round."""
+        name = "home village" if where == "home" else "builder base"
+        stars = self._daily_stars(where)
+        if where == "home":
+            self._bonus_before = stars
+        if self._for_games(where):
+            return False  # explicitly requested extra battles
+        if stars is None:
+            self._bonus_stop = f"Couldn't read the Star Bonus in the {name}"
+            log.warning("%s: stopping before another battle", self._bonus_stop)
+            return True
+        if not stars.done:
+            # A frozen count shouldn't leave a short daily run farming all night.
+            played = self._builder_attacks if where == "builder" else self.attacks - self._builder_attacks
+            previous, since = self._bonus_progress.get(where, (None, 0))
+            if stars != previous:
+                self._bonus_progress[where] = stars, played
+            elif played - since >= 3:
+                self._bonus_stop = f"Star Bonus unchanged for three battles in the {name}"
+                log.warning("%s (%d/%d)", self._bonus_stop, stars.earned, stars.total)
+                return True
+            log.info("Star Bonus in the %s: %d/%d", name, stars.earned, stars.total)
+            return False
+
+        self._no_battle()
+        self._bonus_villages.add(where)
+        self._wake_visit = None
+        other = "builder" if where == "home" else "home"
+        if self.config.bot.mode == "auto" and other not in self._bonus_villages:
+            if other == "builder" and (self._no_boat or self._extra_off("builder")):
+                self._bonus_stop = "Home Star Bonus earned; couldn't reach the builder base"
+                log.warning(self._bonus_stop)
+                return True
+            if other == "home" or "builder_base" not in self.locked():
+                self.auto_village, self._moved_on = other, True
+                self.status(f"Star Bonus earned in the {name}: switching villages")
+                return True
+        if self._games_waiting():
+            self.auto_village = "home"
+            self.rest_full("both villages")
+            return True
+        self._bonus_stop = ("Star Bonuses earned in both villages" if len(self._bonus_villages) == 2
+                            else f"Star Bonus earned in the {name}")
+        return True
+
     def _stars_to_earn(self) -> "starbonus.Stars | None":
         """The day's Star Bonus stars, when some are still to earn and the
         bot is set to earn them."""
@@ -637,13 +714,17 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         stars = self._bonus_before = starbonus.read(self.game)  # (also: whether a window can follow the battle)
         return None if not self.config.attack.star_bonus or stars is None or stars.done else stars
 
-    def _star_bonus_due(self) -> "starbonus.Stars | None":
-        """:meth:`_stars_to_earn`, said in the log: the next battle is then
-        fought for stars."""
-        stars = self._stars_to_earn()
-        if stars is not None:
-            log.info("Star Bonus: %d of %d stars earned today; this battle is fought for stars", stars.earned,
-                     stars.total)
+    def _star_bonus_due(self, daily: bool = False) -> "starbonus.Stars | None":
+        """The day's Star Bonus stars, when some are still to earn and the
+        bot is set to earn them: the next battle is then fought for stars."""
+        if not daily:
+            self.game.refresh()
+            self._bonus_before = starbonus.read(self.game)  # also: whether a reward window can follow
+        stars = self._bonus_before
+        if stars is None or stars.done or not (daily or self.config.attack.star_bonus):
+            return None
+        if not daily:
+            log.info("Star Bonus: %d of %d stars earned today; this battle is fought for stars", stars.earned, stars.total)
         return stars
 
     def _next_is_dark_run(self) -> bool:
@@ -651,7 +732,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         full storages are acted on. Nothing is said (they may still end the
         round), and with no such runs set, nothing is read."""
         acfg = self.config.attack
-        if self.config.search.maintain_only or not attack.is_dark_run(acfg, for_stars=False):
+        if self._bonus_only or self.config.search.maintain_only or not attack.is_dark_run(acfg, for_stars=False):
             return False
         return attack.is_dark_run(acfg, for_stars=self._stars_to_earn() is not None or self._games_fighting())
 
@@ -1080,7 +1161,15 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             wanted = [k for k in wanted if k != "dark"]  # (there's none to fill yet)
         if dark and "dark" not in wanted:
             wanted = []  # (a dark elixir run brings home nothing else: gold and elixir may be full)
-        if wanted and self._farmed("home", wanted, before):
+        daily = self._bonus_only and not waiting
+        if daily:
+            if self._daily_done("home"):
+                return False
+            if before is None:
+                # The bonus check may have cleared a reward over the bars.
+                log.info("Daily search: rechecking storage after the bonus strip became visible")
+                before = self._settled_resources()
+        elif wanted and self._farmed("home", wanted, before):
             if before is not None:  # (with stop_when_any, not all of them need to be)
                 full = search.full_by_amount(before, self._storage_sizes("home"), cfg.bot.full_share)
                 wanted = [k for k in wanted if k in full]
@@ -1091,7 +1180,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if self.resting_full:
             self.resting_full = False
             log.info("Attacking again")
-        reached = [] if waiting or self.past_full else targets_reached(cfg.bot, before)
+        reached = [] if waiting or daily or self.past_full else targets_reached(cfg.bot, before)
         if reached:
             self._no_battle()
             if self._switch_when_full():
@@ -1114,11 +1203,13 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 self.status(f"Saving up: {gold:,} gold is below {least:,}")
                 log.info("Not searching: %s gold is below %s", f"{gold:,}", f"{least:,}")
                 self._no_battle()
+                if daily:
+                    self._bonus_stop = f"Not enough gold to search ({gold:,} of {least:,})"
                 return False
         self.checkpoint()
         bonus, for_stars = None, False  # (as a dark elixir run is)
         if not dark:
-            bonus = self._star_bonus_due()  # (read on the village: the battle menu covers the strip)
+            bonus = self._star_bonus_due(daily)  # (read on the village: the battle menu covers the strip)
             for_stars = bonus is not None or self._fight_for_games()
             dark = attack.is_dark_run(cfg.attack, for_stars)
         # (A dark elixir run brings home nothing else: its room counts, whichever storages are picked to stop at.)
@@ -1145,9 +1236,14 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if cfg.attack.league_bonus and bonus is None:
             # League bonus farming: the bonus is the loot, whatever the base holds; every base is attacked.
             wants = wants.scaled(0)
-        else:
-            wants = self._wants_with_room(wants, before)
         wants = self._games_wants(wants)
+        targets = None
+        if daily and bonus is not None and not self._games_here("home"):
+            targets = search.daily_targets(wants, before, self._storage_sizes("home"), bonus.total - bonus.earned,
+                                           lambda: attack.dragon_approach(self.game, cfg),
+                                           lambda: attack.exposed_loot(self.game, cfg))
+        if targets is None and not (cfg.attack.league_bonus and bonus is None):
+            wants = self._wants_with_room(wants, before)
         seen = self.searched
         games = bool(cfg.clan_games.enabled and self._games_going)
         kept = self._search_kept = searchlog.Search(
@@ -1160,7 +1256,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                                        look=self.game.uses("look_at_bases"),
                                        # (A dark elixir run takes no base under its minimum, near or not.)
                                        near=self.game.uses("near_misses") and not dark,
-                                       judge=self._loot_reach)
+                                       judge=self._loot_reach, daily=targets)
         except Exception:
             kept.done()  # (what it was offered counts, found or not)
             raise
@@ -1182,7 +1278,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         with screens.battling(self.game):
             self._pending.taken = attack.attack(self.game, learning.cfg, target, room=room,
                                                 for_stars=for_stars,
-                                                push=False,  # (fought to its end; the sides stay the army's)
+                                                push=daily and bonus is not None,
                                                 village=self.village)
         fought = getattr(self.game, "last_result", None)
         if fought is not None:
@@ -1421,7 +1517,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 log.info("Couldn't sail home: %s", exc)
         if self.storage_full and self._doing != why:
             self.status(why)
-        if not self.storage_full and self.left_until is None:
+        if self._bonus_stop:
+            self.status(f"Stopped: {self._bonus_stop}")
+        elif not self.storage_full and self.left_until is None:
             self.status(f"Stopped: all {limit} attacks played" if limit and self.attacks >= limit else "Stopped")
         log.info("Finished after %d attack(s)", self.attacks)
         if not self.storage_full and self.left_until is None:
@@ -1517,7 +1615,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                     self._maintenance_since = None
                 if builder_extra:
                     self._extra_fails["builder"] = 0
-                if self.storage_full or self.left_until is not None:
+                if self.storage_full or self._bonus_stop or self.left_until is not None:
                     break
                 if self._hand_off is not None and not (limit and self.attacks >= limit):
                     self._hand_off(0)  # a farm waiting for an emulator slot gets its turn

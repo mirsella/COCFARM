@@ -176,7 +176,12 @@ class VillageMixin:
             self._centred()  # the village as the game just loaded it: kept as the centred one
         if self._pending:
             # Before collecting or training, which would blur the gain.
-            self._settle_attack(self.read_resources())
+            after = self.read_resources()
+            if after is None:
+                log.info("Post-battle resources covered: checking for another reward before reading again")
+                village.clear_popups(self.game)
+                after = self._settled_resources()
+            self._settle_attack(after)
         self.read_storage_max()
         self.know_village()
         self.checkpoint()

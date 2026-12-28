@@ -44,7 +44,10 @@ class RestsMixin:
         ledger = self.game.ledger
         ledger.begin(ledger.village, "rest")
         self.game.note("waits", human.pause_extra(seconds, shortest=1.0), varied - seconds)
-        away = human.distraction(self.game.rng) if self.game.uses("distracted") else 0.0
+        # A short bonus run should check the next bonus promptly. Keep
+        # the configured round delay, breaks and player-touch pauses.
+        distracted = not self._bonus_only and self.game.uses("distracted")
+        away = human.distraction(self.game.rng) if distracted else 0.0
         self.game.note("distracted", human.DISTRACTED_EXTRA, away)
         if away:
             log.info("Distracted: the next round starts %d s later", away)

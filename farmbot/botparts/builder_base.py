@@ -142,7 +142,7 @@ class BuilderBaseMixin:
         # in on what they upgraded, and the battle zooms out by itself, so
         # it isn't put back. Unless mode "auto" may sail home first.
         wanted = [k for k in self.config.bot.stop_when_full if k in ("gold", "elixir")]  # (no dark elixir here)
-        may_leave = self.config.bot.mode == "auto" and bool(wanted)
+        may_leave = self._bonus_only or (self.config.bot.mode == "auto" and bool(wanted))
         wake = self._wake_on() and any(self._bb_slots_wanted().values())
         # The upgrades before the walls' place in the order, and after it (none: walls last, as by default).
         toward = bob.picks(self.village) if bcfg.toward_bob else None  # (None: not on, or B.O.B unlocked)
@@ -214,7 +214,15 @@ class BuilderBaseMixin:
             if wake and self._bb_go_home():
                 self._no_battle()
                 return False
-        if may_leave and self._farmed("builder", wanted):
+        if self._bonus_only:
+            if self._daily_done("builder"):
+                # Short runs often finish between scheduled visits. Collect
+                # the last defenses unless we already tried this round.
+                if ("builder" in self._bonus_villages and self._cart_due is not None
+                        and 0 < self._since_cart < self._cart_due):
+                    self._elixir_cart(final=True)
+                return False
+        elif may_leave and self._farmed("builder", wanted):
             self._village_full("builder")
             return False
         self.checkpoint()

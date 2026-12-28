@@ -308,6 +308,8 @@ class AccountsMixin:
             self.storage_full = self.resting_full = False
             self.auto_village = None
             self.full_villages = set()
+            self._bonus_villages.clear()
+            self._bonus_progress.clear()
             self._no_boat = False
             self._idle_rounds, self._town_hall_rested, self._town_hall_asked = 0, False, None
             self._storage_max_reads = {}
