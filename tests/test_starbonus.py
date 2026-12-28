@@ -90,3 +90,16 @@ def test_the_builder_bases_count_is_read(make_game, monkeypatch, lines, stars):
     assert starbonus.left(game, "builder") == stars
     monkeypatch.setattr(game, "find", lambda name, **k: None)
     assert starbonus.left(game, "builder") is None  # Battle covered (a popup over it): not known
+
+
+def test_missing_ocr_doesnt_mean_the_builder_bonus_is_done_when_the_count_is_visible(make_game, monkeypatch):
+    from types import SimpleNamespace
+
+    from farmbot import redact
+    from conftest import blank_screen
+
+    game, _ = make_game(lambda d: blank_screen())
+    game.refresh()[580:605, 110:140] = 245
+    monkeypatch.setattr(game, "find", lambda name: SimpleNamespace(x=145, y=672))
+    monkeypatch.setattr(redact, "read_text", lambda *a: [])
+    assert starbonus.read_builder(game) is None

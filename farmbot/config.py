@@ -874,6 +874,8 @@ class BotConfig:
     # A village isn't done while its day's Star Bonus has stars to earn,
     # however full its storages.
     finish_star_bonus: bool = False
+    # Stop at the Star Bonus itself, regardless of how full the storages are.
+    star_bonus_only: bool = False
     # ...or, on, only stop attacking: donating, collecting and upgrades go on,
     # and attacks start again once a storage has room (spent on upgrades).
     keep_on_when_full: bool = False

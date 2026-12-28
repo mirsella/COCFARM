@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Callable
 import cv2
 
 from farmbot import hud, human
-from farmbot.config import RegionsConfig, SearchConfig
+from farmbot.config import SEARCH_TOP, RegionsConfig, SearchConfig
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
 from farmbot.text import SCENERY, SNOW, YELLOW, TextStyle
@@ -91,6 +91,97 @@ def is_worth_attacking(loot: Loot, criteria: SearchConfig) -> bool:
     ]
     enough = any(checks) if criteria.match_any else all(checks)
     return enough
+
+
+@dataclass(frozen=True)
+class DailyTargets:
+    """Space left before matchmaking and the cost of reaching this base's Hall."""
+
+    room: Loot
+    stars_left: int
+    approach: Callable[[], float | None]
+    exposed: Callable[[], bool] | None = None
+
+    def _floor(self, count: int) -> float:
+        """Minimum share of each useful resource, even with a deep Hall."""
+        if self.stars_left == 1:  # 50% destruction alone finishes the bonus
+            if count >= 16:
+                return 0.60
+            if count >= 8:
+                return 0.75
+            if count >= 3:
+                return 0.90
+        elif count >= 8:
+            return 0.75 if count >= 16 else 0.85
+        return 1.0
+
+    def accepts(self, loot: Loot, wanted: SearchConfig, count: int, boost: int = 1) -> bool:
+        # Give rich bases first pick. From opponent four, let a confirmed
+        # event boost cover up to a quarter extra, before capping at room.
+        if boost > 1 and count >= 4:
+            loot = Loot(loot.gold * 5 // 4, loot.elixir * 5 // 4, loot.dark)
+        gold, elixir = min(loot.gold, self.room.gold), min(loot.elixir, self.room.elixir)
+        dark = min(loot.dark, self.room.dark)
+        need_gold = min(wanted.min_gold, self.room.gold)
+        need_elixir = min(wanted.min_elixir, self.room.elixir)
+        total = need_gold + need_elixir
+        last = self.stars_left == 1
+        if total:
+            enough = (gold >= need_gold and elixir >= need_elixir
+                      or gold + elixir >= wanted.min_gold + wanted.min_elixir and dark >= 10_000)
+            share = (gold + elixir) / total
+            floor = self._floor(count)
+            if not enough and gold >= floor * need_gold and elixir >= floor * need_elixir:
+                log.info("Daily search: taking at least %.0f%% of each useful target after %d bases",
+                         floor * 100, count)
+                return True
+        else:
+            # Only dark elixir still fits. Give it a few offers, then
+            # finish the bonus even if every opponent has little to steal.
+            need = min(10_000, self.room.dark)
+            enough = dark >= need or count >= min(4, wanted.max_searches)
+            share = dark / need if need else 1.0
+        # Save the building search for plausible offers. An exposed Hall
+        # can finish the bonus for slightly less loot. A deep Hall only
+        # vetoes a marginal offer early; never pass up a windfall for it.
+        if not enough and share < (0.70 if last else 0.90):
+            return False
+        can_pass = count < min(3, wanted.max_searches) and share < 1.2
+        if enough and not can_pass:
+            return True
+        cost = self.approach()
+        if cost is not None:
+            log.info("Daily search: dragon route %.0f, %d star(s) left, usable %d gold, %d elixir, %d dark",
+                     cost, self.stars_left, gold, elixir, dark)
+            if cost <= (340 if last else 285):
+                return True
+        if last and self.exposed and self.exposed():
+            log.info("Daily search: exposed resource buildings for the last star")
+            return True
+        if cost is None:
+            log.info("Daily search: no reliable dragon route; deciding by usable loot")
+            return enough
+        # With nothing left to store, give a short route one extra chance.
+        if not total and not self.room.dark and cost > 400 and count == 1 and can_pass:
+            return False
+        if cost >= 520 and can_pass:
+            return False
+        return enough
+
+
+def daily_targets(wanted: SearchConfig, before: Loot | None, sizes: dict[str, int],
+                  stars_left: int, approach: Callable[[], float | None],
+                  exposed: Callable[[], bool] | None = None) -> DailyTargets | None:
+    """Only the automatic high-Town-Hall minimums can be traded against stars."""
+    if (wanted.minimums_by_hand or wanted.match_any or wanted.min_dark
+            or wanted.min_gold != SEARCH_TOP or wanted.min_elixir != SEARCH_TOP):
+        return None
+    if before is None or any(sizes.get(k, 0) <= 0 for k in ("gold", "elixir", "dark")):
+        log.info("Daily search: storage room unknown; keeping normal minimums")
+        return None
+    room = Loot(*(max(0, sizes[k] - getattr(before, k)) for k in ("gold", "elixir", "dark")))
+    log.info("Daily search: room for %d gold, %d elixir, %d dark", room.gold, room.elixir, room.dark)
+    return DailyTargets(room, stars_left, approach, exposed)
 
 
 LOWEST_SHARE = 0.5  # a long search lowers the minimums to half of them at most
@@ -487,8 +578,9 @@ def start_search(game: Game, super_troops: bool = False, dark: int | None = None
         # Overview" after an update): closed, and Battle tapped once more.
         from farmbot.tasks.village import clear_popups
 
-        if clear_popups(game, rounds=2):
+        if clear_popups(game):
             log.info("A window opened instead of the battle menu: closed it")
+            game.refresh()
         if not (game.find(T.FIND_MATCH) or game.click(T.BATTLE)) or not _find_a_match(game, timeout=5):
             raise SearchError("find-a-match button did not appear")
     # Newer versions confirm the army first; older ones go straight to scouting.
@@ -757,7 +849,8 @@ def _unread_loot(game: Game, regions: RegionsConfig, reads: list) -> str:
 
 
 def search(game: Game, criteria: SearchConfig, regions: RegionsConfig, on_base: BaseCallback | None = None,
-           zoom_out: bool = False, look: bool = False, near: bool = False, judge: ReachJudge | None = None) -> Loot:
+           zoom_out: bool = False, look: bool = False, near: bool = False, judge: ReachJudge | None = None,
+           daily: DailyTargets | None = None) -> Loot:
     """Press Next until a base meets ``criteria``; returns its loot.
     ``zoom_out``: the village was left zoomed in (on an upgrade), and the
     battle opens at its zoom: zoom out on the first base. ``look``: look at
@@ -765,6 +858,8 @@ def search(game: Game, criteria: SearchConfig, regions: RegionsConfig, on_base: 
     ``near``: "Imperfect choices": a base just under the minimums is
     sometimes attacked, one just over them sometimes passed over.
     ``judge``: how far out a base's loot sits, for ``min_loot_reach``.
+    ``daily``: balance usable loot and a short route to the Star Bonus
+    in place of random near misses for automatic high-level minimums.
 
     Must be called after :func:`start_search`. Raises :class:`SearchError`
     if the search gets stuck or exceeds ``criteria.max_searches``.
@@ -813,9 +908,10 @@ def search(game: Game, criteria: SearchConfig, regions: RegionsConfig, on_base: 
         if boost is None:
             boost = loot_boost(game, regions, loot.elixir)
             if boost > 1:
-                log.info("Loot boost %dx on: each base is judged on its loot shown divided by %d", boost, boost)
+                log.info("Loot boost %dx on: reporting unboosted amounts%s", boost,
+                         "; daily targets count 25% extra from base four" if daily else "")
         held = unboosted(loot, boost)
-        accepted = _judge(game, count, held, boost, wanted, near, judge)
+        accepted = _judge(game, count, held, boost, wanted, near, judge, daily)
         if on_base:
             on_base(held, accepted)
         look_at_base(game, held, wanted, accepted, look)
@@ -849,10 +945,10 @@ def _read_loot(game: Game, regions: RegionsConfig, zoomed: bool,
 
 
 def _judge(game: Game, count: int, held: Loot, boost: int, wanted: SearchConfig, near: bool,
-           judge: ReachJudge | None) -> bool:
+           judge: ReachJudge | None, daily: DailyTargets | None = None) -> bool:
     """Whether to attack base ``count``, whose loot (boost taken off) is ``held``; logs the verdict."""
-    accepted = is_worth_attacking(held, wanted)
-    slip = near_miss(game.rng, held, wanted, accepted) if near else None
+    accepted = daily.accepts(held, wanted, count, boost) if daily else is_worth_attacking(held, wanted)
+    slip = near_miss(game.rng, held, wanted, accepted) if near and not daily else None
     if slip is not None:
         accepted = slip
     deep = too_deep(judge, held, wanted) if accepted else None

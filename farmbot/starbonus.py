@@ -25,10 +25,11 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from farmbot import redact
+from farmbot import hud, redact
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
 from farmbot.text import fraction_by_digits
+from farmbot.vision import Match
 
 log = logging.getLogger(__name__)
 
@@ -75,14 +76,13 @@ def _middle(screen: np.ndarray, x: int, y: int) -> tuple[float, float]:
     return float(hsv[1]), float(hsv[2])
 
 
-def _strip(game: Game) -> Rect | None:
-    """Where the home village's strip may be (the Battle button in sight)."""
-    battle = game.find(T.BATTLE)
-    if battle is None:
-        return None
+def _stars_above(game: Game, battle: Match) -> list[Match]:
+    """Keep the phone threshold consistent even when checking for a vanished strip."""
     w, h = game.size
     left, top = max(battle.x + AREA[0], 0), max(battle.y + AREA[1], 0)
-    return Rect(left, top, min(AREA[2], w - left), min(AREA[3], h - top))
+    strip = Rect(left, top, min(AREA[2], w - left), min(AREA[3], h - top))
+    # On a phone the gold frame can lower a star to 0.83.
+    return game.find_all(T.STAR_BONUS, 0.80 if hud.on_phone(game) else None, region=strip)
 
 
 def read(game: Game) -> Stars | None:
@@ -98,7 +98,7 @@ def read(game: Game) -> Stars | None:
         left, top = max(battle.x + BUTTON[0], 0), max(battle.y + BUTTON[1], 0)
         if game.find(T.STAR_BONUS_DONE, region=Rect(left, top, BUTTON[2], BUTTON[3])) is not None:
             return Stars(STARS, STARS)  # the day's bonus received
-    found = sorted(game.find_all(T.STAR_BONUS, region=_strip(game)), key=lambda m: -m.score)
+    found = sorted(_stars_above(game, battle), key=lambda m: -m.score)
     stars = []
     for m in found:
         if all(abs(m.x - s.x) > SAME_STAR or abs(m.y - s.y) > SAME_STAR for s in stars):
@@ -142,16 +142,22 @@ def read_builder(game: Game) -> Stars | None:
         counted = COUNTED.search(text.replace("O", "0").replace("o", "0"))
         if counted and int(counted[2]) in BUILDER_STARS and int(counted[1]) <= int(counted[2]):
             return Stars(int(counted[1]), int(counted[2]))
-    return None if lines else Stars(1, 1)  # (nothing written there: received)
+    # OCR can return no lines even with the bright star and digits in view.
+    # Don't count a failed reading as a vanished strip.
+    if lines or np.count_nonzero(part.min(axis=2) > 175) > 150:
+        return None
+    return Stars(1, 1)  # nothing written there: received
 
 
 def left(game: Game, where: str) -> int | None:
     """How many stars the day's bonus still wants in village ``where`` ("home"
     or "builder"), or None when that can't be told from this screen."""
-    if game.find(T.BATTLE if where == "home" else T.BB_BATTLE) is None:
-        return None
     stars = read(game) if where == "home" else read_builder(game)
     if stars is not None:
         return stars.total - stars.earned
     # Home, no star at all: received, on versions of the game whose strip goes then. Some: not all of them read.
-    return 0 if where == "home" and game.find(T.STAR_BONUS, region=_strip(game)) is None else None
+    if where == "home" and game.has(T.STAR_BONUS):
+        battle = game.find(T.BATTLE)
+        if battle and not _stars_above(game, battle):
+            return 0
+    return None

@@ -69,7 +69,8 @@ class ClanGamesMixin:
 
     def _still_farmed(self, where: str) -> bool:
         """Whether battles are fought in this village whatever the Clan Games."""
-        return (self.config.bot.mode in (where, "auto") and where not in self.full_villages
+        done = self._bonus_villages if self._bonus_only else self.full_villages
+        return (self.config.bot.mode in (where, "auto") and where not in done
                 and not self.storage_full)
 
     def _games_look_due(self) -> bool:

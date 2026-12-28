@@ -48,6 +48,19 @@ def test_search_skips_poor_bases(make_game):
     assert [ok for _, ok in seen] == [False, False, True]
 
 
+def test_daily_search_checks_the_route_before_accepting_unboosted_loot(make_game, monkeypatch):
+    bases = [(2_000_000, 1_000_000, 0), (2_400_000, 2_400_000, 0), (1_800_000, 1_800_000, 0)]
+    game, device = make_game(lambda d: scout_screen(bases[next_presses(d)]))
+    monkeypatch.setattr(search, "loot_boost", lambda *args: 2)
+    cfg = Config()
+    cfg.search.min_gold = cfg.search.min_elixir = 1_200_000
+    cfg.search.min_dark = 0
+    costs = iter([600, 305])  # the poor offer doesn't need a scan
+    daily = search.DailyTargets(search.Loot(5_000_000, 4_000_000, 80_000), 1, lambda: next(costs))
+    result = search.search(game, cfg.search, cfg.regions, daily=daily, near=True)
+    assert next_presses(device) == 2 and result == search.Loot(*bases[2])
+
+
 def test_search_detects_stuck_screen(make_game):
     game, _ = make_game(lambda d: scout_screen((1_000, 1_000, 0)))
     with pytest.raises(search.SearchError, match="stuck"):
@@ -1312,6 +1325,18 @@ def test_stop_now_ends_a_pause(make_game):
         Bot(game, Config(), pause_event=pause).checkpoint()
 
 
+@pytest.mark.parametrize("daily, expected", [(True, 5), (False, 45)])
+def test_daily_run_keeps_the_round_delay_without_an_extra_distraction(make_game, monkeypatch, daily, expected):
+    game, _ = make_game(lambda d: blank_screen())
+    bot = Bot(game, Config())
+    bot.config.bot.star_bonus_only = daily
+    monkeypatch.setattr(game, "uses", lambda name: name == "distracted")
+    monkeypatch.setattr("farmbot.bot.human.distraction", lambda rng: 40)
+    start = game.clock()
+    bot._rest_after_round(5)
+    assert game.clock() - start == pytest.approx(expected)
+
+
 def test_pause_cuts_the_wait_between_rounds_short(make_game):
     import threading
 
@@ -2032,6 +2057,105 @@ def test_home_battles_are_fought_for_stars_until_the_star_bonus_is_earned(make_g
     cfg.attack.star_bonus = False  # (switched off: farmed as ever)
     assert bot.cycle()
     assert fought[-1] is False
+
+
+def test_daily_run_keeps_loot_filters_then_stops_before_another_search(make_game, monkeypatch):
+    from farmbot import starbonus
+
+    game, _ = make_game(lambda d: blank_screen())
+    cfg = Config()
+    cfg.bot.star_bonus_only, cfg.bot.mode = True, "home"
+    cfg.bot.stop_when_full, cfg.bot.stop_at_gold = ["gold"], 500
+    cfg.storage.gold, cfg.search.min_own_gold_share = 1000, 0
+    cfg.search.min_elixir, cfg.attack.star_bonus = 700_000, False
+    bot = Bot(game, cfg)
+    monkeypatch.setattr(screen_check, "settle", lambda g: screen_check.Screen.HOME)
+    monkeypatch.setattr(bot, "check_account", lambda: False)
+    monkeypatch.setattr(bot, "maintain_village", lambda: None)
+    monkeypatch.setattr(bot, "read_resources", lambda: search.Loot(1000, 0, 0))
+    monkeypatch.setattr(bot, "_home_after_battle", lambda: False)
+    readings = iter([None, 4, 5, 0, 5, 5])  # covered, one left, a stacked bonus, then done
+    monkeypatch.setattr(starbonus, "read", lambda g: starbonus.Stars(n, 5) if (n := next(readings)) is not None else None)
+    menus, fought = [], []
+    monkeypatch.setattr(search, "start_search", lambda *a: menus.append(1) or 0)
+    daily = []
+    monkeypatch.setattr(search, "search", lambda g, c, *a, **k:
+                        daily.append(k["daily"]) or search.Loot(0, c.min_elixir, 0))
+    monkeypatch.setattr(attack, "attack", lambda g, c, target, **k:
+                        fought.append((target.elixir, k["for_stars"], k["push"])))
+    assert bot.cycle()
+    cfg.search.min_gold = cfg.search.min_elixir = 1_200_000
+    cfg.search.min_dark = 0
+    cfg.storage.elixir, cfg.storage.dark = 2_000_000, 100_000
+    # A reward covered the balances until the bonus strip became visible.
+    balances = iter([None, search.Loot(1000, 0, 0), search.Loot(1000, 0, 0)])
+    monkeypatch.setattr(bot, "read_resources", lambda: next(balances, None))
+    assert bot.cycle()
+    assert not bot.cycle() and bot._bonus_stop == "Star Bonus earned in the home village"
+    assert len(menus) == 2 and fought == [(700_000, True, True), (1_200_000, True, True)]
+    assert daily[0] is None
+    assert daily[1].stars_left == 5 and daily[1].room == search.Loot(0, 2_000_000, 100_000)
+    assert not bot.storage_full
+
+
+@pytest.mark.parametrize("mode", ["builder", "auto"])
+def test_daily_builder_battles_end_at_the_bonus_even_without_storage_targets(make_game, monkeypatch, mode):
+    from farmbot import starbonus
+
+    game, _ = make_game(lambda d: blank_screen())
+    cfg = Config()
+    cfg.bot.mode, cfg.bot.stop_when_full, cfg.bot.star_bonus_only = mode, [], True
+    cfg.storage.builder_read = cfg.builder.collect_cart = cfg.builder.collect_resources = cfg.builder.clock_tower = False
+    bot = Bot(game, cfg)
+    monkeypatch.setattr(screen_check, "settle", lambda g: screen_check.Screen.BUILDER)
+    monkeypatch.setattr(bot, "check_account", lambda: False)
+    monkeypatch.setattr(bot, "_builder_battle", lambda *a: True)
+    if mode == "auto":
+        monkeypatch.setattr(starbonus, "read", lambda g: starbonus.Stars(5, 5))
+        assert bot._daily_done("home") and bot.playing() == "builder" and not bot._bonus_stop
+    readings = iter([8, 9, 9])
+    monkeypatch.setattr(starbonus, "read_builder", lambda g: starbonus.Stars(next(readings), 9))
+    assert bot.builder_cycle()
+    visits = []
+    bot._since_cart, bot._cart_due = 1, 4
+    monkeypatch.setattr(bot, "_elixir_cart", lambda final=False: visits.append(final))
+    assert not bot.builder_cycle()
+    assert visits == [False, True]
+    assert bot._bonus_stop == ("Star Bonuses earned in both villages" if mode == "auto"
+                               else "Star Bonus earned in the builder base")
+
+
+@pytest.mark.parametrize("daily_first", [False, True])
+def test_changing_the_phone_stop_rule_rechecks_the_other_village(make_game, monkeypatch, daily_first):
+    from farmbot import panel, starbonus
+
+    game, _ = make_game(lambda d: blank_screen())
+    cfg = Config()
+    cfg.bot.mode, cfg.bot.star_bonus_only = "auto", daily_first
+    bot = Bot(game, cfg)
+    monkeypatch.setattr(starbonus, "read", lambda g: starbonus.Stars(5, 5))
+    monkeypatch.setattr(starbonus, "read_builder", lambda g: starbonus.Stars(9, 9))
+    assert (bot._daily_done if daily_first else bot._village_full)("home")
+    assert bot.playing() == "builder" and not bot._still_farmed("home")
+    panel.change(cfg, "bot.star_bonus_only", "false" if daily_first else "true")
+    assert bot._still_farmed("home")
+    assert (bot._village_full if daily_first else bot._daily_done)("builder")
+    assert bot.playing() == "home" and not bot.storage_full and not bot._bonus_stop
+
+
+def test_daily_run_doesnt_farm_blind_or_with_a_frozen_count(make_game, monkeypatch):
+    from farmbot import starbonus
+
+    game, _ = make_game(lambda d: blank_screen())
+    bot = Bot(game, Config())
+    bot.config.bot.star_bonus_only = True
+    monkeypatch.setattr(starbonus, "read", lambda g: starbonus.Stars(2, 5))
+    assert not bot._daily_done("home")
+    bot.attacks = 3
+    assert bot._daily_done("home") and "unchanged" in bot._bonus_stop
+    monkeypatch.setattr(starbonus, "read_builder", lambda g: None)
+    assert bot._daily_done("builder") and "Couldn't read" in bot._bonus_stop
+    assert not bot._bonus_villages
 
 
 def test_a_big_card_with_refused_taps_is_emptied_in_the_end(make_game, caplog):
