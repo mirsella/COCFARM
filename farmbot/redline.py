@@ -138,6 +138,17 @@ def _strokes(mask: np.ndarray, cfg: RedLineConfig) -> np.ndarray:
     return np.isin(labels, long).astype(np.uint8) * 255
 
 
+def builder_line(screen: np.ndarray) -> np.ndarray:
+    """Thin red diagonals on the teal or blue ground of either Builder stage.
+    Remove solid red areas first (End Battle, lava and lit defenses)."""
+    b, g, r = cv2.split(screen.astype(np.int16))
+    red = (r > g + 25) & (r > b + 25) & (g < 150) & (abs(b - g) < 41)
+    mask = red.astype(np.uint8) * 255
+    thick = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    mask &= ~cv2.dilate(thick, np.ones((5, 5), np.uint8))
+    return _strokes(mask, RedLineConfig(line_length=21, line_min_stroke=43, iso_ratio=0.75))
+
+
 def _line_kernel(length: int, slope: float) -> np.ndarray:
     """A one-pixel line ``length`` wide at ``slope`` (y down), as a kernel."""
     h = round(length * abs(slope)) + 1
