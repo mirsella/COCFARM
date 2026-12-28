@@ -1438,6 +1438,15 @@ def _hero_bar(screen, card, share):
     cv2.rectangle(screen, (left, card.top - 12), (left + int((right - left) * share) - 1, card.top - 6), (40, 200, 40), -1)
 
 
+def test_grass_extending_past_a_waiting_siege_card_doesnt_skip_its_deployment():
+    screen = blank_screen()
+    card = attack.armybar.Card(200, 295, 200, 310, "siege", 135)
+    screen[175:182, 170:330] = (40, 200, 40)
+    assert not attack._out_already(screen, card)
+    _hero_bar(screen, card, 1)
+    assert attack._out_already(screen, card)
+
+
 def test_hero_health_is_read_from_its_bar(make_game):
     battle = SimulatedBattle([("troop", 1), ("single", 1)])
     game, _ = make_game(lambda d: scout_screen((1, 1), battle))

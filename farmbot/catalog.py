@@ -103,6 +103,8 @@ PICTURES: list[Picture] = [
             "(Dragon, Electro Dragon, Balloon...): its lower half, below the \"xN\" count (the count changes) "
             "and above the level; one picture per troop. With an air army, war and ranked attacks go in "
             "facing the most Air Defenses.", STAR_PLANS, folder=True),
+    Picture(T.BONUS_COOKIE, "C.O.O.K.I.E. event troops", "The portrait on the extra troop card during the "
+            "event. These join the attack without changing the regular army's deployment plan.", STAR_PLANS),
     Picture(T.GROUND_CARDS, "Ground troop cards", "Troop bar during a battle: the picture of a ground troop's "
             "card: its lower half, below the \"xN\" count and above the level; one picture per troop. "
             "With a ground army, the heroes and siege go in first in war and ranked attacks, to open the "

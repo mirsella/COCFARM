@@ -425,14 +425,46 @@ def _zapping(monkeypatch, make_game, spells, takes):
 def test_lightning_brings_the_air_defenses_down_one_after_the_other(make_game, monkeypatch):
     near, mid, far, last = (950, 300), (700, 400), (450, 520), (300, 600)
     game, card, hit = _zapping(monkeypatch, make_game, 11, {near: 3, mid: 4, far: 4, last: 3})
-    assert attack.zap_air_defenses(game, Config(), card, 11, [far, last, near, mid], (1050, 230)) == 0
+    bolts = {card: 11}
+    attack.zap_air_defenses(game, Config(), bolts, [far, last, near, mid], (1050, 230))
+    assert bolts[card] == 0
     assert hit == {near: 3, mid: 4, far: 4}  # the nearest first, a fourth only where three weren't enough
+
+
+def test_donated_lightning_finishes_the_surviving_launcher(make_game, monkeypatch):
+    near, mid, far, last = (950, 300), (700, 400), (450, 520), (300, 600)
+    game, card, hit = _zapping(monkeypatch, make_game, 13, {near: 4, mid: 4, far: 4, last: 4})
+    # This fixture tracks both stacks together; a card's xN never
+    # includes the donated stack. Use the taps for per-card counts here.
+    monkeypatch.setattr(attack, "read_count", lambda *a: None)
+    hits = {}
+    air = [near, mid, far, last]
+    bolts = {card: 11}
+    attack.zap_air_defenses(game, Config(), bolts, air, near, hits=hits)
+    assert bolts[card] == 0
+    assert hit == {near: 4, mid: 4, far: 3}
+    donated = Card(1250, 1345, 640, 750, "spell", 120.0)
+    bolts = {donated: 2}
+    attack.zap_air_defenses(game, Config(), bolts, air, near, hits=hits)
+    assert bolts[donated] == 0
+    assert hit == {near: 4, mid: 4, far: 4, last: 1}
+
+
+def test_lightning_clears_the_flight_path_before_nearer_flank_defenses(make_game, monkeypatch):
+    flank, core, front = (230, 230), (690, 400), (400, 390)
+    game, card, hit = _zapping(monkeypatch, make_game, 8, {flank: 3, core: 4, front: 4})
+    bolts = {card: 8}
+    attack.zap_air_defenses(game, Config(), bolts, [flank, core, front], (200, 400), (800, 400))
+    assert bolts[card] == 0
+    assert list(hit.items()) == [(front, 4), (core, 4)]
 
 
 def test_lightning_left_over_is_kept_and_none_is_poured_on_one_that_stays_up(make_game, monkeypatch):
     near, far = (950, 300), (450, 520)
     game, card, hit = _zapping(monkeypatch, make_game, 11, {near: 99, far: 3})
-    assert attack.zap_air_defenses(game, Config(), card, 11, [far, near], (1050, 230)) == 2
+    bolts = {card: 11}
+    attack.zap_air_defenses(game, Config(), bolts, [far, near], (1050, 230))
+    assert bolts[card] == 2
     assert hit == {near: attack.ZAP_MOST, far: 3}
 
 
@@ -456,12 +488,37 @@ def test_lightning_left_over_goes_on_the_air_defenses_out_of_view(make_game, mon
         (x, y) for x, y in [(705, 250), hidden, boost]  # (the first: the known one, moved)
         if region.y <= y < region.y + region.h])
     troop = Card(270, 365, 640, 750, "troop", 120.0)
-    assert attack.zap_out_of_view(game, Config(), card, 11, [known], (650, 500), troop) == 4
+    bolts = {card: 11}
+    attack.zap_out_of_view(game, Config(), bolts, [known], (650, 500), troop)
+    assert bolts[card] == 4
     assert hit == {boost: 3, hidden: 4}
     assert pulls[0] < 0 < pulls[2] and pulls[1] == pulls[3] == "back"
     assert tapped == [troop.center] * 3  # before each drag: one with a Lightning picked could cast it
     pulls.clear()
-    assert attack.zap_out_of_view(game, Config(), card, 2, [known], (650, 500), troop) == 2 and not pulls  # too few left
+    attack.zap_out_of_view(game, Config(), {card: 2}, [known], (650, 500), troop)
+    assert not pulls  # too few left
+
+
+def test_donated_lightning_completes_a_hidden_launcher_before_panning_back(make_game, monkeypatch):
+    hidden = (640, 400)
+    game, card, hit = _zapping(monkeypatch, make_game, 4, {hidden: 4})
+    game.screen = np.zeros((773, 1718, 3), np.uint8)
+    monkeypatch.setattr(attack, "read_count", lambda *a: None)
+    monkeypatch.setattr(attack, "_air_defenses_on", lambda *a: [hidden])
+    monkeypatch.setattr(game, "tap", lambda *a: None)
+
+    @contextlib.contextmanager
+    def dragged(dx, dy):
+        assert dy < 0
+        yield (dx, dy)
+        assert hit == {hidden: 4}
+
+    monkeypatch.setattr(game, "dragged_view", dragged)
+    donated = Card(1250, 1345, 640, 750, "spell", 120.0)
+    troop = Card(270, 365, 640, 750, "troop", 120.0)
+    bolts = {card: 2, donated: 2}
+    attack.zap_out_of_view(game, Config(), bolts, [], (650, 500), troop)
+    assert bolts == {card: 0, donated: 0}
 
 
 def test_air_defenses_are_looked_for_with_an_air_army_only(make_game, monkeypatch, tmp_path):

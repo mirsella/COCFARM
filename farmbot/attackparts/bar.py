@@ -11,7 +11,7 @@ import numpy as np
 from farmbot import armybar, diag, text
 from farmbot.armybar import Card
 from farmbot.config import Config
-from farmbot.game import Game
+from farmbot.game import Game, T
 from farmbot.geometry import Rect
 
 log = logging.getLogger("farmbot.tasks.attack")  # (its lines keep the name they had in attack.py)
@@ -30,7 +30,9 @@ def read_count(game: Game, card: Card, cfg: Config) -> int | None:
     """The "xN" on a troop or spell card, or ``None`` if it cannot be read."""
     width = card.right - card.left
     region = Rect(card.left + int(width * 0.45), card.top - 6, int(width * 0.55), 28)
-    pieces = text.segment(game._current(), region)
+    # A silver event header can surround the whole count in one connected
+    # white piece. Skip it before stripping the "x", or x30 reads as 330.
+    pieces = [m for m in text.segment(game._current(), region) if m.shape[1] < region.w * 0.8]
     if len(pieces) < 2:
         return None
     font = game.vision.font(cfg.bar.count_font)
@@ -187,6 +189,9 @@ def _placed_on_show(game: Game, cfg: Config) -> list[Card]:
 def _bar_cards(game: Game, cfg: Config) -> list[Card]:
     acfg = cfg.attack
     cards = armybar.find_cards(game.refresh(), cfg.bar)
+    # The silver event card's hue straddles the troop/spell threshold.
+    # Trust the portrait before assigning spell roles or deployment points.
+    cards = [replace(c, kind="troop") if c.kind == "spell" and _bonus_troop(game, c) else c for c in cards]
     if not acfg.use_siege and any(c.kind == "siege" for c in cards):
         log.info("Leaving the siege machine out (turn on Use siege machines to deploy it)",
                  extra=diag.links(("Use siege machines", "attack.use_siege")))
@@ -302,3 +307,20 @@ def _card_came_in(game: Game, before: list[tuple[Card, bool]], after: list[tuple
     game.reward_cards = [*getattr(game, "reward_cards", []), (card.left, card.kind, len(game.bar_shift))]
     log.info("Reward popup: a %s card came into the bar at x=%d; the cards right of it moved %d px and are followed",
              card.kind, card.left, moved)
+
+
+def _card_pictures(game: Game, name: str) -> list[np.ndarray]:
+    return [art for _, art in game.vision.library.get(name)] if game.vision.library.has(name) else []
+
+
+def _bonus_troop(game: Game, card: Card) -> bool:
+    return any(armybar.card_is(game.screen, card, art) for art in _card_pictures(game, T.BONUS_COOKIE))
+
+
+def _army_troops(game: Game, cards: list[Card]) -> list[Card]:
+    """The trained army for planning. The event adds a free card beside
+    the regular troops; it still deploys, but doesn't decide how they fight."""
+    troops = [c for c in cards if c.kind == "troop"]
+    if len(troops) > 1:
+        troops = [c for c in troops if not _bonus_troop(game, c)]
+    return troops

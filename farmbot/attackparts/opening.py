@@ -20,11 +20,12 @@ class BaseRead:
     """What a battle fought for stars knows of its army and the base."""
 
     def __init__(self, kind: str | None = None, lure: Card | None = None, castle: Point | None = None,
-                 air_defenses: list[Point] | None = None):
+                 air_defenses: list[Point] | None = None, electro_dragons: bool = False):
         self.kind = kind  # "air", "ground" or None (not known)
         self.lure = lure  # the lure troop's card, when there's one and the Clan Castle was found
         self.castle = castle
         self.air_defenses = air_defenses or []
+        self.electro_dragons = electro_dragons
 
     @property
     def toward(self) -> list[Point]:

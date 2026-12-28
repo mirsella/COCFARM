@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from farmbot.attackparts.bar import _army_troops
 from farmbot import armybar, plan, roles
 from farmbot.armybar import Card
 from farmbot.config import Config, HEROES
@@ -62,11 +63,12 @@ def kind_told(game: Game, screen: np.ndarray, cards: list[Card], counts: dict[Ca
     return plan.kind_by_space({name: counts.get(c) for c, name in told.items()}, len(troops) - len(told))
 
 
-def army_kind(game: Game, cards: list[Card], counts: dict[Card, int | None]) -> str | None:
+def army_kind(game: Game, cards: list[Card], counts: dict[Card, int | None] | None = None) -> str | None:
     """"air" or "ground": what most of the army's housing space is; where that
     isn't known, what most of the troop cards are, by the pictures the user
     has of each kind's cards; None if not known."""
-    kind = kind_told(game, game.screen, cards, counts)
+    units = _army_troops(game, cards)
+    kind = kind_told(game, game.screen, units, counts) if counts else None
     if kind is not None:
         return kind
     library = game.vision.library
@@ -74,7 +76,6 @@ def army_kind(game: Game, cards: list[Card], counts: dict[Card, int | None]) -> 
     def pictures(name: str) -> list:
         return [p for _, p in library.get(name)] if library.has(name) else []
 
-    units = [c for c in cards if c.kind == "troop"]
     return plan.army_kind(game.screen, units, pictures(T.AIR_CARDS), pictures(T.GROUND_CARDS), armybar.card_is)
 
 
