@@ -972,6 +972,7 @@ class BuilderConfig:
     """Builder base battles (see ``farmbot/tasks/builder.py``)."""
 
     corner: str = "auto"  # where the army goes in: auto = farthest from the base
+    scout_pekka: bool = False  # for close drops, choose a route to the hall; corner is the fallback
     # How far out from the base the army lands on that side: "close" (just
     # off its buildings) or "far" (out at the map's edge: the troops walk
     # longer before the fight; witches summon more bats on the way).

@@ -3014,6 +3014,17 @@ def test_the_elixir_cart_is_emptied_on_its_turn_full_or_not(make_game, monkeypat
     assert calls == [False] and bot._since_cart == 0
 
 
+def test_a_missed_cart_is_still_due_after_the_next_battle(make_game, monkeypatch):
+    from farmbot.tasks import builder
+
+    bot = _cart_bot(make_game, monkeypatch, 1_000_000, 5, [])
+    attempts = iter([None, True])
+    monkeypatch.setattr(builder, "collect_elixir_cart", lambda g, full_only: not full_only and next(attempts))
+    assert not bot._elixir_cart() and bot._since_cart == 5
+    bot._since_cart += 1
+    assert bot._elixir_cart() and bot._since_cart == 0
+
+
 def test_the_elixir_cart_is_emptied_at_a_runs_first_visit(make_game, monkeypatch):
     calls = []
     bot = _cart_bot(make_game, monkeypatch, 1_000_000, 0, calls)

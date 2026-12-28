@@ -76,7 +76,8 @@ def hero_health(screen: np.ndarray, cfg: BuilderConfig) -> float | None:
 # once full, blue while it fills. Bot coordinates, relative to (hero_x, card_y).
 CHARGE_ROW = -69  # a row across all three
 CHARGE_BARS = ((-34, -18), (-10, 4), (12, 33))  # x spans, inside each bar's border
-CHARGES_TO_FIRE = 3  # full bars: the ability is ready once all three are
+CHARGES_TO_FIRE = 3  # wait for maximum power while the hero can survive
+HERO_HURT = 0.30  # use a partial charge before the hero falls
 CHARGE_FULL = 0.6  # share of a bar's row that's purple when it's full
 CHARGE_THIRD = 14.0  # s two bars stay full before the third is taken for full too (it fills in 9-12 s)
 

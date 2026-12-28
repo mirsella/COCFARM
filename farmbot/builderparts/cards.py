@@ -182,7 +182,7 @@ def place_first(
 
 def _fire_abilities(game: Game, batch: list[Slot], cfg: BuilderConfig) -> int:
     """Tap each card's ability; a card whose troop is gone is skipped."""
-    screen = game.refresh()
+    screen = game.screen
     fired = 0
     for slot in batch:
         if card_state(screen, slot.x, cfg) != "out":

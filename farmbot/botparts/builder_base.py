@@ -59,18 +59,21 @@ class BuilderBaseMixin:
                               gems.dark, after.dark)
                     self._clock_off = True
 
-    def _elixir_cart(self) -> bool:
+    def _elixir_cart(self, final: bool = False) -> bool:
         bcfg = self.config.builder
         if not bcfg.collect_cart:  # (looked for at a fixed spot: before upgrades move the camera)
             return False
         # The first visit of a run is for what piled up before it.
-        due = self._cart_due is None or self._since_cart >= self._cart_due
+        due = final or self._cart_due is None or self._since_cart >= self._cart_due
         if "elixir" in self.full_storages("builder"):
             # Nowhere for it to go: left for when the storage has room (still due).
             log.info("Elixir cart: left for later (the elixir storage is full)")
             return False
         # Between visits, only a full cart (its tag on red) is collected: it's filling no more.
         cart = builder.collect_elixir_cart(self.game, full_only=not due)
+        if cart is None:
+            log.warning("Elixir cart: visit not confirmed; still due next round")
+            return False
         if not due and not cart:
             return False
         self._since_cart = 0

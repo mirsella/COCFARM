@@ -216,6 +216,25 @@ def _hero_battle(make_game, monkeypatch, charges_at):
     return taps
 
 
+def test_result_takes_priority_over_ready_abilities(make_game, monkeypatch):
+    from conftest import blank_screen
+
+    game, device = make_game(lambda _: blank_screen())
+    cfg = BuilderConfig(speed_up=False)
+    # Card 6 overlaps the emote button and can read as an injured P.E.K.K.A.
+    troops = [builder.Slot(i, builder.slot_x(i, cfg)) for i in (5, 6)]
+    monkeypatch.setattr(builder, "is_pekka", lambda g, slot, *_: slot.index == 6)
+    monkeypatch.setattr(builder, "card_state", lambda *_: "out")
+    monkeypatch.setattr(builder, "troop_health", lambda *_: 0.2)
+    monkeypatch.setattr(builder, "hero_charges", lambda *_: 3)
+    monkeypatch.setattr(builder, "stage_reset", lambda g: False)
+    monkeypatch.setattr(builder, "_finish", lambda g, stages: builder.BattleResult(stages))
+    monkeypatch.setattr(game, "find", lambda name: name == T.BB_RETURN_HOME)
+    result = builder.fight(game, cfg, deploy=lambda g, c, first: (g.clock() - 60, troops))
+    assert result.stages == 1
+    assert not device.taps
+
+
 def test_the_builder_hero_fires_its_ability_each_time_all_three_bars_are_full(make_game, monkeypatch):
     # One bar on landing, two at 14 s, three at 26 s (the full third one
     # flashing): fired; they empty and refill (three again at 54 s): fired again.
@@ -281,6 +300,13 @@ def test_a_hurt_troop_is_still_on_the_field_and_uses_its_ability(hue, left):
     screen[y0:y1, x0:x1] = screen[y0:y1, 220:221].copy()
     screen[y0:y1, x0:x0 + round(left * (x1 - x0))] = cv2.cvtColor(bar, cv2.COLOR_HSV2BGR)
     assert builder.card_state(screen, builder.slot_x(1, BuilderConfig()), BuilderConfig()) == "out"
+
+
+@pytest.mark.parametrize("health, expected", [(0.8, 0), (None, 0), (0.0, 0), (0.25, 1)])
+def test_a_hurt_builder_hero_uses_a_partial_charge_while_it_can(make_game, monkeypatch, health, expected):
+    monkeypatch.setattr(builder, "hero_health", lambda *a: health)
+    taps = _hero_battle(make_game, monkeypatch, lambda t: 1 if t < 1 else 0)
+    assert len(taps) == expected
 
 
 CLOCK_STEPS = ("bb_clock_ready.png", "bb_clock_selected.png", "bb_free_boost_window.png",
@@ -526,6 +552,7 @@ class Shore:
         rng = np.random.default_rng(3)
         self.map = cv2.resize(rng.integers(0, 256, (120, 200, 3), np.uint8), (1946, 2323), interpolation=cv2.INTER_CUBIC)
         self.collect, self.close = (library.get(name)[0][1] for name in (T.BB_CART_COLLECT, T.CLOSE))
+        self.title = library.get(T.BB_CART_TITLE)[0][1]
         self.cart = dict(library.get(T.BB_CART_WORLD))[cart_picture]
         if cart_picture != T.BB_CART_WORLD:  # smaller than its picture, with snow falling over it
             self.cart = cv2.resize(self.cart, None, fx=0.86, fy=0.86, interpolation=cv2.INTER_AREA)
@@ -535,6 +562,7 @@ class Shore:
         self.start = self.x, self.y = start
         self.filled, self.window, self.opened, self.collected = cart_picture == T.BB_CART_WORLD, False, 0, 0
         self.lost_taps = 0  # how many taps on the cart do nothing
+        self.lost_collect = False
 
     @staticmethod
     def _put(on, picture, x, y):
@@ -546,13 +574,16 @@ class Shore:
         if self.window:
             screen[60:700, 300:1400] = 200
             self._put(screen, self.close, 1320, 70)
-            if self.filled:
-                self._put(screen, self.collect, 1150, 640)
+            if self.title is not None:
+                self._put(screen, self.title, 760, 70)
+            button = self.collect if self.filled else cv2.cvtColor(
+                cv2.cvtColor(self.collect, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+            self._put(screen, button, 1150, 640)
         return screen
 
     def tap(self, x, y):
         if self.window:
-            if self.filled and y > 600:
+            if self.filled and y > 600 and not self.lost_collect:
                 self.filled, self.collected = False, self.collected + 1
             elif y < 150:
                 self.window = False
@@ -593,3 +624,45 @@ def test_the_elixir_cart_is_found_after_the_player_moved_the_map():
     assert shore.opened == 1 and shore.collected == 1 and not shore.window
     # Left at the view the builder base opens on, not at the moved one.
     assert abs(shore.x - Shore.CORNER[0]) <= VIEW_NEAR and abs(shore.y - 1200) <= VIEW_NEAR
+
+
+@pytest.mark.parametrize("missing_title", [True, False])
+def test_a_different_collect_or_a_lost_collect_tap_is_not_counted(missing_title):
+    clock, library = FakeClock(), TemplateLibrary("templates")
+    shore = Shore(library, T.BB_CART_WORLD)
+    if missing_title:
+        shore.title = None
+    else:
+        shore.lost_collect = True
+    game = Game(shore, Vision(library), clock=clock, sleep=clock.sleep, ui_scale=1.19)
+    game.zoom_out = lambda *a, **k: None
+    assert builder.collect_elixir_cart(game) is None
+    assert shore.opened == 1 and not shore.collected and not shore.window
+
+
+def test_cart_button_remeasures_a_grey_collect_missed_at_its_remembered_size():
+    library = TemplateLibrary("templates")
+    shore = Shore(library, T.BB_CART_WORLD)
+    shore.window, shore.filled = True, False
+    shore.collect = cv2.resize(shore.collect, None, fx=1.1, fy=1.1, interpolation=cv2.INTER_CUBIC)
+    game = Game(shore, Vision(library), ui_scale=1.19)
+    screen = game.refresh()
+    game.vision.adaptive = False  # no adaptive retries after a previous miss
+    assert not game.find(T.BB_CART_COLLECT, threshold=0.8)
+    button = builder._phone_cart_button(game)
+    assert button and not builder._is_green(screen, button)
+
+
+def test_the_boat_narrows_the_search_but_doesnt_replace_the_cart():
+    library = TemplateLibrary("templates")
+    shore = Shore(library, T.BB_CART_WORLD)
+    game = Game(shore, Vision(library), ui_scale=1.19)
+    boat = library.get(T.BB_BUILDER_BOAT)[0][1]
+    cart = cv2.resize(shore.cart, None, fx=1.25, fy=1.25)
+    screen = game.refresh()
+    Shore._put(screen, cv2.resize(boat, None, fx=1.9, fy=1.9), 1140, 102)
+    assert builder._dock_cart(game) is None
+    Shore._put(screen, cart, 850, 195)  # zoomed in more than the ordinary search allows
+    assert builder.cart_world(game) is None
+    found = builder._dock_cart(game)
+    assert found and abs(found.x - 902) < 5 and abs(found.y - 229) < 5
