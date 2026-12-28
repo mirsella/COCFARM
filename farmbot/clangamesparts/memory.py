@@ -123,6 +123,7 @@ class Memory:
     def new_going(self, what: tuple[str, str | None] | None, points: int | None = None) -> None:
         """Another challenge is going (or none): its progress starts over."""
         self.army_due = self.army_due or (self.going is not None and what != self.going)
+        self.sure = False
         self.going, self.going_points, self.progress, self.idle, self.unread = what, points, None, 0, False
         self.completed = False
 

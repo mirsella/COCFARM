@@ -88,6 +88,31 @@ def _clock(game: Game):
     return game.find(T.CG_GOING, threshold=GOING_SURE) if game.has(T.CG_GOING) else None
 
 
+def _red(image: np.ndarray) -> np.ndarray:
+    return cv2.inRange(image, (0, 0, 155), (112, 112, 255))
+
+
+def _expired_tile(screen: np.ndarray) -> Tile | None:
+    """The red frame around a failed challenge and the red X over its picture.
+    The picture is square; the progress bar adds about a third to its height."""
+    red = _red(screen)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(red)
+    for x, y, w, h, area in stats[1:]:
+        if not (100 <= w <= 190 and 1.2 * w < h < 1.4 * w and 0.18 < area / (w * h) < 0.44):
+            continue
+        # Look for both sides of the frame and both strokes of the X.
+        picture = cv2.resize(red[y:y + w, x:x + w], (16, 16), interpolation=cv2.INTER_AREA)
+        if min(picture[2:-2, 0].mean(), picture[2:-2, -1].mean()) < 128:
+            continue
+        cross = picture[6:10, 6:10]
+        if min(cross.diagonal().mean(), cross[:, ::-1].diagonal().mean()) < 100:
+            continue
+        middle = int(x + w // 2), int(y + w // 2)
+        size = int(w) / (2 * FRAME_SIDE[1])
+        return Tile(middle, None, _picture(screen, middle, size), size=size)
+    return None
+
+
 # Where the board is scrolled to, and the swipe that scrolled it (from the
 # medals: they're only found on a board that opened at its top).
 _scroll: dict = {"page": 0, "swipe": None}
