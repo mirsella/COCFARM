@@ -240,10 +240,12 @@ class ClanGamesMixin:
         if stage == "games":
             # (Builder Base challenges: sailed over for, in any mode)
             memory = self._games_memory
-            if memory.learned is None:
+            self._games_player(memory)
+            if mobile := getattr(self.game, "mobile", None):
+                mobile.clan_games(memory, clan_games.known_name)
+            elif memory.learned is None:
                 memory.learned = gameslearn.Learned(gameslearn.path_for(getattr(self.config, "home", None)),
                                                     known=clan_games.known_name)
-            self._games_player(memory)
             builder_too, home_too = "builder_base" not in self.locked() and not self._no_boat, True
             if not cfg.extra_battles:  # (only for the villages still farmed)
                 builder_too = builder_too and self._still_farmed("builder")
@@ -276,7 +278,12 @@ class ClanGamesMixin:
             self._games_quiet = 0
             self._games_going = (visit.name, visit.kind) if visit.going or visit.started else None
             return
+        mobile = getattr(self.game, "mobile", None)
+        if mobile:
+            before = mobile.before_collection()
         done = clan_games.collect_rewards(self.game)
+        if mobile and done:
+            mobile.transfer("Clan Games", before, self._settled_resources())
         self._games_after = ends if done is not None else now + timedelta(hours=3)
         if done:
             self.notifier.send("Clan Games", "Picked the Clan Games rewards: check them in the game.", "", "good")

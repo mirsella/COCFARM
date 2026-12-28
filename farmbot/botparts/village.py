@@ -200,7 +200,19 @@ class VillageMixin:
             # the game crashing even, doesn't pause the others.)
             job() if job == self._clan_visit else self._extra(job)
         self._extra(self._browse)
+        self._builders_left = None  # never farm extra on the strength of a previous visit
+        if cfg.upgrade.enabled and (mobile := getattr(self.game, "mobile", None)):
+            mobile.check_bonus()
         self._extra(self._upgrades)
+        if cfg.bot.treasury_near_full and self._upgrade_report and self._upgrade_report[1]:
+            # A payment can free enough space for the next bonus. Leave
+            # the selected building before looking for the castle again.
+            self._no_battle()
+            self._centre_due = True
+            self._treasury_after = None
+            self._extra(self._treasury)
+        if cfg.upgrade.enabled and cfg.upgrade.alchemist and getattr(self.game, "mobile", None):
+            self._extra(self._alchemist)
         if cfg.bot.remove_obstacles is True and self._obstacles_due("home"):
             self._extra(self._remove_home_obstacles)
 
@@ -261,7 +273,8 @@ class VillageMixin:
         account = self._account
         path = self._village_path(account)
         now = self._now()
-        if self.village is None and path is not None:
+        # A phone can start another player's village under the same settings.
+        if self.village is None and path is not None and not getattr(self.game, "mobile", None):
             self.village = townhall.load(path)
             if self.village is not None:
                 self._village_read_at.setdefault(account, now)  # (kept: as good as read now)
@@ -390,7 +403,12 @@ class VillageMixin:
                     kinds = tuple(k for k in kinds if k not in full)
                 if kinds:
                     self._centred()
+                    mobile = getattr(self.game, "mobile", None)
+                    if mobile:
+                        initial = mobile.before_collection()
                     village.collect_resources(self.game, kinds)
+                    if mobile:
+                        mobile.transfer("Collectors", initial, self.read_resources())
                 self._since_home_collect = 0
                 self._collect_at = now + self._collect_gap() if timed else None
                 # ("Village jobs in a new order": not every N rounds on the dot.)
@@ -454,31 +472,58 @@ class VillageMixin:
                 return
             if self._shows(T.LOOT_CART):
                 self._centred()
+                mobile = getattr(self.game, "mobile", None)
+                if mobile:
+                    before = mobile.before_collection()
                 village.collect_loot_cart(self.game)
+                if mobile:
+                    mobile.transfer("Loot cart", before, self.read_resources())
 
     def _treasury(self) -> None:
-        if not self.config.bot.collect_treasury:
+        near_full = self.config.bot.treasury_near_full
+        if not (self.config.bot.collect_treasury or near_full):
             return
         now = self._now()
         if self._treasury_after and now < self._treasury_after:
             return
         library = self.game.vision.library
-        if not (library.has(T.CASTLE_LABEL) or library.has(T.CASTLE_BADGE)):
+        if not (library.has(T.CASTLE_LABEL) or library.has(T.CASTLE_BADGE) or library.has(T.TREASURY_BUBBLE)):
             log.info("Treasury: no picture of the Clan Castle's label or badge (Settings → Pictures); not collecting",
                      extra=diag.links(("Settings → Pictures", diag.page("Settings", "pictures"))))
             self._treasury_after = now + timedelta(days=1)
             return
-        if self._all_full():
+        mobile = getattr(self.game, "mobile", None)
+        if mobile:
+            before = mobile.before_collection()
+        if near_full:
+            balance = before.balance if mobile else self.read_resources()
+            room = {k for k, size in self._storage_sizes().items() if balance and getattr(balance, k) < size}
+            if not room:
+                log.info("Treasury: no confirmed room in Home storages")
+                return
+        elif self._all_full():
             # It keeps what's in it, protected, until it's collected. (With
             # some room, Collect takes what fits and the rest stays in it.)
             log.info("Treasury: left for later (the storages are full)")
             self._treasury_after = now + TREASURY_FULL_RETRY
             return
         self._centred()
-        done = village.collect_treasury(self.game)
+        done = village.collect_treasury(self.game, near_full=room) if near_full else village.collect_treasury(self.game)
+        if mobile and done:
+            mobile.transfer("Treasury", before, self.read_resources())
         self._treasury_after = now + (TREASURY_EVERY if done else TREASURY_FULL_RETRY)
+
+    def _alchemist(self) -> None:
+        from farmbot.mobile import alchemist
+
+        alchemist.visit(self)
 
     def _gravestones(self) -> None:
         if self.config.bot.clear_gravestones and self._shows(T.GRAVESTONE):
             self._centred()
+            mobile = getattr(self.game, "mobile", None)
+            if mobile:
+                before = mobile.before_collection()
             village.clear_gravestones(self.game)
+            if mobile:
+                mobile.transfer("Gravestones", before, self.read_resources())

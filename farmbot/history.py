@@ -65,6 +65,9 @@ class AttackRecord:
     stars: int | None = None  # off the result screen (None: not read)
     damage: int | None = None  # Total damage, %
     account: str = ""  # the profile playing ("": none yet)
+    detail: dict = field(default_factory=dict)  # Android battle metadata; excluded from the raw CSV
+    search_cost: int = 0  # observed gold spent up to the accepted opponent; CSV stays net
+    interrupted: bool = False  # player input before the post-battle balance was read
 
     @property
     def gained(self) -> Loot | None:
@@ -126,6 +129,13 @@ def _upgrade_header(path: Path) -> None:
 def add(a: Loot, b: Loot) -> Loot:
     """``a`` and ``b`` added up."""
     return Loot(a.gold + b.gold, a.elixir + b.elixir, a.dark + b.dark)
+
+
+def credited(change: Loot | None, search_cost: int = 0) -> Loot | None:
+    """Amounts added to storage, excluding matchmaking and unrelated debits."""
+    if change is None:
+        return None
+    return Loot(max(0, change.gold + search_cost), max(0, change.elixir), max(0, change.dark))
 
 
 def sum_loot(amounts: Iterable[Loot | None]) -> Loot:

@@ -16,14 +16,15 @@ home village is kept, with its battle:
   ``wanted``/``any``: the minimums it went by, ``full``: the storages that
   were full, ``fills``: whether the base held enough to fill the storages.
 
-Nothing reads it yet. For a minimum to suggest, two things matter. The share
+TwinHalls reads comparable, credited searches for its daily
+loot policy. For a minimum to suggest, two things matter. The share
 taken and the time come from battles at bases that meet it, but what those
 offer comes from every base seen: going by the attacked ones alone makes any
 lower minimum look good. And what won battles pay on top doesn't grow with
 the base. Tried that way on test battles, about 100 were enough to tell a minimum
 far too low; between sensible ones the difference was too small to tell.
 
-It stays on this PC and never grows past ``MOST_BYTES`` (the oldest go).
+It stays on this device and never grows past ``MOST_BYTES`` (the oldest go).
 Without an attack history (``bot.history`` "") nothing is kept.
 """
 
@@ -78,7 +79,7 @@ class Search:
         self.clock = clock
         self.bases: list[list[int]] = []
         self.started = clock()
-        self.first = self.last = self.fighting = None
+        self.first = self.last = self.fighting = self.finished = None
         self.line = {"time": now.isoformat(timespec="seconds"), "kind": kind, "wanted": wants.minimums(),
                      "any": wants.match_any, "full": sorted(full or ()), "fills": False}
 
@@ -104,7 +105,7 @@ class Search:
             _append(self.path, {
                 **self.line, "first_s": round(self.first - self.started, 1),
                 "looking_s": round(self.last - self.first, 1),
-                "battle_s": None if self.fighting is None else round(self.clock() - self.fighting, 1),
+                "battle_s": None if self.fighting is None else round((self.finished or self.clock()) - self.fighting, 1),
                 "taken": None if taken is None else round(taken, 3), "stars": result.stars if result else None,
                 "bases": self.bases})
         except Exception as exc:  # noqa: BLE001 - a record is never worth a round

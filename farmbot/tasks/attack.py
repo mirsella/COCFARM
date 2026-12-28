@@ -360,6 +360,10 @@ def open_funnel(game: Game, cfg: Config, ends: tuple[Point, Point], troops: list
         began = game.clock()
         had = counts.get(card)
         left = _left_after(game, card, had, 2 * each, cfg)
+        if (mobile := getattr(game, "mobile", None)) and mobile.home.get("routed") and (
+                not had or left != had - 2 * each):
+            # A rejected or unread flank cannot measure a change in timing.
+            mobile.home["unconfirmed"] = True
         if had and left == had:
             # (24 Dec: both ends inside the red line, in 6 of 35 funnels: 9 s waited for no one)
             log.info("Funnel: the game took no troop at either end; going on")
@@ -2237,7 +2241,13 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         sent = [c for c in cards if (nothing_to_send(game, game.screen, c) if page else
                                      c.kind in ("single", "siege") and _out_already(game.screen, c))]
         troops = [c for c in cards if c.kind == "troop" and c not in sent]
-        regular = _army_troops(game, troops) if dragons and ends and page == 0 else []
+        mobile = getattr(game, "mobile", None)
+        regular = _army_troops(game, troops) if page == 0 and (mobile or dragons and ends) else []
+        if mobile and page == 0 and (read.electro_dragons or _electro_dragons(game, troops)):
+            # Unknown or paged reinforcements cannot be pooled with an ordinary army.
+            extras = [counts.get(c) for c in troops if c not in regular]
+            mobile.home["event"] = sum(extras) if all(extras) and not scrolls else None
+            mobile.home["strategy"] = "Dragons"
         if found and by_role:
             troops = roles.troop_order(troops, found)  # tanks, up close, Wall Breakers, ranged
         singles = [c for c in cards if c.kind == "castle"
@@ -2364,7 +2374,12 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         if ends and page == 0 and not here and led_first is None:  # (not where the heroes were just refused)
             if dragons:
                 if len(regular) == 1 and (counts.get(regular[0]) or 0) >= 6:
-                    open_funnel(game, cfg, ends, regular, singles, counts, edge_points, how="troops", each=1)
+                    delay = FUNNEL_WAIT
+                    if mobile := getattr(game, "mobile", None):
+                        event = mobile.home.get("event")
+                        delay = mobile.funnel(delay, event, counts[regular[0]], bool(route), sides[0])
+                    open_funnel(game, cfg, ends, regular, singles, counts, edge_points,
+                                how="troops", each=1, wait=delay)
             else:
                 here = open_funnel(game, cfg, ends, troops, singles, counts, edge_points) or []
             if here:
@@ -2620,6 +2635,8 @@ def _reward_watch(game: Game, cfg: Config) -> Callable[[], None]:
     def look() -> None:
         if getattr(game, "in_reward", False):
             return  # (a wait inside the pick itself)
+        if getattr(game, "mobile", None) and not game.has(T.PICK_REWARD):
+            return
         game.in_reward = True
         saved = game.screen, game.raw, game._has
         try:

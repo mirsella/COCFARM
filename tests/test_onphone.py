@@ -41,5 +41,21 @@ def test_daily_mode_is_added_on_update_and_can_be_switched_back_to_storage(tmp_p
     assert {s["key"]: s["value"] for s in panel.offered(cfg)}["bot.full_share"] == "0.75"
 
 
+def test_phone_home_automation_requires_opt_in_and_excludes_other_spending():
+    cfg = load_config(SHIPPED)
+    assert not cfg.upgrade.enabled and not cfg.bot.treasury_near_full
+    assert "bot.farm_for_builders" not in {s["key"] for s in panel.offered(cfg)}
+    cfg.upgrade.heroes = cfg.upgrade.town_hall = cfg.upgrade.new_buildings = cfg.upgrade.equipment = True
+    panel.change(cfg, "upgrade.enabled", "true")
+    u = cfg.upgrade
+    assert u.enabled and u.builders == 6 and cfg.bot.farm_for_builders
+    assert u.apprentice and u.lab_assistant and u.buildings and u.lab and u.pets
+    assert not (u.heroes or u.town_hall or u.new_buildings or u.equipment or cfg.walls.enabled)
+    assert u.reserve_gold == u.reserve_elixir == u.reserve_dark == 0
+    assert "bot.farm_for_builders" in {s["key"] for s in panel.offered(cfg)}
+    panel.change(cfg, "upgrade.buildings", "false")
+    assert u.apprentice and "bot.farm_for_builders" not in {s["key"] for s in panel.offered(cfg)}
+
+
 def test_the_app_ships_nobodys_army():
     assert load_config(SHIPPED).attack.army == []

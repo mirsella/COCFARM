@@ -198,7 +198,7 @@ def test_install_starts_the_script_and_the_next_start_says_how_it_went(tmp_path)
     script = (tmp_path / "_update" / "install.ps1").read_text(encoding="utf-8-sig")
     assert '"farmbot.toml"' in script and '"attacks.csv"' in script and "@KEEP@" not in script
     assert "-ParentId" in commands[0] and str(tmp_path) in commands[0]
-    assert finished_install(state, tmp_path / "_update", current="0.6.0") == "Updated to COCFARM 0.6.0."
+    assert finished_install(state, tmp_path / "_update", current="0.6.0") == "Updated to TwinHalls 0.6.0."
     assert finished_install(state, tmp_path / "_update", current="0.6.0") is None  # said once
     install(tmp_path / "new", tmp_path, "0.6.0", state, launch=commands.append)
     assert "didn't install" in finished_install(state, tmp_path / "_update", current="0.5.0")

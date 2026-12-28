@@ -33,6 +33,7 @@ import logging
 import re
 import secrets
 import socket
+import sys
 import threading
 from collections.abc import Callable
 from functools import lru_cache
@@ -285,7 +286,7 @@ document.querySelector('#when').replaceWith(fresh.querySelector('#when'))};
 let sending=false;
 const look=async()=>{if(sending||busy()||document.hidden)return;
 try{const from=location.search,answer=await fetch('/'+from,{cache:'no-store'});if(!sending&&!busy()&&from===location.search)await show(answer)}
-catch{const w=document.querySelector('#when');w.textContent="Can't reach COCFARM. Trying again.";w.className='small lost'}};
+catch{const w=document.querySelector('#when');w.textContent="Can't reach TwinHalls. Trying again.";w.className='small lost'}};
 const send=async(form,button)=>{const data=new URLSearchParams(new FormData(form));
 if(button&&button.name)data.set(button.name,button.value);
 sending=true;for(const b of form.closest('[data-key]').querySelectorAll('button,select'))b.disabled=true;
@@ -597,7 +598,7 @@ def _village(person: dict) -> str:
     """An account's builders and laboratories."""
     v = person["village"]
     if v is None:
-        return ("<p class='soft'>This village hasn't been read yet. COCFARM reads it in the game once a day while a farm "
+        return ("<p class='soft'>This village hasn't been read yet. TwinHalls reads it in the game once a day while a farm "
                 "plays the account.</p>")
     note = (f"<p class='note'>Read {html.escape(v['read']) or 'a while ago'}, so this may be out of date. It's read "
             "again when a farm plays this account.</p>" if v["old"] else "")
@@ -646,7 +647,7 @@ def render(snap: dict, token: str | None = None, control: bool = True, nonce: st
 
     recent, accounts = shown.get("recent", []), [] if person else snap.get("accounts", [])
     history = _week(shown.get("days", []), shown.get("tiles", [])) if recent else \
-        "<p class='soft'>No attacks yet. Once COCFARM has made some, the loot of each day and every attack show here.</p>"
+        "<p class='soft'>No attacks yet. Once TwinHalls has made some, the loot of each day and every attack show here.</p>"
     if len(accounts) >= 2:
         history += "<section class='panel phone'><h2>Accounts side by side, last 7 days</h2>" + _table(
             ["Account", "Attacks", "Won", "Stars", "Damage", "Searched", "Gold + elixir/h", "Dark/h"],
@@ -669,15 +670,15 @@ def render(snap: dict, token: str | None = None, control: bool = True, nonce: st
            f"<button title='Sign out'>{_icon('CANCEL')}<span>Sign out</span></button></form>" if token and leave else "")
     of = f" of {html.escape(person['name'])}" if person else ""
     main = "".join((
-        who, page("Dashboard", f"What {html.escape(person['name']) if person else 'COCFARM'} is doing right now, and what it "
+        who, page("Dashboard", f"What {html.escape(person['name']) if person else 'TwinHalls'} is doing right now, and what it "
                                "has earned.", dashboard),
-        page("History", f"The loot and every attack{of}." if person else "What COCFARM has earned, and every attack it made.",
+        page("History", f"The loot and every attack{of}." if person else "What TwinHalls has earned, and every attack it made.",
              history),
         page("Builders", f"What's being built and researched in {html.escape(person['name'])}'s village, and when it's done." if person else
              "What's being built and researched, and when it's done.", work)))
     return "".join((
-        _head("COCFARM", nonce), f"<noscript><meta http-equiv='refresh' content='{REFRESH}'></noscript></head><body>",
-        "<header class='bar'><img src='/logo.png' alt=''><strong>COCFARM</strong>",
+        _head("TwinHalls", nonce), f"<noscript><meta http-equiv='refresh' content='{REFRESH}'></noscript></head><body>",
+        "<header class='bar'><img src='/logo.png' alt=''><strong>TwinHalls</strong>",
         f"<span id='when' class='small soft'>Updated {html.escape(snap.get('updated', ''))}</span></header>",
         f"<div class='shell' data-page='dashboard'><nav aria-label='Pages'>{links}{out}</nav>",
         # (what the page's own looks compare: the browser rewrites the rest)
@@ -690,17 +691,17 @@ def sign_in_page(nonce: str, problem: str = "") -> str:
     if problem:
         problem = f"<p class='lost' role='alert'>{html.escape(problem)}</p>"
     return (f"{_head('Sign in', nonce)}</head><body class='door'><main class='panel sign'><img src='/logo.png' alt=''>"
-            f"<h1>Sign in to COCFARM</h1><p class='soft'>Type your PIN.</p>{problem}"
+            f"<h1>Sign in to TwinHalls</h1><p class='soft'>Type your PIN.</p>{problem}"
             "<form method='post' action='/in'><input name='pin' type='password' aria-label='PIN' "
             f"inputmode='numeric' autocomplete='current-password' maxlength='{webauth.PIN_LENGTH[1]}' required autofocus>"
-            "<button class='start'>Sign in</button></form><p class='soft help'>Forgot it? In COCFARM on the PC, open "
+            "<button class='start'>Sign in</button></form><p class='soft help'>Forgot it? In TwinHalls on the PC, open "
             "<b>Settings</b>, <b>App</b>, <b>PIN and devices</b> and set a new one.</p></main></body></html>")
 
 
 def _refused(devices: webauth.Devices, address: str) -> str:
     """Why the PIN from ``address`` wasn't taken."""
     if devices.locked:
-        return ("Too many wrong PINs, so nobody can sign in now. In COCFARM on the PC, open Settings, App, "
+        return ("Too many wrong PINs, so nobody can sign in now. In TwinHalls on the PC, open Settings, App, "
                 "PIN and devices and allow it again.")
     if wait := devices.wait(address):
         minutes = -(-wait // 60)
@@ -712,7 +713,9 @@ class _Server(ThreadingHTTPServer):
     """Turns strangers away before reading anything, and lets nobody take all its threads."""
 
     daemon_threads = True
-    allow_reuse_address = False  # (on Windows it would let another program take the port over)
+    # Linux needs REUSEADDR to restart after closing a browser connection.
+    # Keep exclusive binding on Windows, where reuse can take over a listener.
+    allow_reuse_address = sys.platform.startswith("linux")
 
     def __init__(self, *a):
         self._busy: dict[str, int] = {}
@@ -781,7 +784,7 @@ class Dashboard:
                 pass
 
             def version_string(self):
-                return "COCFARM"  # (not Python's version)
+                return "TwinHalls"  # (not Python's version)
 
             def _send(self, code: int, body: str | bytes, kind: str = "text/plain", nonce: str = "",
                       headers: tuple[tuple[str, str], ...] = ()) -> None:
@@ -822,7 +825,7 @@ class Dashboard:
                 if len(hosts) == 1 and (hosts[0] == here or self._this_pc()
                                         and hosts[0] == f"localhost:{here.rsplit(':', 1)[1]}"):
                     return True
-                self._send(403, "COCFARM: open the address shown in Settings > App")
+                self._send(403, "TwinHalls: open the address shown in Settings > App")
                 return False
 
             def _key(self) -> str:
@@ -855,7 +858,7 @@ class Dashboard:
                 if not self._named_right():
                     return
                 if self.headers.get("Origin") != f"http://{self.headers['Host']}":
-                    self._send(403, "COCFARM: this has to come from the page itself")
+                    self._send(403, "TwinHalls: this has to come from the page itself")
                     return
                 if not 0 <= size <= MOST_SENT:
                     self._send(400, "Bad request")
@@ -880,14 +883,14 @@ class Dashboard:
                     self._ask()
                     return
                 if not hmac.compare_digest(field("token").encode(), webauth.form_key(key).encode()):
-                    self._send(403, "COCFARM: this page is out of date. Reload it.")
+                    self._send(403, "TwinHalls: this page is out of date. Reload it.")
                     return
                 if path == "/out":
                     dashboard.devices.leave(key)
                     self._go((self._cookie("", 0),))
                     return
                 if not self._may_control():
-                    self._send(403, "COCFARM: this device can only look (see Settings > App)")
+                    self._send(403, "TwinHalls: this device can only look (see Settings > App)")
                     return
                 farm, do, mode, account = field("farm"), field("do"), field("mode"), field("account")
                 if path != "/do" or not (farm.isascii() and farm.isdecimal() and len(farm) < 6) \
@@ -899,7 +902,7 @@ class Dashboard:
                     dashboard.control(int(farm), do, mode, account)
                 except Exception:
                     log.exception("Dashboard: %s farm %s failed", do, farm)
-                    self._send(500, "COCFARM couldn't do that (see its log)")
+                    self._send(500, "TwinHalls couldn't do that (see its log)")
                     return
                 self._go()  # (back to the page, so reloading it doesn't send it again)
 
@@ -931,7 +934,7 @@ class Dashboard:
                     snap = dashboard.snapshot()
                 except Exception:
                     log.exception("Dashboard page not made")
-                    self._send(500, "COCFARM couldn't make the page (see its log)")
+                    self._send(500, "TwinHalls couldn't make the page (see its log)")
                     return
                 if url.path == "/api":
                     self._send(200, json.dumps(snap), "application/json")

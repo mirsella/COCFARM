@@ -194,7 +194,8 @@ auto_first = "home"  # mode "auto": start with "home" or "builder"
 stop_when_full = []  # e.g. ["gold", "elixir"]
 theme = "auto"  # the window: "auto" follows Windows, or "light" / "dark"
 language = "en"  # the window's language: one of the files in locales/ ("uk", "es", "pt-BR"...)
-check_updates = true  # look for a newer COCFARM on GitHub by itself (at most once an hour)
+check_updates = false  # no verified TwinHalls release feed
+update_repo = ""
 templates = "templates"
 threshold = 0.85
 collect_resources = true
@@ -216,8 +217,8 @@ order = ["pets", "hero", "research", "equipment", "building", "walls"]
 research_only = []  # e.g. ["Bat Spell", "Electro Dragon"]; empty: any research
 equipment = false  # upgrade hero equipment with ore (Shiny, Glowy, Starry), up to 3 a round
 equipment_only = []  # e.g. ["Giant Gauntlet", "Rage Vial"], first to last; empty: any, equipped first
-wake_up = false  # every builder busy: close COCFARM, Windows opens it when the first upgrade is done
+wake_up = false  # every builder busy: close TwinHalls, Windows opens it when the first upgrade is done
 # Every builder and the laboratory busy (or nothing left to start): stop
 # attacking, close the game until the soonest upgrade is done, then carry on.
-# COCFARM stays open (any emulator or phone); needs bot.read_village.
+# TwinHalls stays open (any emulator or phone); needs bot.read_village.
 pause_when_idle = false

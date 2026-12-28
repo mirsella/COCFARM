@@ -97,7 +97,7 @@ def test_a_folder_that_cant_be_written_in_is_said_with_what_to_do(_locked, tmp_p
     asked = []
     assert recovery.locked_folder(tmp_path, ask=lambda *a: asked.append(a))
     text, buttons, detail = asked[0]
-    assert "can't save" in text and "move the whole COCFARM folder" in detail and str(tmp_path) in detail
+    assert "can't save" in text and "move the whole TwinHalls folder" in detail and str(tmp_path) in detail
     assert buttons == ["Close"]  # another version wouldn't help
     assert recovery.settled()  # (nor is it asked again as "COCFARM couldn't start")
 

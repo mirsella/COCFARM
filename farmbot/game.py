@@ -280,14 +280,18 @@ class Game:
         if not exact:
             seconds = self.lingered(seconds)
         look = self.during_wait
-        if look is not None and seconds > WATCH_EVERY:
+        # Keep the original poll interval in combat. During long phone
+        # pauses, check rewards once per second; a tap or result always
+        # gets a fresh screen. Stop events still interrupt every wait.
+        interval = 1.0 if getattr(self, "mobile", None) and seconds >= 3 else WATCH_EVERY
+        if look is not None and seconds > interval:
             # (a popup in battle taken as it shows, not once the wait is over: a reward's at 30% damage
             # came up during the heroes' ability wait and sat there 10 s)
-            steps = int(seconds // WATCH_EVERY)
+            steps = int(seconds // interval)
             for _ in range(steps):
-                self._pause(WATCH_EVERY)
+                self._pause(interval)
                 look()
-            seconds -= steps * WATCH_EVERY
+            seconds -= steps * interval
         self._pause(seconds)
 
     def lingered(self, seconds: float) -> float:
@@ -575,12 +579,15 @@ class Game:
         return lines
 
     def find_any_size(self, name: str, sizes: tuple[float, ...], threshold: float | None = None,
-                      region: Rect | None = None) -> list[Match]:
+                      region: Rect | None = None, *, learn: bool = True) -> list[Match]:
         """``name`` at a size near one of ``sizes`` (each give or take 0.03),
         for a window drawn at a size its picture wasn't taken at. Slow (a
         look per size): only once the window is known to be open. The size
-        found is then the picture's usual one, so the next look is quick."""
+        found is then the picture's usual one, unless ``learn`` is false
+        (a popup temporarily enlarges the same icon that's in its list)."""
         found = self._find_any_size(self._current(), name, threshold, region, sizes)
+        if not learn:
+            return found
         for m in found[:1]:
             size = self._any_sizes.get(m.name)
             if size:

@@ -30,6 +30,7 @@ farmbot.log
 
 # Settings per account, with a picture of each player name: kept locally
 /profiles/
+/learning/
 
 # The game's data export of an account's village (its buildings and levels): kept locally
 village.json

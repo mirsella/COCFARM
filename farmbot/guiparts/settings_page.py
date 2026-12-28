@@ -387,8 +387,7 @@ class SettingsPageMixin:
         self._card(where, None, FIF.SEND, "Send a test message", "Sends a message to each of the above that's set up.",
                    self.notify_result, test_notify)
         _add_expanding(where, notify)
-        page.tab("report", "Help", "Ask on Discord, check what the bot sees, or copy what a bug report needs, with "
-                 "your player name, your clan and other personal details taken out.", self._bug_report)
+        page.tab("report", "Help", "Check the bot's vision", self._bug_report)
         page.on_show["report"] = self._refresh_error_screens
         page.tab("pictures", "Pictures", "COCFARM finds buttons by comparing the screen with small pictures of "
                  "them. Pick one, show the screen it's on, and drag a box tightly around it.", self._pictures)

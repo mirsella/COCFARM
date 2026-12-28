@@ -49,6 +49,7 @@ class T:
     # "Available" (idle), and the Builder's Apprentice's face in his; his window's title; its rows'
     # Assign; the assign window's unticked "Keep assigned" box, and its Confirm (with his face).
     HELPER_AVAILABLE = "buttons/helper_available"
+    HELPER_HUT = "buttons/helper_hut"
     APPRENTICE_FACE = "buttons/apprentice_face"
     APPRENTICE_TITLE = "buttons/apprentice_title"
     LAB_ASSISTANT_FACE = "buttons/lab_assistant_face"  # (beside Army Upgrades)
@@ -131,6 +132,7 @@ class T:
     CASTLE_BADGE = "redact/castle_badge"  # your own Clan Castle's clan badge, village zoomed out (personal: kept out of git)
     CASTLE_LABEL = "buttons/castle_label"  # "Full!" or "Request" over the Clan Castle (the same in every clan)
     TREASURY = "buttons/treasury"  # under the selected Clan Castle
+    TREASURY_BUBBLE = "buttons/treasury_bubble"
     TREASURY_TITLE = "buttons/treasury_title"  # the Treasury window's title
     TREASURY_COLLECT = "buttons/treasury_collect"  # its green Collect button
     TREASURY_CONFIRM = "buttons/treasury_confirm"  # "Collect Resources?", the question Collect asks

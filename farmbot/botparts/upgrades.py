@@ -7,7 +7,7 @@ import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from farmbot import gamedata, upgradable, wakeup
+from farmbot import gamedata, hud, upgradable, wakeup
 from farmbot.botparts.wars import BATTLE_DAY, LAST_HOURS, RETRY
 from farmbot.device import DeviceError
 from farmbot.tasks import upgrade, village
@@ -48,7 +48,7 @@ class UpgradesMixin:
             if full and self._recheck_storages("home"):
                 full = self.full_storages()  # bigger now (a storage built or upgraded): maybe not full
             full |= self._upgrade_amounts_reached()  # (or holding the amount set to start at)
-            if cfg.upgrade.wake_up or cfg.upgrade.pause_when_idle:
+            if cfg.upgrade.wake_up or cfg.upgrade.pause_when_idle or hud.on_phone(self.game):
                 full = {"gold", "elixir", "dark"}  # tried with the loot held: what it covers starts
             if not full:
                 self._why_no_upgrades()
@@ -56,7 +56,7 @@ class UpgradesMixin:
                     self.status("Upgrading equipment")
                     self._count_started(upgrade.upgrade(self.game, cfg, self.read_resources, set(),
                                                         locked=self.locked(), kinds=["equipment"]))
-            if full and self._upgrade_quiet and not cfg.upgrade.wake_up:
+            if full and self._upgrade_quiet and not (cfg.upgrade.wake_up or hud.on_phone(self.game)):
                 self._upgrade_quiet -= 1
                 log.info("Upgrades: nothing to start last time; looking again in %d round(s)", self._upgrade_quiet + 1)
                 self._upgrade_idle = bool(cfg.upgrade.buildings)  # (as last time, for the Town Hall's rest)
@@ -111,10 +111,12 @@ class UpgradesMixin:
         started = upgrade.upgrade(self.game, cfg, self.read_resources, full, last=not walls_after,
                                   hand_over=handed if walls_after else None, locked=self.locked(),
                                   total=self.village.builders if self.village else 0, report=report,
-                                  survey=self._upgrade_survey() if first else None, kinds=kinds,
+                                  survey=self._upgrade_survey() if first and not hud.on_phone(self.game) else None, kinds=kinds,
                                   walls_after=walls_after,
                                   busy_since=self._upgrades_busy.setdefault((self._account, tuple(kinds)), {}))
         self._count_started(started)
+        if "building" in kinds:
+            self._builders_left = report.get("builders_left")
         if first or self._upgrade_report is None:
             self._upgrade_report = (report, started)
         else:  # the round's second run (after the walls): its findings over the first's

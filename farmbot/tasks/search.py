@@ -115,6 +115,7 @@ class DailyTargets:
     stars_left: int
     approach: Callable[[], float | None]
     exposed: Callable[[], bool] | None = None
+    rate: object | None = None  # optional daily search history
 
     def _floor(self, count: int) -> float:
         """Minimum share of each useful resource, even with a deep Hall."""
@@ -145,6 +146,13 @@ class DailyTargets:
                       or gold + elixir >= wanted.min_gold + wanted.min_elixir and dark >= 10_000)
             share = (gold + elixir) / total
             floor = self._floor(count)
+            # Only soften the automatic middle of the search. Retain the
+            # early difficulty checks, late guarantees and stronger offers.
+            if (self.rate and not enough and 3 <= count < 16
+                    and gold >= 0.75 * need_gold and elixir >= 0.75 * need_elixir
+                    and self.rate.worth(gold, elixir, count)):
+                log.info("Daily search: useful loot meets the measured rate at opponent %d", count)
+                return True
             if not enough and gold >= floor * need_gold and elixir >= floor * need_elixir:
                 log.info("Daily search: taking at least %.0f%% of each useful target after %d bases",
                          floor * 100, count)
@@ -424,8 +432,12 @@ def own_resources(game: Game, regions: RegionsConfig, shift: int = 0) -> Loot | 
     elixir = _own(game, regions, "own_elixir", shift)
     if gold is None or elixir is None:
         return None
-    dark = (_own(game, regions, "own_dark", shift) or 0) if has_dark(game, regions, shift) else 0
-    return Loot(gold, elixir, dark)
+    dark = _own(game, regions, "own_dark", shift) if has_dark(game, regions, shift) else 0
+    if dark is None and getattr(game, "mobile", None):
+        # A later readable bar would otherwise count the entire balance as loot.
+        log.debug("Phone balance excluded: dark elixir unreadable")
+        return None
+    return Loot(gold, elixir, dark or 0)
 
 
 # Tapping a resource bar opens a box under it, "Max: 21 000 000" first; tapping

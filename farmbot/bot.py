@@ -289,6 +289,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._bonus_villages: set[str] = set()
         self._bonus_stop: str | None = None  # last status of a daily run, including an unreadable strip
         self._bonus_progress: dict[str, tuple[starbonus.Stars, int]] = {}
+        self._builders_left: int | None = None
+        self._attack_touch: float | None = None
         # Mode "auto": no boat to sail to the builder base (it isn't repaired yet), so home only.
         self._no_boat = False
         self._maintenance_since: datetime | None = None  # when this maintenance break was first seen
@@ -581,6 +583,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
     def _take_up(self, exc: Exception) -> None:
         """Somebody used the phone: the next round starts from whatever shows."""
         log.info("%s: taking it up from here", exc)
+        if mobile := getattr(self.game, "mobile", None):
+            mobile.forget_village()
         self._left_selected = self._left_zoomed_in = True
 
     def _diagnostics(self) -> str:
@@ -660,7 +664,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             done = stars is not None and stars.done
         return None
 
-    def _daily_done(self, where: str) -> bool:
+    def _daily_done(self, where: str, balance: Loot | None = None) -> bool:
         """Check the selected village just before matchmaking. True means no
         battle here this round."""
         name = "home village" if where == "home" else "builder base"
@@ -674,6 +678,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             log.warning("%s: stopping before another battle", self._bonus_stop)
             return True
         if not stars.done:
+            self._bonus_villages.discard(where)
             # A frozen count shouldn't leave a short daily run farming all night.
             played = self._builder_attacks if where == "builder" else self.attacks - self._builder_attacks
             previous, since = self._bonus_progress.get(where, (None, 0))
@@ -705,6 +710,27 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             return True
         self._bonus_stop = ("Star Bonuses earned in both villages" if len(self._bonus_villages) == 2
                             else f"Star Bonus earned in the {name}")
+        cfg = self.config
+        if (cfg.bot.farm_for_builders and cfg.bot.mode != "builder"
+                and cfg.upgrade.enabled and cfg.upgrade.buildings):
+            if where == "builder":
+                # Check the free count on the Home screen again: a job may
+                # have finished while the second village was playing.
+                self.auto_village, self._moved_on = "home", True
+                self._bonus_stop = None
+                self.status("Star Bonuses earned: checking Home builders")
+            elif self._builders_left is None:
+                self._bonus_stop += "; couldn't verify free Home builders"
+            elif not self._builders_left:
+                self._bonus_stop += "; Home builders busy"
+            elif balance is None or not {"gold", "elixir"} <= self._storage_sizes().keys():
+                self._bonus_stop += "; couldn't verify storage room"
+            elif {"gold", "elixir"} <= self.full_storages(loot=balance):
+                self._bonus_stop += "; gold and elixir full"
+            else:
+                log.info("Bonuses earned: farming for %d available Home builder(s)", self._builders_left)
+                self._bonus_stop = None
+                return False
         return True
 
     def _stars_to_earn(self) -> "starbonus.Stars | None":
@@ -912,12 +938,17 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         record, self._pending = self._pending, None
         if record is None:
             return
-        if after is not None and record.account != self.config.profiles.active:
+        mobile = getattr(self.game, "mobile", None)
+        if after is not None and (record.account != self.config.profiles.active or
+                                  mobile and record.detail.get("player") != mobile.current_player()):
             # Its "after" wasn't read before the game switched account: this
             # one's storages less the other's "before" would be millions
             # "gained" (less than nothing; Discord, 6 Dec). Kept, gain unknown.
             log.info("The last attack's gain is unknown: the account changed before it was read")
             after = None
+        record.interrupted = self._attack_touch != getattr(self.game.device, "player_touch", None)
+        if record.interrupted:
+            log.info("Player input during the attack: excluding its balance changes from the phone's loot")
         record.after = after
         if record.gained and not history.believable(record.target, record.gained, self.config.storage.of("home")):
             g = record.gained
@@ -933,6 +964,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 history.append(instances.resolve(self.config, self.config.bot.history), record)
             except OSError as exc:
                 log.warning("Could not write %s: %s", self.config.bot.history, exc)
+        if mobile:
+            mobile.sync()
+            mobile.settled(record)
         if self._on_attack:
             self._on_attack(record)
 
@@ -1141,6 +1175,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._extra(self.ranked_attacks)  # ...then the day's ranked attacks
         if self._leave_for_upgrades():
             return False
+        self._attack_touch = getattr(self.game.device, "player_touch", None)
         before = self.read_resources()
         dark = self._next_is_dark_run()  # (then dark elixir's room counts, not gold's and elixir's)
         if self._rest_for_town_hall(before, dark_run=dark and self._dark_has_room(before)):
@@ -1163,7 +1198,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             wanted = []  # (a dark elixir run brings home nothing else: gold and elixir may be full)
         daily = self._bonus_only and not waiting
         if daily:
-            if self._daily_done("home"):
+            if self._daily_done("home", before):
                 return False
             if before is None:
                 # The bonus check may have cleared a reward over the bars.
@@ -1238,8 +1273,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             wants = wants.scaled(0)
         wants = self._games_wants(wants)
         targets = None
-        if daily and bonus is not None and not self._games_here("home"):
-            targets = search.daily_targets(wants, before, self._storage_sizes("home"), bonus.total - bonus.earned,
+        if daily and not dark and not self._games_here("home"):
+            targets = search.daily_targets(wants, before, self._storage_sizes("home"), bonus.total - bonus.earned if bonus else 0,
                                            lambda: attack.dragon_approach(self.game, cfg),
                                            lambda: attack.exposed_loot(self.game, cfg))
         if targets is None and not (cfg.attack.league_bonus and bonus is None):
@@ -1250,6 +1285,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             searchlog.path_for(self._village_path(self._account)) if cfg.bot.history else None, self.game.clock,
             self._now(), wants, searchlog.kind_of(cfg, for_stars, dark, games),
             self.full_storages(loot=before) if before is not None else None)
+        mobile = getattr(self.game, "mobile", None)
+        if mobile:
+            targets = mobile.matchmaking(kept, targets, dark, games)
         try:
             with screens.battling(self.game):
                 target = search.search(self.game, wants, cfg.regions, self._base_seen, zoom_out=self._left_zoomed_in,
@@ -1265,6 +1303,16 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self.status("Attacking")
         self._pending = AttackRecord(self._now(), target, before, searches=self.searched - seen,
                                      account=self.config.profiles.active)
+        if mobile:
+            self._pending.detail["player"] = mobile.key
+        if self._attack_touch is not None and before is not None and self.game.device.player_touch == self._attack_touch:
+            # The accepted opponent's HUD already reflects all Next fees. Don't
+            # turn an OCR error or an unrelated purchase into millions of loot.
+            gold = search.own_gold(self.game, cfg.regions)
+            if gold is not None and 0 <= before.gold - gold <= 3_000 * self._pending.searches:
+                self._pending.search_cost = before.gold - gold
+            else:
+                log.info("Search cost not confirmed from the gold bar; reporting positive balance changes only")
         self.game.last_result = None  # (this battle's own, once its result screen is read)
         # (Its note is caught right after Return Home, and read once home.)
         self.game.note_wanted, self.game.games_note = bool(self.config.clan_games.enabled and self._games_going), None
@@ -1284,7 +1332,10 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if fought is not None:
             self._pending.stars, self._pending.damage = fought.stars, fought.damage
         learning.done(self._pending.taken)
-        kept.done(self._pending.taken, fought)
+        if mobile:
+            mobile.fought(self._pending, fought)
+        else:
+            kept.done(self._pending.taken, fought)
         self._left_selected = False  # the battle dropped it
         self.attacks += 1
         self.attacks_today += 1
@@ -1295,6 +1346,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         if self._home_after_battle():
             self._games_note()  # (it shows for a few seconds only)
             claimed = self._star_bonus_window()
+            if claimed and cfg.bot.treasury_near_full:
+                self._treasury_after = None
             village.clear_popups(self.game)
             after = self._settled_resources() if claimed else self.read_resources()
             if after is not None:  # otherwise the next round's reading settles it

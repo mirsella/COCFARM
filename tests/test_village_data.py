@@ -293,6 +293,34 @@ def test_the_bot_knows_the_kept_export_without_reading_again(tmp_path, monkeypat
     assert "research" in bot.locked()
 
 
+def test_phone_does_not_use_another_players_export_from_today(tmp_path, monkeypatch):
+    from farmbot import screens
+    from farmbot.mobile.session import Session, protect
+
+    bot, cfg = _bot(tmp_path, _export(th=15).replace("#TEST", "#2PP"))
+    cfg.home, cfg.profiles.active = tmp_path, "shared"
+    cfg.storage.gold, cfg.storage.read_on = 20_000_000, "2026-11-05"
+    cfg.upgrade.enabled = True
+    protect(cfg)
+    mobile = bot.game.mobile = Session(bot)
+    monkeypatch.setattr(screens, "identify", lambda *_: screens.Screen.HOME)
+    exports = iter([None, _export(th=10).replace("#TEST", "#2QQ")])
+    monkeypatch.setattr(export, "copy_village", lambda *_: next(exports))
+    bot.know_village()
+    mobile.sync()
+    assert bot.village is None and not mobile.key and not mobile.can_pay("buildings")
+    assert not cfg.storage.gold and not cfg.storage.read_on
+    bot.know_village()
+    mobile.sync()
+    assert bot.village.tag == "#2QQ" and mobile.can_pay("buildings")
+    bot._bonus_villages.add("builder")
+    bot._bonus_progress["home"] = (None, 3)
+    bot._builders_left = 2
+    bot._take_up(RuntimeError("player switched accounts"))
+    assert not bot._bonus_villages and not bot._bonus_progress and bot._builders_left is None
+    assert not mobile.key and not mobile.can_pay("buildings")
+
+
 def test_builder_base_mode_farms_home_before_town_hall_4(tmp_path):
     bot, cfg = _bot(tmp_path, _export(th=2))
     bot.know_village()

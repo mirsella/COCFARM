@@ -48,21 +48,15 @@ class PicturesMixin:
             tab.add(w)
 
     def _bug_report(self, page: Page) -> Pieces:
-        """Settings → Help: Discord, the vision check, the log to copy, and the error screenshots
+        """Settings → Help: The vision check, the log to copy, and the error screenshots
         with names blocked out."""
         from farmbot import redact
 
-        ask = page.add(Group("Get help"))
-        discord = PushButton(Glyph.DISCORD, "Open Discord")
-        discord.clicked.connect(self._open_discord)
-        self._card(ask, None, Glyph.DISCORD, "COCFARM on Discord",
-                   "Questions, news and other farmers. Opens in your browser.", discord)
-        yield
         self._vision_group(page)
         yield
         group = page.add(Group("Log"))
         self.report_errors = QLabel()
-        self.report_errors.setToolTip("Errors in the step-by-step log since COCFARM was opened")
+        self.report_errors.setToolTip("Errors in the step-by-step log since TwinHalls was opened")
         copy_logs = PrimaryPushButton(FIF.COPY, "Copy for a bug report")
         copy_logs.clicked.connect(self._copy_logs)
         self.copy_logs_button = copy_logs

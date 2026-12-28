@@ -3064,33 +3064,21 @@ def test_resting_between_upgrades_is_one_choice(app, tmp_path, monkeypatch):
         window.close()
 
 
-def test_discord_is_under_help_not_in_the_side_bar(app, tmp_path):
-    from farmbot.gui import FarmbotWindow
-
-    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
-    try:
-        assert "discord" not in window.navigationInterface.panel.items
-        window.show_page("Settings", "report")
-        help_tab = window.pages["Settings"].tab_pages["report"]
-        assert any(c.titleLabel.text() == "COCFARM on Discord" for c in help_tab.findChildren(type(window.cards["bot.theme"])))
-        assert help_tab.isAncestorOf(window.see_button)  # the vision check, with the other troubleshooting
-    finally:
-        window.close()
-
-
-def test_discord_sits_beside_the_title(app, tmp_path, monkeypatch):
+def test_help_opens_the_local_report_and_vision_checks(app, tmp_path, monkeypatch):
     import webbrowser
-
-    from farmbot.gui import DISCORD_URL, FarmbotWindow
+    from farmbot.gui import FarmbotWindow
 
     opened = []
     monkeypatch.setattr(webbrowser, "open", opened.append)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         layout = window.titleBar.hBoxLayout
-        assert layout.indexOf(window.discord_button) == layout.indexOf(window.titleBar.titleLabel) + 1
-        window.discord_button.click()
-        assert opened == [DISCORD_URL]
+        assert layout.indexOf(window.help_button) == layout.indexOf(window.titleBar.titleLabel) + 1
+        window.help_button.click()
+        help_tab = window.pages["Settings"].tab_pages["report"]
+        assert help_tab.isAncestorOf(window.see_button)
+        assert help_tab.isAncestorOf(window.copy_logs_button)
+        assert not opened
     finally:
         window.close()
 

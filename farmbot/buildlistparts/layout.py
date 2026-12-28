@@ -51,6 +51,7 @@ class BuildList:
     # The rows the bot leaves alone, by the words on them: walls (upgraded
     # on their own, see village.py), and the Town Hall when it's left to the
     # player (see ``leaving_town_hall``).
+    allow_placement: bool = True
     left_out: tuple[str, ...] = (T.WALL_SUGGESTION,)
 
     @property

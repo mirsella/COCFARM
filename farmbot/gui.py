@@ -118,10 +118,8 @@ from farmbot.guiparts.status import StatusMixin
 from farmbot.guiparts.updates import UpdatesMixin
 from farmbot.guiparts.wars_raids import WarsRaidsMixin
 
-APP_NAME = "COCFARM"
+APP_NAME = "TwinHalls"
 ASSETS = Path(__file__).parent / "assets"
-DISCORD_URL = "https://discord.gg/sfnU8dwEvR"  # the COCFARM Discord server
-DISCORD_BLURPLE = "#5865F2"  # Discord's own colour, for its logo
 LOGO = ASSETS / "cocfarm.png"
 
 
@@ -1494,19 +1492,17 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         for w in (self.state_chip, self.status_label, self.save_label, self.start_button, self.stop_button):
             layout.addWidget(w)
         self.titleBar.hBoxLayout.insertWidget(3, bar, 0, Qt.AlignVCenter)
-        # Discord's logo beside the title, in its colour: help, bug reports and ideas, one click from any page.
-        self.discord_button = TransparentToolButton(Glyph.DISCORD.icon(color=DISCORD_BLURPLE))
-        self.discord_button.setIconSize(QSize(20, 20))
-        self.discord_button.setFixedSize(32, 32)
-        self.discord_button.setToolTip("COCFARM on Discord: get help, report a bug or suggest an idea")
-        self.discord_button.setAccessibleName("COCFARM on Discord")
-        self.discord_button.clicked.connect(self._open_discord)
-        self.titleBar.hBoxLayout.insertWidget(2, self.discord_button, 0, Qt.AlignVCenter)
+        # Keep troubleshooting local to this fork.
+        self.help_button = TransparentToolButton(FIF.HELP.icon())
+        self.help_button.setIconSize(QSize(20, 20))
+        self.help_button.setFixedSize(32, 32)
+        self.help_button.setToolTip("Check the bot's vision")
+        self.help_button.setAccessibleName("Help")
+        self.help_button.clicked.connect(self._open_help)
+        self.titleBar.hBoxLayout.insertWidget(2, self.help_button, 0, Qt.AlignVCenter)
 
-    def _open_discord(self) -> None:
-        import webbrowser
-
-        webbrowser.open(DISCORD_URL)
+    def _open_help(self) -> None:
+        self.show_page("Settings", "report")
 
     def _add_page(self, page: QWidget, icon, text: str, position=NavigationItemPosition.TOP,
                   key: str | None = None) -> None:

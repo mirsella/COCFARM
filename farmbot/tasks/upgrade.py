@@ -41,6 +41,9 @@ import logging
 from dataclasses import replace
 from typing import Callable
 
+from farmbot import hud
+from farmbot.mobile import jobs as phone_jobs
+from farmbot.mobile.jobs import UnverifiedPayment
 from farmbot.config import BuilderConfig, Config, UpgradeConfig
 from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
@@ -48,7 +51,7 @@ from farmbot.tasks.build_list import (BUILDER, FAILED, HOME, HUD_SHIFT_PX, LOCKE
                                       find_row, first_affordable, dearest_affordable, picked_rows, forget_filters, passed_over, skip_key,
                                       upgradable_names, free_builders, free_lab, free_rows, goblins,
                                       leaving_town_hall, list_shown, open_tab, place_free, rows, set_filter, started,
-                                      tab_free,
+                                      tab_free, tab_open, tab_scale,
                                       top_row_affordable, town_hall_row, upgrade_row)
 from farmbot.tasks import equipment
 from farmbot.tasks.helpers import APPRENTICE, LAB_ASSISTANT, assign_helper, needed
@@ -141,6 +144,17 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         loot = read_resources()
     if loot is None:
         return 0
+    mobile = getattr(game, "mobile", None)
+    if mobile:
+        mobile.sync()
+        if mobile.unverified:
+            log.info("Upgrades paused for this run after an unverified payment")
+            return 0
+        if not mobile.key:
+            log.info("Upgrades paused: no player tag from a fresh village export")
+            return 0
+        mobile.balance = loot
+        ucfg = mobile.spending(ucfg)
     # No dark elixir before Town Hall 7: nothing is looked for in it (the research filter's dark button).
     budget = {k: getattr(loot, k) for k in full if not (k == "dark" and "dark" in (locked or {}))}
     kept = reserve(ucfg, budget)
@@ -161,11 +175,25 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
     if busy_since is not None:
         busy_since.clear()
     done, handed = 0, False
+    verified = len(mobile.started) if mobile else 0
     lst = HOME if ucfg.town_hall else leaving_town_hall(HOME)
+    if not ucfg.new_buildings:
+        lst = replace(lst, allow_placement=False)
     try:
         forget_filters(game)  # a new round: its filters as the game has them, not known
         if not _open_list(game):
             return 0
+        if mobile and tab_open(game, "buildings", lst):
+            mobile.observe_tab(game, "buildings", lst)
+        if uses_builders and hud.on_phone(game):
+            # Cross-check the HUD before starting work. A paid Goblin
+            # can appear in the numerator even when every builder is busy.
+            count = tab_free(game, "buildings", lst)
+            if count is None or free is None:
+                log.warning("Upgrades: couldn't confirm the free builder count")
+                free, builders = None, 0
+            else:
+                builders = min(builders, count)
         if survey is not None:
             _survey(game, survey, {"buildings": ucfg.buildings,
                                    "research": ucfg.lab and "research" not in (locked or {})}, lst)
@@ -185,6 +213,10 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
             report["town_hall"] = bool(seen.get("town_hall"))
             # What's still free to start one (None: not read): the builders it may use, the laboratory.
             report["builders_left"] = left["builders"] if uses_builders and free is not None else None
+            if hud.on_phone(game) and report["builders_left"] and (seen.get("broken") or seen.get("failed")):
+                # Extra raids won't repair a lost list or an unverified payment.
+                log.info("Upgrades: could not verify the remaining building jobs; skipping extra farming")
+                report["builders_left"] = None
             if lab_busy or left.get("research"):
                 report["lab_free"] = 0
             elif "research" in kinds:
@@ -197,12 +229,21 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
                     and ("research" not in kinds or report.get("lab_free") == 0)
                     and ("pets" not in kinds or "dark" not in budget or seen.get("pets_busy"))):
                 busy_since.update(at=game.clock(), asked=asked, report=dict(report))
-        _put_helpers_to_work(game, ucfg, lst, uses_builders, "research" in kinds, report)
+        if mobile and not (seen and seen.get("broken")):
+            phone_jobs.observe_busy(game, lst, [*kinds, "research"] if lab_busy else kinds)
+        _put_helpers_to_work(game, ucfg, lst, uses_builders or hud.on_phone(game),
+                             "research" in kinds or hud.on_phone(game), report)
         if hand_over is not None:
             # The walls need one free: what was free less what these upgrades just put to work.
             still_free = None if free is None else max(free - (builders - left["builders"]), 0)
             hand_over.update(loot=replace(loot, **{k: v + kept[k] for k, v in budget.items()}), builders=still_free)
             handed = True
+    except UnverifiedPayment as exc:
+        # Stop traversing the list. Keep only the earlier verified jobs.
+        log.warning("Upgrades paused: %s", exc)
+        if report is not None:
+            report["builders_left"] = None
+        return len(mobile.started) - verified if mobile else 0
     finally:
         if not handed:
             close_all_windows(game)
@@ -424,6 +465,7 @@ def _open_list(game: Game) -> bool:
         log.info("Upgrades: the Build list didn't open")
         return False
     game.wait(LIST_OPEN_WAIT)
+    game.refresh()  # read the counters only after the panel has finished sliding
     return True
 
 
@@ -436,6 +478,15 @@ def _leave(game: Game) -> None:
     game.zoom_out()
 
 
+def _phone_job(game: Game, row: Row, lst: BuildList) -> str | None:
+    """Confirm a Home job by name on the lit tab before opening its price.
+    Heroes, walls and the Town Hall aren't in the phone's building choices."""
+    tab = getattr(game, "list_tab", None)
+    if tab is None or tab[0] or not tab_open(game, tab[1], lst) or not tab_free(game, tab[1], lst):
+        return None
+    return phone_jobs.eligible_names(game, tab[1], [row], lst).get(row)
+
+
 def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader, what: str,
            lst: BuildList) -> str:
     """Upgrade ``row`` (or build it, if it's new) and check it was paid
@@ -443,10 +494,11 @@ def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader,
     wasn't paid for."""
     before = budget[row.kind]
     kept = getattr(budget, "kept", {}).get(row.kind, 0)  # (held, not to be spent)
+    if not lst.builder_base and hud.on_phone(game):
+        return phone_jobs.spend(game, row, budget, read_resources, what, lst)
     outcome = upgrade_row(game, row, lst)
     if not started(outcome):
         return outcome
-    # The open list pushes the numbers over; building something new closed it.
     after = read_resources() if outcome == PLACED else read_resources(HUD_SHIFT_PX)
     if after is None:
         budget[row.kind] = before - row.price
@@ -551,6 +603,10 @@ def _buildings(game: Game, kinds: list[str | None], money: list[str], budget: di
     (its upgrade was started)."""
     seen = {} if seen is None else seen
     open_tab(game, "buildings", lst)
+    if hud.on_phone(game) and not lst.builder_base and not tab_open(game, "buildings", lst):
+        log.warning("Upgrades: couldn't verify the Buildings tab")
+        seen["broken"] = True
+        return 0
     done = 0
     for kind in kinds:
         if kind is None and only:
@@ -737,6 +793,10 @@ def _research(game: Game, money: list[str], budget: dict[str, int], read_resourc
         log.info("Upgrades: the laboratory is busy")
         return 0
     open_tab(game, "army", lst)
+    if not lst.builder_base and hud.on_phone(game) and (
+            not tab_open(game, "army", lst) or tab_free(game, "army", lst) != 1):
+        log.info("Upgrades: no confirmed free regular laboratory")
+        return 0
     if lst.builder_base:
         # The Star Laboratory's tab counts its researcher ("0/1": busy).
         free = tab_free(game, "army", lst)
@@ -840,7 +900,13 @@ def _survey(game: Game, survey: Survey, wanted: dict[str, bool], lst: BuildList)
 
 
 def _pets(game: Game, budget: dict[str, int], read_resources: Reader, seen: dict | None = None) -> int:
+    if hud.on_phone(game) and tab_free(game, "pets") != 1:
+        log.info("Upgrades: no confirmed free pet slot")
+        return 0
     open_tab(game, "pets")
+    if hud.on_phone(game) and not tab_open(game, "pets"):
+        log.warning("Upgrades: cannot verify Hero Pets tab")
+        return 0
     # The tab's counter ("0/1") says so even when the pet's bar under way is
     # green rather than grey.
     if busy(game) or tab_free(game, "pets") == 0:

@@ -1,4 +1,4 @@
-"""COCFARM's updates: looked for, shown, downloaded."""
+"""TwinHalls updates: looked for, shown, downloaded."""
 
 from __future__ import annotations
 
@@ -18,10 +18,10 @@ log = logging.getLogger("farmbot.gui")  # (its lines keep the name they had in g
 
 
 class UpdatesMixin:
-    """COCFARM's updates (a part of :class:`farmbot.gui.FarmbotWindow`)."""
+    """TwinHalls updates (a part of :class:`farmbot.gui.FarmbotWindow`)."""
 
     def _check_for_update(self, force: bool = False) -> None:
-        """Ask GitHub for a newer COCFARM in the background (see farmbot/update.py
+        """Ask GitHub for a newer TwinHalls in the background (see farmbot/update.py
         for how often it really asks)."""
         repo = self.config.bot.update_repo
         if self.farm > 1:  # the main window looks for updates for every farm
@@ -56,7 +56,7 @@ class UpdatesMixin:
         new = self.update_release is None or self.update_release.version != release.version
         self.update_release = release
         if new:
-            self._update_bar(f"COCFARM {release.version} is out",
+            self._update_bar(f"TwinHalls {release.version} is out",
                              PushButton(FIF.DOWNLOAD, "Update now" if installable else "Download"))
 
     def _update_bar(self, title: str, button: QAbstractButton) -> None:
@@ -109,7 +109,7 @@ class UpdatesMixin:
         self.update_button.setEnabled(False)
         self.update_progress.setValue(0)
         self.update_progress.show()
-        self._update_note(f"Downloading COCFARM {release.version}… You can keep farming meanwhile.")
+        self._update_note(f"Downloading TwinHalls {release.version}… You can keep farming meanwhile.")
 
         def progress(done: int, total: int) -> None:
             self.events.put(("update_progress", (done, total)))
@@ -130,7 +130,7 @@ class UpdatesMixin:
     def _show_update_progress(self, done: int, total: int) -> None:
         if total:
             self.update_progress.setValue(int(done * 100 / total))
-            self._update_note(f"Downloading COCFARM {self.update_release.version}… "
+            self._update_note(f"Downloading TwinHalls {self.update_release.version}… "
                                         f"{done / 2**20:.0f} of {total / 2**20:.0f} MB")
 
     def _update_ready(self, staged: Path) -> None:
@@ -140,9 +140,9 @@ class UpdatesMixin:
         self.update_button.setEnabled(True)
         self.update_button.setText("Restart and update")
         self.update_button.setIcon(FIF.UPDATE)
-        self._update_note(f"COCFARM {self.update_release.version} is downloaded. It installs when "
-                                    "COCFARM restarts (about 10 seconds).")
-        self._update_bar(f"COCFARM {self.update_release.version} is ready",
+        self._update_note(f"TwinHalls {self.update_release.version} is downloaded. It installs when "
+                                    "TwinHalls restarts (about 10 seconds).")
+        self._update_bar(f"TwinHalls {self.update_release.version} is ready",
                          PrimaryPushButton(FIF.UPDATE, "Restart and update"))
 
     def _update_failed(self, message: str) -> None:
@@ -156,7 +156,7 @@ class UpdatesMixin:
         tint(self.update_card.contentLabel, tone)
 
     def _offer_carry(self) -> None:
-        """A new COCFARM folder while Installed apps points to another one with
+        """A new TwinHalls folder while Installed apps points to another one with
         your farms (a new release unzipped beside the old): ask to copy them here,
         on the loading card (a box only when there's no card)."""
         from PySide6.QtWidgets import QMessageBox
@@ -166,13 +166,13 @@ class UpdatesMixin:
         old = carry.FOUND
         if old is None or carry.other_copy(self.config_path.resolve().parent, old) is None:
             return
-        text = ("Your farms and accounts are in another COCFARM folder. Bring them over? "
+        text = ("Your farms and accounts are in another TwinHalls folder. Bring them over? "
                 "Settings, accounts, farms, the attack log and your own pictures are copied here; "
                 "that folder stays as it is.")
         answer = splash.ask(text, ["Bring them over", "Start fresh"], detail=str(old))
         if answer is None:  # no loading card: a box instead
             answer = 0 if QMessageBox.question(
-                None, "COCFARM", f"{text}\n\n{old}", QMessageBox.Yes | QMessageBox.No,
+                None, "TwinHalls", f"{text}\n\n{old}", QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.Yes) == QMessageBox.Yes else 1
         if answer != 0:
             log.info("Not bringing the settings over from %s", old)
@@ -183,7 +183,7 @@ class UpdatesMixin:
         except OSError as exc:
             log.error("Couldn't bring the settings over from %s: %s", old, exc)
             if splash.ask(f"Couldn't copy everything: {exc}", ["Okay"], detail=str(old)) is None:
-                QMessageBox.warning(None, "COCFARM", f"Couldn't copy everything from {old}: {exc}")
+                QMessageBox.warning(None, "TwinHalls", f"Couldn't copy everything from {old}: {exc}")
         splash.message("Building the window…")
 
     def _whats_new(self, force: bool = False) -> None:

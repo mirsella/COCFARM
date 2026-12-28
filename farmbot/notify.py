@@ -2,7 +2,7 @@
 on this PC as Windows notifications.
 
 Each message is a Discord embed: a coloured card with a title, a line on what
-happened, the attacks, and the loot drawn as a small card with COCFARM's own
+happened, the attacks, and the loot drawn as a small card with TwinHalls's own
 gold, elixir and dark elixir icons (farmbot/icons.py), signed with its logo.
 Telegram gets the same as text (with the loot card as its photo), Windows a
 short notification. Sent in the background so a slow or failed request never
@@ -150,7 +150,7 @@ def _multipart(fields: list[tuple[str, str, str | None]], files: list[tuple[str,
 
 def _post(url: str, payload: dict, files: dict) -> None:
     """Send the message, with the logo and any images attached."""
-    headers = {"User-Agent": f"COCFARM/{__version__}"}
+    headers = {"User-Agent": f"TwinHalls/{__version__}"}
     files = dict(files)
     logo = _logo()
     if logo is None:
@@ -174,7 +174,7 @@ TELEGRAM_CAPTION = 1024  # and a photo's caption
 def _telegram_call(token: str, method: str, fields: dict, photo: bytes | None = None) -> dict:
     # (quoted: a stray "/" or "?" in a pasted token must not rewrite the API path; ":" stays)
     url = TELEGRAM_API.format(token=quote(token.strip(), safe=":"), method=method)
-    headers = {"User-Agent": f"COCFARM/{__version__}"}
+    headers = {"User-Agent": f"TwinHalls/{__version__}"}
     if photo is None:
         body = json.dumps(fields).encode()
         headers["Content-Type"] = "application/json"
@@ -264,7 +264,7 @@ def _desktop(title: str, body: str) -> None:
     if sys.platform != "win32":
         raise OSError("Windows notifications work on Windows only")
     text = body if len(body) <= TOAST_TEXT else body[:TOAST_TEXT - 1] + "…"
-    env = dict(os.environ, COCFARM_TOAST_TITLE=f"COCFARM · {title}", COCFARM_TOAST_TEXT=text)
+    env = dict(os.environ, COCFARM_TOAST_TITLE=f"TwinHalls · {title}", COCFARM_TOAST_TEXT=text)
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                            "-Command", TOAST_SCRIPT], env=env, capture_output=True, text=True, timeout=30,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -293,18 +293,18 @@ def message(title: str, text: str, kind: str = "info", fields: list[tuple[str, s
     gets its own line; ``image`` shows the attached loot card; ``who``
     (the account's profile) says which account, with several farming."""
     embed = {
-        "author": {"name": f"COCFARM · {who}" if who else "COCFARM", "icon_url": f"attachment://{LOGO_NAME}"},
+        "author": {"name": f"TwinHalls · {who}" if who else "TwinHalls", "icon_url": f"attachment://{LOGO_NAME}"},
         "title": title,
         "description": text,
         "color": COLOURS.get(kind, COLOURS["info"]),
-        "footer": {"text": f"COCFARM {__version__}"},
+        "footer": {"text": f"TwinHalls {__version__}"},
         "timestamp": (now or datetime.now(timezone.utc)).isoformat(),
     }
     if fields:
         embed["fields"] = [{"name": name, "value": value, "inline": False} for name, value in fields]
     if image:
         embed["image"] = {"url": f"attachment://{LOOT_NAME}"}
-    return {"username": "COCFARM", "embeds": [embed], "allowed_mentions": {"parse": []}}
+    return {"username": "TwinHalls", "embeds": [embed], "allowed_mentions": {"parse": []}}
 
 
 def loot_parts(attacks: int | None, loot: Loot | None) -> tuple[list[tuple[str, str]], dict]:
@@ -441,7 +441,7 @@ class Notifier:
         if not self.configured:
             return {}
         return self._send(message(
-            "Notifications work", "COCFARM can reach you here. You'll hear from it when storage is "
+            "Notifications work", "TwinHalls can reach you here. You'll hear from it when storage is "
             "full, when it stops, when it restarts the emulator, and with a daily summary (and, if turned on, "
             "with progress updates and alerts when something goes wrong).", "info"))
 

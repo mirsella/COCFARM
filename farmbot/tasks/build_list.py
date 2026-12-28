@@ -17,6 +17,8 @@ Locked" (the Town Hall, until the buildings it lists are built).
 
 from __future__ import annotations
 
+from farmbot import hud
+
 import logging
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -26,7 +28,7 @@ import cv2
 import numpy as np
 
 from farmbot.buildlistparts.windows import POPUP_CENTRE
-from farmbot.buildlistparts.reading import tab_scale
+from farmbot.buildlistparts.reading import _tab_strip, tab_scale
 from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
@@ -254,17 +256,22 @@ def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
     game.refresh()
     if tab_open(game, tab, lst):
         game.list_tab = (lst.builder_base, tab)
+        if mobile := getattr(game, "mobile", None):
+            mobile.observe_tab(game, tab, lst)
         return
     w, h = game.size
     title = (slice(20, 50), slice(w - 377, w - 77))
     for _ in range(2):
         before = game._current()[title].astype(np.int16)
-        game.tap(w - round(tab_scale(game._current(), lst) * lst.tabs[tab]), h - lst.tab_from_bottom)
+        right, scale = _tab_strip(game, lst)
+        game.tap(right - round(scale * lst.tabs[tab]), h - lst.tab_from_bottom)
         game.wait(TAB_WAIT)
         game.refresh()
         lit = tab_open(game, tab, lst)
         if lit or (lit is None and float(np.abs(game.screen[title].astype(np.int16) - before).mean()) > 5):
             game.list_tab = (lst.builder_base, tab)
+            if mobile := getattr(game, "mobile", None):
+                mobile.observe_tab(game, tab, lst)
             return
 
 
@@ -671,7 +678,7 @@ def top_row_affordable(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME
     if there's no such row on show or its colour can't be told."""
     game.refresh()
     w, h = game.size
-    column = Rect(w - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
+    column = Rect(w - hud.inset(game, False) - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
     walls = _left_out(game, lst)
     icons = [m for kind in kinds if game.has(lst.cost_icons[kind])
              for m in game.find_all(lst.cost_icons[kind], threshold=COST_THRESHOLD, region=column)
@@ -706,6 +713,19 @@ def close_windows(game: Game, list_close_y: int) -> None:
         game.wait(WINDOW_CLOSE_WAIT)
 
 
+def _same_price(game: Game, confirm: Match, row: Row) -> bool:
+    """A phone's resource Confirm repeats the price below the word.
+    Require the same currency and amount as the affordable row."""
+    x, y, h = confirm.x, confirm.y, confirm.h
+    region = Rect(x - 5 * h, y + h // 2, 10 * h, 3 * h)
+    icons = game.find_any_size(COST_ICONS[row.kind], (1.4, 1.55, 1.7, 1.85), 0.75, region=region, learn=False)
+    if len(icons) != 1 or icons[0].x <= x:
+        return False
+    icon = icons[0]
+    price = Rect(region.x, icon.y - h, icon.x - icon.w // 2 - region.x, 2 * h)
+    return row.price > 0 and game.read_number(price, T.LOOT_FONT) == row.price
+
+
 def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     """Tap ``row`` and press its upgrade window's green Confirm (in the
     builder base: its price button), once; or, for a building not built
@@ -713,6 +733,8 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     pressed (the caller checks the resource went down; after PLACED the
     list has closed), LOCKED if the game says it can't be upgraded yet,
     FAILED otherwise. Nothing is left open over the list, or being put down."""
+    touch = getattr(getattr(game, "device", None), "player_touch", None)
+    phone_home = not lst.builder_base and hud.on_phone(game)
     game.refresh()
     list_close = game.find(T.CLOSE)
     list_y = list_close.y if list_close else 0
@@ -720,6 +742,14 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     confirm = None
     locked = False
     for _ in range(2):  # a tap just after the filter menu closes can be missed: once more if nothing opened
+        if touch is not None and touch != game.device.player_touch:
+            log.info("Upgrades: player input before selecting a row; skipping it")
+            return FAILED
+        if phone_home and not any(r.price == row.price and abs(row.y - r.y) <= 3
+                                  and any(row.look) and any(r.look) and same_look(row.look, r.look)
+                                  for r in rows(game, (row.kind,), lst)):
+            log.warning("Upgrades: the verified row moved or disappeared; skipping it")
+            return FAILED
         game.tap(w - ROW_TAP_FROM_RIGHT, row.y - round(ROW_TAP_ABOVE * row.h))
         # The camera pans to the building before its window opens: across
         # the builder base's map (two bases) that can take a while.
@@ -727,7 +757,13 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         while confirm is None and game.clock() < deadline:
             game.wait(CONFIRM_POLL)
             game.refresh()
-            if placing(game):
+            pair = placing(game)
+            if pair:
+                if phone_home or not lst.allow_placement:
+                    log.warning("Upgrades: unexpected new building; cancelling placement")
+                    game.tap_match(pair[1])
+                    game.wait(CROSS_WAIT)
+                    return FAILED
                 return PLACED if place(game) else FAILED
             if game.has(T.UPGRADE_LOCKED) and game.find(T.UPGRADE_LOCKED):
                 locked = True
@@ -748,8 +784,21 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         # Some events make upgrades and research cost gems too: never paid.
         log.warning("Upgrades: that upgrade asks for gems; leaving it alone")
         confirm = None
+    if confirm is not None and phone_home and not _same_price(game, m, row):
+        log.warning("Upgrades: couldn't confirm the row's resource and price; leaving it alone")
+        confirm = None
+    if confirm is not None and touch is not None and touch != game.device.player_touch:
+        log.warning("Upgrades: player input since selecting this row; leaving it alone")
+        confirm = None
+    if confirm is not None and phone_home and (mobile := getattr(game, "mobile", None)):
+        if not mobile.can_pay(game.list_tab[1]):
+            log.warning("Upgrades: payment no longer authorised; closing the window")
+            confirm = None
     if confirm is not None:
-        game.tap(*confirm)
+        if phone_home:
+            game.tap_once(*confirm)
+        else:
+            game.tap(*confirm)
         game.wait(UPGRADE_WAIT)
     elif locked:
         log.info("Upgrades: that upgrade is locked until other buildings are built; on to the next")

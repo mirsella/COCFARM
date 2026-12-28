@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from farmbot import hud
+
 from typing import TYPE_CHECKING
 
-from farmbot.buildlistparts.reading import tab_scale
+from farmbot.buildlistparts.reading import _tab_strip, tab_scale
 from farmbot.buildlistparts.layout import HOME
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
-from farmbot.text import pieces
+from farmbot.text import fraction_by_digits, pieces
 from farmbot.vision import Match
 
 if TYPE_CHECKING:
@@ -87,7 +89,8 @@ def goblins(game: Game, build: Match | None = None) -> set[str]:
     h = build.h
     x0, x1, y0, y1 = GOBLINS
     found = set()
-    for goblin in game.vision.find_all(game._current(), T.GOBLIN, region=Rect(
+    threshold = 0.73 if hud.on_phone(game) else None
+    for goblin in game.vision.find_all(game._current(), T.GOBLIN, threshold=threshold, region=Rect(
             build.x + round(x0 * h), build.y + round(y0 * h), round((x1 - x0) * h), round((y1 - y0) * h))):
         found.add("builder" if goblin.x < build.x else "lab")
     return found
@@ -98,8 +101,22 @@ def tab_free(game: Game, tab: str, lst: BuildList = HOME) -> int | None:
     Buildings & Heroes, researchers under the builder base's Army Upgrades."""
     w, h = game.size
     half, top, height = TAB_COUNTER
-    x = round(tab_scale(game._current(), lst) * lst.tabs[tab])
-    return _read_free(game, Rect(w - x - half, h - top, 2 * half, height))
+    right, scale = _tab_strip(game, lst)
+    x = right - round(scale * lst.tabs[tab])
+    region = Rect(x - half, h - top, 2 * half, height)
+    if not lst.builder_base and hud.on_phone(game):
+        # A green Goblin Researcher counts as "1/2" even while the free
+        # lab is busy. The same offer changes six builders to seven.
+        pair = fraction_by_digits(game.screen[h - top:h - top + height, x - half:x + half], game.vision.font)
+        if not pair or pair[0] > pair[1]:
+            return None
+        if pair[1] > (6 if tab == "buildings" else 1):
+            return 0
+        if tab != "pets" and game.has(T.GOBLIN) and game.find(
+                T.GOBLIN, threshold=0.73, region=Rect(x - half, h - 110, 2 * half, 55)):
+            return 0
+        return pair[0]
+    return _read_free(game, region)
 
 
 def _read_free(game: Game, region: Rect, lead: bool = False) -> int | None:

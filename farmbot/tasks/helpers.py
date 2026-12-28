@@ -18,8 +18,10 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from farmbot import hud
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
+from farmbot.tasks.build_list import asks_for_gems
 
 if TYPE_CHECKING:
     from farmbot.vision import Match
@@ -72,6 +74,7 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
     left open."""
     if not all(game.has(n) for n in needed(helper)):
         return False
+    touch = getattr(getattr(game, "device", None), "player_touch", None)
     game.refresh()
     bubble = idle_bubble(game, helper)
     if bubble is None:
@@ -96,6 +99,14 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
         if box is not None:  # (unticked: ticked, so he stays on it each time he's ready)
             game.tap_match(box)
             game.wait(TICK_WAIT)
+            game.refresh()
+            confirm = game.find(T.HELPER_CONFIRM)
+            if confirm is None:
+                log.info("%s: the assignment window changed; leaving it alone", helper.name)
+                return False
+        if hud.on_phone(game) and (asks_for_gems(game, confirm.y) or touch != getattr(game.device, "player_touch", None)):
+            log.warning("%s: couldn't verify an uninterrupted free assignment; skipping", helper.name)
+            return False
         game.tap_match(confirm)
         game.wait(CONFIRM_WAIT)
         game.refresh()
@@ -108,7 +119,12 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
     finally:
         for _ in range(2):  # his window (and the confirm one, if it stayed): not the list
             game.refresh()
-            if not game.click(T.CLOSE, region=WINDOW_CLOSE):
+            area = WINDOW_CLOSE
+            if hud.on_phone(game):
+                # The windows are centred; leave the Build list's own X alone.
+                width, height = game.size
+                area = Rect(width // 2, 0, width // 2 - 150, height // 3)
+            if not game.click(T.CLOSE, region=area):
                 break
             game.wait(CLOSE_WAIT)
 

@@ -108,7 +108,7 @@ def test_a_stranger_sees_only_the_sign_in_page(dashboards):
     who = Browser(board)
     for path in ("/", "/api", "/settings", "/?token=t", "/open", "/open?ticket=guess", "/do?farm=1&do=stop"):
         code, page = who.get(path)
-        assert code == 401 and "Sign in to COCFARM" in page
+        assert code == 401 and "Sign in to TwinHalls" in page
         assert "main.sign{display:block" in page and "height:auto;min-height:0" in page  # (not laid out like the dashboard)
         assert not any(told in page for told in ("Ava", "9.9", "Farm 1", "Attacking"))
     who.cookie = f"{board.cookie}=guess"
@@ -793,7 +793,7 @@ def test_each_account_has_its_own_dashboard():
     assert "style=" not in everyone.split("<body>")[1].split("<script")[0]  # (the browser's told to ignore those)
     assert "role='navigation' aria-label='Accounts'" not in web.render({**snap, "people": [person()]})  # (one: no need)
     page = everyone.split("<main")[0]
-    assert "9.9" not in page and "COCFARM</strong>" in page  # (no version on it)
+    assert "9.9" not in page and "TwinHalls</strong>" in page  # (no version on it)
 
 
 def test_every_account_has_its_own_buttons():

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from farmbot import hud
+
 from typing import TYPE_CHECKING
 
 import cv2
@@ -87,13 +89,20 @@ def tab_scale(screen: np.ndarray, lst: BuildList = HOME) -> float:
     return scale
 
 
+def _tab_strip(game: Game, lst: BuildList) -> tuple[int, float]:
+    # The safe inset stays brown to the right of the tabs on hole-punch
+    # phones. Measure their borders from the actual end of the list.
+    right = game.size[0] - hud.inset(game, measure_now=False)
+    return right, tab_scale(game._current()[:, :right], lst)
+
+
 def tab_open(game: Game, tab: str, lst: BuildList = HOME) -> bool | None:
     """Whether ``tab`` is the list's open tab, lighter than the others,
     which all look alike; None if that isn't what's seen (no list, say)."""
     w, h = game.size
     x0, x1, y0, y1 = TAB_STRIP
     screen = game._current()
-    s = tab_scale(screen, lst)
+    w, s = _tab_strip(game, lst)
     light = {}
     for name, x in lst.tabs.items():
         hsv = _median_hsv(screen, w - round(s * (x + x0)), h - y0, w - round(s * (x + x1)), h - y1)
@@ -132,7 +141,7 @@ def priced(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME) -> list:
     see ``price_affordable``)."""
     w, h = game.size
     screen = game._current()
-    column = Rect(w - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
+    column = Rect(w - hud.inset(game, False) - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
     walls = _left_out(game, lst)
     found = []
     for kind in kinds:

@@ -1,237 +1,46 @@
-# COCFARM
+# TwinHalls
 
-> [!NOTE]
-> **Not affiliated with, endorsed by, or connected to Supercell.** Clash of Clans is a trademark of Supercell Oy.
+TwinHalls plays the Home Village and Builder Base on a rooted Android phone.
+It reads the screen locally, finishes available Star Bonuses and shows what
+each run earned. You can let it fund idle Home builders after both bonuses.
 
-<img src="farmbot/assets/cocfarm.png" alt="COCFARM logo" width="96" align="right">
+**Automation violates Supercell’s Terms of Service and can result in a permanent
+ban.** TwinHalls is independent of Supercell. Clash of Clans is a trademark of
+Supercell Oy.
 
-**A Clash of Clans farming bot for Windows.** It plays the game for you on an
-Android emulator (BlueStacks, LDPlayer or MuMu Player): it attacks, collects your loot and
-looks after your village, in **both the home village and the builder base**.
+## Android
 
-[![windows-exe](https://github.com/BilinP/COCFARM/actions/workflows/windows-exe.yml/badge.svg)](https://github.com/BilinP/COCFARM/actions/workflows/windows-exe.yml) [![Discord](https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/sfnU8dwEvR)
+1. Follow the [build and installation guide](android/README.md#build-from-source).
+   Use Android 13 or later, grant root and overlay access, and set the game to
+   English. This fork has no verified public APK feed. Update checks and online
+   recovery downloads default to off.
+2. Tap **Start** and watch the first run. Touching the screen pauses the bot.
+   The controls let you change villages, daily goals and optional Home jobs.
+3. Open **Overview** for measurable battle results, **Plan** for upgrade times
+   and costs, or **History** for individual runs.
 
-**[⬇ Download the latest release](https://github.com/BilinP/COCFARM/releases/latest)** · [All releases](https://github.com/BilinP/COCFARM/releases) · **[💬 Join the Discord](https://discord.gg/sfnU8dwEvR)**
+The package remains `org.cocfarm.marble`. Use the same signing key for an
+in-place update so Android keeps your settings, armies and run history.
+Recognition, learning and reports work offline. The game itself needs a
+connection. See [phone controls and safeguards](android/README.md#use-it).
 
-> [!WARNING]
-> **Using this bot can get your Clash of Clans account banned.** Botting breaks
-> Supercell's Terms of Service, and Supercell bans accounts it catches,
-> temporarily or for good. Only use it on an account you're willing to lose.
+## Troubleshooting and development
 
-On a rooted Android phone, [COCFARM for Android](android/README.md) runs the bot
-in an app, without a computer.
+For help with this fork, use the maintainer who supplied your build. Include
+the app version, device resolution and the failing step. Remove account names,
+tags and private screenshots before sharing a report. On the desktop, the
+title-bar help button opens local diagnostics.
 
-![The COCFARM Dashboard](readme/dashboard.png)
+- [Desktop engine and emulator reference](DESKTOP.md)
+- [Keeping the shared engine up to date](UPSTREAM.md)
+- [Example desktop settings](farmbot.example.toml)
 
-## What it does
+## Credits and license
 
-**Farming**
-- ⚔️ **Farms the home village.** It finds bases with the loot you want, sends out every troop, hero and spell in your army, fires the heroes' abilities, and comes home. It can activate your **super troops** before a battle, paying with dark elixir.
-- 🎯 **Deploys right at the red line.** Troops land just outside the red line, or just outside the buildings where it can't be seen, not out at the map's edge.
-- 🏰 **Fits your Town Hall.** The loot a base must have follows suggested amounts for your Town Hall, rising as it goes up (see them all in a table, or type your own). What you haven't unlocked yet is greyed out, and your village (from the game's Data Export) is a click away.
-- 📦 **Knows when to stop.** A battle ends early once your storages are full, and the loot cart is left alone while they are.
-- 🛠️ **Farms the builder base.** It plays both stages of builder battles with your hero and troops (an all **Night Witch** army works best), fires the hero's ability when it's charged, and uses the **Clock Tower**'s free boost.
-- 🔄 **Switches between villages for you.** With **Auto switch** on, it farms one village until its storages are full, then moves to the other.
-- 🏰 **Raids the Clan Capital (beta).** On Raid Weekends it uses every raid attack with the capital army you set in the game. Super Miners get Healing spells just ahead of where they're digging, and Lightning goes on the defences in their way.
+TwinHalls builds on [BilinP/COCFARM](https://github.com/BilinP/COCFARM)
+and the COCFARM Android project. Their contributors retain copyright in
+their work. The upstream project maintains its own releases and support.
 
-**Looking after your village**
-- 💰 **Collects everything.** Resources, the loot cart, and in the builder base the gem mine and the elixir cart.
-- 🧱 **Spends your spare loot (if you turn it on).** It upgrades as many walls as the spare covers, all at once. When a storage is full it starts the dearest upgrades it can pay for: buildings and heroes in the order you pick, research and pets. It also **upgrades the Town Hall**, **builds new buildings** as they unlock, and clears gravestones. This works in both villages and never uses gems.
-- 🤝 **Helps your clan.** It fills donation requests with troops and spells suited to each requester's Clan Castle level, and requests troops for you.
-
-**Running it**
-- 👥 **Farms several accounts at once (beta).** Switch on a farm for each emulator instance (LDPlayer, MuMu or BlueStacks, mixed as you like), all from one page. Each account keeps its own settings, picked by the player name in the game, and one account is never farmed twice. Farms sharing a port are moved off it by themselves.
-- ⏰ **Plays when you want.** You pick the hours, a daily attack range and random breaks, so it plays more like a person.
-- 🛟 **Recovers by itself.** If the game gets stuck it restarts it, and if the emulator stops answering it restarts that too. A farm that stops anyway **starts again by itself** after a wait, maintenance breaks are waited out, and an extra (builder base, Clan Capital, upgrades) that keeps failing is paused instead of stopping the farm. A game that isn't in English is named rather than reported as stuck.
-- 📱 **Sets up the emulator the same way every time.** Screen size, CPU, memory, frame rate and phone model are set by itself, ads over the game are switched off, and the emulator is muted (with a switch to turn it off).
-- 🧑 **Plays like a person.** Switch on habits one by one (taps around a button, varied pauses and swipes, a battle rhythm of its own) and see in a table how much time each adds.
-- 📊 **Tracks your loot.** The History page shows every attack and what you gained.
-- 🔔 **Sends Discord alerts.** You'll hear when storage is full, when it stops (with a summary of the run), and get a daily summary.
-- ⬆️ **Updates itself** from GitHub releases, in one click, and shows what's new afterwards. It also adds itself to the Start menu, and to Installed apps so you can uninstall it.
-
-## Get started
-
-1. **Install an emulator** ([BlueStacks 5](https://www.bluestacks.com/),
-   [LDPlayer 9 or 14](https://www.ldplayer.net/), or [MuMu Player](https://www.mumuplayer.com/))
-   and sign in to Clash of Clans in it. **Set the game to English** (Settings → Language): COCFARM
-   finds its buttons by their English words. Windows itself can be in any language.
-2. **Download COCFARM.** Get `COCFARM-windows.zip` from the
-   [latest release](https://github.com/BilinP/COCFARM/releases/latest) and unzip it anywhere.
-3. **Open `COCFARM.exe`.** If Windows warns you, click **More info → Run anyway**.
-4. **Follow the short tour.** The first time, COCFARM walks you through picking your emulator,
-   checking it can see the game, and choosing what to farm. It sets the emulator up by itself.
-   (Updating never shows the tour again; the emulator settings are under **Settings → Emulator**.)
-5. **Press Start** (or F5). That's it.
-
-**Updating:** COCFARM tells you when a new version is out. Press **Update now**, then
-**Restart and update** once it's downloaded. Your settings, history and pictures are kept.
-You can also check by hand under **Settings → App → Updates**.
-
-### Tested emulators
-
-Home village and builder base attacks were tested live on each of these (COCFARM 0.6.0):
-
-| Emulator | Version | Android |
-|---|---|---|
-| BlueStacks 5 | 5.22.110.1028 (Pie 64-bit) | 9 |
-| LDPlayer 9 | 9.5.25.0 | 9 |
-| LDPlayer 14 | 14.0.29.2 | 14 |
-| MuMu Player | 6.8.9.0 (COCFARM 0.9.0) | 15 |
-
-Other versions will likely work too. If yours doesn't, please
-[report it](https://github.com/BilinP/COCFARM/issues/new/choose) with the emulator and its version.
-BlueStacks, LDPlayer and MuMu Player can all run side by side.
-COCFARM sets the emulator's screen (860 × 672), CPU cores, memory, frame rate and phone model (a OnePlus 10 Pro) by itself,
-and mutes it; you can turn that off under **Settings → Emulator → More emulator options**.
-
-### Several accounts at once (beta)
-
-Each farm plays one emulator instance and keeps to the account signed in there. Farms can mix
-emulators: LDPlayer, MuMu Player and BlueStacks side by side. All of them run from the **Farms** page, which
-opens from the account at the bottom left of the side bar:
-
-1. **Farms** lists every emulator instance on this PC. Switch one on and it becomes a farm. To make another
-   instance, press **New instance** and pick an emulator. On LDPlayer and MuMu, it copies the last farm's
-   instance, game included. On BlueStacks, COCFARM opens the **Multi-Instance Manager**: clone an instance
-   there, and COCFARM adds the farm once it appears. The bin on an instance's row deletes it from the
-   emulator, after asking (an emulator's first instance is never deleted). Instances of other emulators show
-   under **Other emulator instances**, ready to switch on.
-2. The copy is signed in to the same account. Open it once and switch to another account with Supercell ID.
-   It stays on that account from then on.
-3. Pick the farms to run with their switches, then press **Start**. **Stop** switches them all off, each after
-   its current step. While farms run, a switch starts or stops its own farm too. A farm finds its account's
-   profile by the player name it sees.
-
-**View** shows a farm in the main window. Every farm keeps farming while another one is shown. The small
-square button opens a farm in a window of its own; closing that window switches the farm off. Each instance
-needs about 2 CPU cores and 4 GB of memory.
-
-## A quick look
-
-| Farms | Home village: loot to look for |
-|---|---|
-| ![Farms page](readme/farms.png) | ![Home village settings](readme/home_village.png) |
-| Every emulator instance on this PC, one switch each. | Loot minimums for your Town Hall, with a table of every Town Hall's suggested amounts. |
-
-| Home village: attacking | Home village: upgrades |
-|---|---|
-| ![Attack settings](readme/attacking.png) | ![Upgrade settings](readme/upgrades.png) |
-| Troops, spells, heroes and super troops. | Walls, buildings, heroes, research and the Town Hall. |
-
-| Raid Weekend | Builder base |
-|---|---|
-| ![Raid Weekend settings](readme/raid_weekend.png) | ![Builder base settings](readme/builder_base.png) |
-| Clan Capital raids, with heals and Lightning for Super Miners. | How builder battles are played. |
-
-| History | How it plays: hours and breaks |
-|---|---|
-| ![History page](readme/history.png) | ![Hours and breaks](readme/when_to_play.png) |
-| Every attack, daily totals, and a chart you can hover for exact numbers. | Playing hours and breaks; the next tab says when to stop. |
-
-| Like a person | Alerts |
-|---|---|
-| ![Like a person page](readme/like_a_person.png) | ![Discord alerts](readme/alerts.png) |
-| Human habits, and the time each one adds. | Discord alerts for full storages, stops and a daily summary. |
-
-![Setup page](readme/setup.png)
-
-## Tips
-
-- **Spending loot is off by default:** turn on walls and upgrades under
-  **Home village → Upgrades** (and **Builder base → Upgrades**), and set how much to keep.
-- **Super troops:** switch on **Activate super troops** under **Home village → Army**.
-  It pays 25,000 dark elixir for each, and never uses a Super Potion or gems.
-- **Builder base army:** train only Night Witches.
-- **Spells:** by default it casts only **Bat Spells**, all at once on one spot: the middle of the base,
-  or a random spot near the middle each battle. Pick **Auto** for all of them under
-  **Home village → Army → Spell options → Spells to cast**.
-- **Check what the bot sees:** scout a base in the game, then press
-  **What the bot sees** under **Settings → Help**.
-- **Can't find a setting?** Type a word of it in **Find a setting**, at the top of the side bar.
-- **Keyboard shortcuts:** F5 starts, Esc pauses, Ctrl+F finds a setting, and Ctrl+1 to Ctrl+8 switch pages.
-
-### Removing Home village obstacles
-
-Start with **Remove obstacles** off under **Home village → Collecting**.
-The current detector needs English game titles and the standard 860 × 672
-emulator view that COCFARM normalizes to 1177 × 920.
-
-1. With the bot stopped, zoom out on the Home map. In **Settings → Pictures**,
-   select the map entry for an ordinary obstacle, press **Take screenshot**,
-   draw a tight crop around the object, enter a variant name, and press **Save picture**.
-   Add a variant for each appearance you want the bot to recognize.
-2. Select an ordinary obstacle in the game without pressing Remove. Save its
-   full selected title in the matching title entry. Also save the shared
-   **Remove button**, **Gold removal cost icon**, and **Elixir removal cost icon**
-   from their selected panels. Use just the button or icon in each crop.
-3. Expand **Remove obstacles**, choose the types you want, and turn it on.
-   A type with missing pictures is skipped. The bot removes at most one per
-   Home round, keeping the configured matchmaking gold and wall elixir reserves.
-   The detector is designed for ordinary obstacles. Seasonal decorations can
-   look similar and are outside the supported set.
-
-Obstacle pictures go in `templates/obstacles/`. Templates in that folder can
-be tracked in Git and are included in Windows builds when present. Use
-**Settings → Pictures** to add any missing pictures.
-
-### The Craft Event
-
-While the Crafting Station is in the village (the event, each December), the
-bot opens its Orders board every few hours. Once a material shows it's full
-(the red "!" by its count), it crafts every free order the materials allow in
-that one visit. It never taps Refresh (gems), Trade, the Craft Pass or the
-paid order. Turn it off with **Craft Event orders** (Home village).
-
-## Something went wrong?
-
-The Dashboard tells you what happened in plain words, with a button to fix it.
-If the game gets stuck, COCFARM restarts it by itself, and restarts the emulator if needed
-(up to three times). After three failed rounds in a row, it stops, says why, and starts
-again by itself after a wait (unless you pressed Stop or it isn't signed in).
-For more detail, check `logs/farmbot.log` and the screenshots in `screens/errors/` (`instances/<farm>/screens/errors/` for farms after the first)
-in the COCFARM folder.
-
-## Community
-
-Questions, ideas and results go in [**Discussions**](https://github.com/BilinP/COCFARM/discussions):
-
-| Category | For |
-|---|---|
-| 📣 [Announcements](https://github.com/BilinP/COCFARM/discussions/categories/announcements) | New releases and news |
-| 🙏 [Q&A](https://github.com/BilinP/COCFARM/discussions/categories/q-a) | Questions about using COCFARM |
-| 🔌 [Setup and emulators](https://github.com/BilinP/COCFARM/discussions/categories/setup-and-emulators) | Installing, connecting, the Setup page |
-| ⚔️ [Home village](https://github.com/BilinP/COCFARM/discussions/categories/home-village) | Searching, attacking, collecting, walls, donations |
-| 🛠️ [Builder base](https://github.com/BilinP/COCFARM/discussions/categories/builder-base) | Builder battles, the hero, the elixir cart |
-| 💡 [Ideas](https://github.com/BilinP/COCFARM/discussions/categories/ideas) | Feature requests (upvote the ones you want) |
-| 🙌 [Show and tell](https://github.com/BilinP/COCFARM/discussions/categories/show-and-tell) | Your loot, settings and army |
-| 💬 [General](https://github.com/BilinP/COCFARM/discussions/categories/general) | Anything else |
-
-Found a bug? [Open an issue](https://github.com/BilinP/COCFARM/issues/new/choose); the form asks for what's needed to fix it.
-
-<details>
-<summary><b>For developers</b></summary>
-
-COCFARM is written in Python. It controls the emulator over ADB, reads the
-screen with OpenCV, and has a [PySide6](https://doc.qt.io/qtforpython-6/) +
-[Fluent Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) window.
-Every setting is listed in [`farmbot.example.toml`](farmbot.example.toml).
-
-```sh
-pip install -e .
-farmbot gui         # the window
-farmbot run         # farm without the window
-farmbot devices     # list emulator instances and their ADB ports
-farmbot inspect     # show the loot, troop cards and deploy points it sees
-farmbot pictures    # list the button pictures and which are missing
-```
-
-**Releases:** every push and pull request makes the
-[`windows-exe`](.github/workflows/windows-exe.yml) workflow build
-`COCFARM.exe` with PyInstaller and self-test it. Pushing a version tag like
-`v1.2.3` also publishes it as a GitHub release under that version.
-
-**License:** COCFARM is free software under the [GNU GPL v3 or later](LICENSE).
-The libraries it bundles (Qt, Fluent Widgets, OpenCV and others) are listed with
-their licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-</details>
+This fork is free software under the [GNU GPL version 3 or later](LICENSE).
+See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled libraries and
+their licenses.

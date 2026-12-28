@@ -27,10 +27,11 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from farmbot.builderparts.cards import HURT_BAR, _health_bar
 from farmbot.builderparts.view import BOTTOM_ROW
 from farmbot.builderparts.battle import SAFE_SIDES, SAFE_TOP, SAFE_ABOVE_BAR, banner
 from farmbot import hud
+from farmbot.mobile.cart import (_collect_by_the_dock, _dock_cart, _phone_cart_button, cart_world,
+                                 CART_SIZES, CART_THRESHOLD, CART_DRAGS, CART_SHORT_DRAG)
 from farmbot.game import looked_late
 from farmbot import diag, human, redline, result, scout, text
 from farmbot.config import BuilderConfig
@@ -554,174 +555,6 @@ def collect_elixir_cart(game: Game, full_only: bool = False) -> bool | None:
     return collected
 
 
-def _phone_cart_button(game: Game) -> Match | None:
-    """Only trust Collect inside the cart. The grey button scores about
-    0.82 on the POCO, and a size learned mid-animation can miss it entirely."""
-    if not game.has(T.BB_CART_TITLE) or not game.find(T.BB_CART_TITLE):
-        return None
-    button = game.find(T.BB_CART_COLLECT, threshold=0.8)
-    if button is None:
-        # The title confirms the window is open: remeasure at phone sizes
-        # even if adaptive matching is resting after an earlier miss.
-        matches = game.find_any_size(T.BB_CART_COLLECT, (1.1, 1.05, 1.0, 0.95), 0.8)
-        if matches:
-            button = matches[0]
-            log.debug("Elixir cart: found Collect after remeasuring (match %.2f)", button.score)
-    return button
-
-
-def _open_phone_cart(game: Game, point: tuple[int, int]) -> Match | None:
-    """Wait for the cart title before trusting a Collect button on a phone."""
-    if not game.has(T.BB_CART_TITLE):
-        log.warning("Elixir cart: missing title picture; leaving Collect alone")
-        return None
-    for attempt in range(2):  # (a tap gets lost now and then)
-        if attempt:
-            cart = _dock_cart(game)
-            if cart is None:
-                return None  # the view moved or another window opened
-            point = cart.point
-        game.tap(*point, jitter=3)
-        if game.wait_for(T.BB_CART_TITLE, timeout=WINDOW_TIMEOUT):
-            game.wait(GLIDE_SETTLE)  # let the window finish opening
-            game.refresh()
-            button = _phone_cart_button(game)
-            if not button:
-                log.warning("Elixir cart: couldn't confirm both the title and Collect; leaving it alone")
-            return button
-        log.warning("Elixir cart: its title didn't appear")
-        if game.find(T.BB_CART_COLLECT, threshold=0.8):
-            break  # a different Collect window
-    return None
-
-
-def _empty_cart(game: Game, point: tuple[int, int], screen: np.ndarray | None = None) -> bool | None:
-    """Open the cart and collect only when green. Remember the view on PC."""
-    phone = hud.on_phone(game)
-    if phone:
-        button = _open_phone_cart(game, point)
-        if button is None:
-            return None
-    else:
-        for _ in range(2):
-            game.tap(*point, jitter=3)
-            button = game.wait_for(T.BB_CART_COLLECT, timeout=WINDOW_TIMEOUT)
-            if button is not None or not game.has(T.BB_CART_TITLE) or game.find(T.BB_CART_TITLE):
-                break
-            log.warning("Elixir cart: its window didn't open")
-        if button is not None and screen is not None:
-            memory(game).remember_cart(screen, point)
-    collected = False
-    if button is not None and _is_green(game.screen, button):
-        game.tap_match(button)
-        game.wait(CART_FLY_WAIT)
-        if phone:
-            game.refresh()
-            again = _phone_cart_button(game)
-            if not again or _is_green(game.screen, again):
-                log.warning("Elixir cart: couldn't confirm Collect turned grey; trying again next visit")
-                return None
-        collected = True
-        log.info("Collected the elixir cart")
-    for _ in range(3):  # close the window, and make sure it's closed
-        game.refresh()
-        if not game.find(T.BB_CART_COLLECT, threshold=0.8):
-            break
-        game.click(T.CLOSE)
-        game.wait(CART_CLOSE_WAIT)
-    return collected
-
-
-CART_SIZES = (1.0, 0.86, 0.94, 1.07)  # of its pictures, taken on a phone with the view zoomed out
-CART_THRESHOLD = 0.7  # (snow falling over it takes it down to 0.79; nothing else on 80 screens got past 0.4)
-
-
-CART_DRAGS = 3
-CART_SHORT_DRAG = (500, 250, 450, 425, 600)  # half the distance, so the glide can't skip the dock
-
-
-def cart_world(game: Game, sizes: tuple[float, ...] = CART_SIZES) -> Match | None:
-    """The elixir cart itself on the current screenshot, whatever its tag shows."""
-    w, h = game.size
-    region = game.region([w // 6, 0, w - 2 * (w // 6), h * 4 // 5])  # (down to the row of buttons)
-    matches = game.find_any_size(T.BB_CART_WORLD, sizes, CART_THRESHOLD, region)
-    return matches[0] if matches else None
-
-
-def _dock_cart(game: Game) -> Match | None:
-    """Look for a partly covered cart only where the boat puts the dock.
-    The offset scales with zoom: about 230 px left and 75 down at a boat
-    width of 86. Never tap a position inferred from the boat alone."""
-    cart = cart_world(game)
-    if cart or not game.has(T.BB_BUILDER_BOAT):
-        return cart
-    boat = _sized_match(game, T.BB_BUILDER_BOAT, BOAT_SIZES + (1.7, 1.8, 1.9, 2.0), BOAT_THRESHOLD)
-    if boat is None:
-        return None
-    x, y = boat.x - round(2.7 * boat.w), boat.y + round(0.85 * boat.w)
-    w, h = game.size
-    r = round(0.7 * boat.w)
-    if not (w // 6 < x < w * 5 // 6 and r < y < h * 4 // 5 - r):
-        return None
-    region = Rect(x - r, y - r, 2 * r, 2 * r)
-    for match in game.find_any_size(T.BB_CART_WORLD, CART_SIZES + (1.15, 1.25, 1.33), 0.60, region):
-        if abs(match.x - x) <= r // 2 and abs(match.y - y) <= r // 2:
-            log.info("Elixir cart: found by the boat (match %.2f)", match.score)
-            return match
-    return None
-
-
-def _drag_to_cart(game: Game, drag=BOAT_DRAG, limit: int = CART_DRAGS) -> tuple[Match | None, int]:
-    """Drag the dock down into view until the cart shows: the cart, and how many drags it took."""
-    for drags in range(limit + 1):
-        cart = _dock_cart(game)
-        if cart is not None:
-            # The map may still be gliding. Only use fresh coordinates.
-            game.wait(GLIDE_SETTLE)
-            game.refresh()
-            cart = _dock_cart(game)
-            if cart is not None:
-                return cart, drags
-        if drags == limit:
-            break
-        game.swipe(*drag)
-        game.wait(DRAG_SETTLE)
-        game.refresh()
-    return None, limit
-
-
-def _collect_by_the_dock(game: Game, view: np.ndarray) -> bool | None:
-    """On a phone's wide screen the zoomed-out view stops short of the dock: drag it down into view,
-    empty the cart there, and put the view back as it was in ``view``. True if it was collected."""
-    drag = BOAT_DRAG
-    cart, drags = _drag_to_cart(game)
-    if cart is None:
-        # The map was left with the dock below the screen, so those drags took it further away. One
-        # drag up from the first base's corner is about the view the builder base opens on.
-        log.info("Elixir cart: not in view; looking again in shorter steps from the first base")
-        game.zoom_out(force=True)  # a battle can leave the view closer than the remembered zoom
-        _to_first_base(game)
-        game.swipe(*BOAT_DRAG)
-        game.wait(DRAG_SETTLE)
-        view = game.refresh().copy()
-        drag = CART_SHORT_DRAG
-        cart, drags = _drag_to_cart(game, drag, 2 * CART_DRAGS)
-    collected = None
-    if cart is None:
-        log.warning("Elixir cart: not found by the dock")
-    else:
-        collected = _empty_cart(game, cart.point)
-        _close_window(game)  # (still open with its Collect button not seen: the drags back would scroll it)
-        if collected is False:
-            log.info("Elixir cart: nothing to collect")
-    x1, y1, x2, y2, ms = drag
-    for _ in range(drags):  # (the dock and the base share too little for restore_view alone)
-        game.swipe(x2, y2, x1, y1, ms)
-        game.wait(SHORT_DRAG_SETTLE)
-    restore_view(game, view)
-    return collected
-
-
 CART_NEAR = 40  # px around where the cart's tag was last seen, looked at when the view has moved
 CART_TRIES = 2  # bubbles by the dock tapped, at most, to find the cart's
 # Where the cart's bubble shows on a view nobody dragged (seen from (809, 38) to (794, 182)), with room to
@@ -946,25 +779,33 @@ class Layout:
     bar_top: int = 780  # the troop bar's top edge
     bar_scale: float = 1.0  # the troop bar's size relative to the PC's
     plan: scout.PekkaPlan | None = None  # replaced on each stage
+    phone: bool = False
 
     @property
     def pc(self) -> bool:
         """The PC's screen: the map's corners are where they were measured."""
         w, h = self.size
-        return abs(w / h - PC_SIZE[0] / PC_SIZE[1]) < 0.05
+        return not self.phone and abs(w / h - PC_SIZE[0] / PC_SIZE[1]) < 0.05
 
 
 def battle_layout(game: Game, cfg: BuilderConfig) -> Layout:
     """This screen's layout, from the hero's card art in the troop bar."""
     screen = game.refresh()
     h, w = screen.shape[:2]
-    layout = Layout(cfg, (w, h))
+    layout = Layout(cfg, (w, h), phone=hud.on_phone(game))
     if layout.pc:
         return layout
+    sizes = CARD_SIZES
+    if layout.phone:
+        from farmbot.mobile.screens import align_bar
+        inset = hud.inset(game, measure_now=False)
+        fallback = align_bar(w, h, cfg.hero_x, cfg.card_step, PC_SIZE[0], inset)
+        if fallback < CARD_SIZES[0]:
+            sizes = np.arange(max(0.55, fallback - 0.09), 1.21, 0.01)
     best = (0.0, 1.0, (0.0, 0.0))
     for _, art in [i for key in HEROES if game.has(HEROES[key]) for i in game.vision.library.get(HEROES[key])]:
         area = screen[h // 2:, :w // 2]
-        for k in CARD_SIZES:
+        for k in sizes:
             t = cv2.resize(art, None, fx=k, fy=k)
             _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))
             if score > best[0]:
@@ -981,7 +822,7 @@ def battle_layout(game: Game, cfg: BuilderConfig) -> Layout:
     elif score >= CARD_MATCH:
         hero_x, card_y = x, y - HERO_ART_DROP * k
     else:  # no hero card (none picked): as phones draw the bar, centred
-        k = 1.05
+        k = fallback if layout.phone else 1.05
         hero_x, card_y = w / 2 + k * (cfg.hero_x - PC_SIZE[0] / 2), h - k * (PC_SIZE[1] - cfg.card_y)
     log.info("Troop bar at %.2fx, the hero's card at (%d, %d)", k, hero_x, card_y)
     layout.cfg = replace(cfg, hero_x=round(hero_x), card_y=round(card_y), card_step=cfg.card_step * k,
@@ -1260,10 +1101,19 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         pekka = troops[0] if troops and is_pekka(game, troops[0], cfg, scale) else None
     if pekka and pekka != troops[0]:
         log.info("Power P.E.K.K.A.: card %d leads the survivors", pekka.index)
+    mobile = getattr(game, "mobile", None)
+    if mobile:
+        start = game.clock()
+        if not first and mobile.stages:
+            prior = mobile.stages[-1]
+            prior["survivors"] = sum(s.index in prior["cards"] for s in troops)
+            prior["seconds"] = round(start - prior["start"], 2)
     fallback = None
+    preferred = None
     if drop is None:
         centre = base_centre(screen, layout)
         side, point = pick_corner(screen, cfg, layout, centre)
+        preferred = side
         if pekka and scouting:
             choice = pekka_corner(game, layout, first, side, centre)
             if choice and choice[1] != point:
@@ -1287,12 +1137,14 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
             log.info("Hero health %d%%, below %d%% for this approach: switching hero", health * 100, threshold * 100)
             if switch_hero(game, cfg):
                 screen = observed(game.refresh())
+    if mobile:
+        hero_name = current_hero(game, screen, cfg) if cfg.use_hero else None
     landed = game.clock()
     sent: list[Slot] = []
 
     def first_troop() -> None:
         """Find the spot for the rest of the army with the lead troop."""
-        nonlocal point, troops, edge
+        nonlocal point, troops, edge, side, corner
         lead = pekka or troops[0]
         count = troop_count(screen, lead, cfg, game.vision)
         if count is None:
@@ -1308,7 +1160,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         if found is None and fallback is not None:
             log.info("Power P.E.K.K.A.: the %s entry was refused; retrying at %s", side, fallback)
             layout.plan = None
-            point = fallback
+            side, corner, point = preferred, fallback, fallback
             edge = far_point(screen, centre, point, layout)
             found = place_first(game, lead, point, centre, placed, cfg, edge)
         if found is not None:
@@ -1323,6 +1175,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         found = place_first(game, hero, point, centre, lambda s: hero_out(observed(s), cfg), cfg, edge)
         if found is None:
             log.warning("The hero couldn't be placed")
+            hero_name = None
         else:
             point = found
         landed = game.clock()
@@ -1333,9 +1186,12 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
     elif troops:
         first_troop()  # No hero to find a good spot with: the first troop does it.
     flank = None
+    refused_probe = False
     if (layout and layout.plan and sent and len(troops) >= 3
             and all(is_pekka(game, s, cfg, scale) for s in troops)):
         flank = _flank(screen, layout, side, point)
+        if flank and mobile and not mobile.split(1 if first else 2, hero_name, side):
+            flank = None
         if flank:
             # One fresh troop tests the second lane before sending a partner.
             # A refused probe is still ready and goes with the main group.
@@ -1352,6 +1208,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
             else:
                 log.info("Power P.E.K.K.A.: flank at %s unconfirmed; remaining cards follow the lead", flank)
                 flank = None
+                refused_probe = True
             troops = ready_troops(after, cfg)
     refused = 0  # passes in a row that sent nothing
     for tried in range(1, DEPLOY_PASSES + 1):  # further passes for cards whose tap was dropped
@@ -1395,6 +1252,10 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
             game.stop_fast_taps()
     if troops:
         log.warning("%d troop card(s) couldn't be placed", len(troops))
+    if mobile:
+        mobile.stages.append(dict(start=start, entry=side, point=point, fallback=not (layout and layout.plan),
+                                  flank=flank, hero=hero_name, refused=refused_probe or bool(troops),
+                                  cards=sorted({s.index for s in sent})))
     return landed, sorted({s.index: s for s in sent}.values(), key=lambda s: s.index)
 
 
@@ -1417,8 +1278,11 @@ def _pekka_positions(screen: np.ndarray, layout: Layout) -> dict[int, tuple[int,
         hue, sat, value = np.median(badge[round(9 * k):, :round(6 * k)], axis=(0, 1))
         if sat < 100 or value < 100 or ((badge[:, :, 1] < 65) & (badge[:, :, 2] > 170)).sum() < 12 * k * k:
             continue
-        bar = screen[y + round(12 * k):y + round(18 * k), x - round(26 * k):x - round(17 * k)]
-        if _health_bar(bar) < HURT_BAR:
+        # Floating health bars are only a few pixels high. Unlike the
+        # troop card's band, they need not fill a whole column.
+        bar = hsv[y + round(12 * k):y + round(18 * k), x - round(26 * k):x - round(17 * k)]
+        lit = (bar[..., 1] > 150) & (bar[..., 2] > 110) & ((bar[..., 0] <= 60) | (bar[..., 0] >= 170))
+        if lit.sum() < 4:
             continue
         error, index = min((abs(hue - color), i) for i, color in enumerate(BADGE_HUES, 1))
         if error > 3:
@@ -1563,12 +1427,29 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
     def finish(button: Match | None = None, count: int | None = None) -> BattleResult:
         """Home from the result, with what the battle came to (nothing else says which way of attacking wins more)."""
         count = stages if count is None else count
+        mobile = getattr(game, "mobile", None)
+        if mobile and mobile.stages:
+            last = mobile.stages[-1]
+            last["seconds"] = round(game.clock() - last["start"], 2)
+            for stage in mobile.stages:
+                stage.pop("start", None)
+        final = stars, damage
+        if mobile and return_button is None:
+            from farmbot.mobile.screens import builder_score
+            final = builder_score(game.screen, button, font, count, stars, damage)
+            for index, stage in enumerate(mobile.stages):
+                if index + 1 < count:  # a second map means the first was cleared
+                    stage.update(stars=3, damage=100)
+                else:
+                    stage.update(stars=None if final[0] is None else final[0] - 3 * index,
+                                 damage=None if final[1] is None else final[1] - 100 * index)
         done = _finish(game, count) if return_button is None else _finish(game, count, button)
-        done.stars, done.damage = stars, damage
-        log.info("Builder battle: %s star(s), %s%% damage, %d s", "?" if stars is None else stars,
-                 "?" if damage is None else damage, game.clock() - started)
+        done.stars, done.damage = final
+        log.info("Builder battle: %s star(s), %s%% damage, %d s", "?" if done.stars is None else done.stars,
+                 "?" if done.damage is None else done.damage, game.clock() - started)
         return done
 
+    last_patch = None
     at_end = 0  # readings in a row at the damage or stars set
     while stages < MAX_STAGES:
         if on_stage:
@@ -1621,10 +1502,27 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
                 fired = _fire_abilities(game, batch, cfg)
                 log.info("Troop abilities: %d of cards %s", fired, [s.index for s in batch])
                 next_batch = now + _later(game, cfg.ability_delay)
-            lit = result.battle_stars(screen)
+            # Stars and damage share the same HUD. Re-read only on a
+            # change there; deployment, health and results still run every poll.
+            metrics = ()
+            changed = True
+            if getattr(game, "mobile", None):
+                metrics = (game.ui_scale or 1.0, hud.inset(game, measure_now=False))
+                right = screen.shape[1] - metrics[1]
+                # Compare the bright digits and stars, ignoring moving terrain.
+                # Sample the same scaled HUD corner used by battle_stars.
+                unit = screen.shape[0] * metrics[0] / result.STANDARD_HEIGHT
+                top, bottom = round(182 * unit), round(112 * unit)
+                patch = screen[-top:-bottom, max(0, right - round(205 * unit)):right]
+                # Bronze and silver can be equally bright. Keep colour
+                # changes in the star bodies even at unchanged damage.
+                ink = np.where(patch[:, :, 2] > result.BATTLE_STAR_LIT, patch[:, :, 0] // 64 + 1, 0)
+                changed = not np.array_equal(last_patch, ink)
+                last_patch = ink
+            lit = result.battle_stars(screen, *metrics) if changed else None
             if lit is not None:
                 stars = result.stars_earned(lit, builder=True)
-                read = result.overall_damage(screen, font, most=200) if font is not None else None
+                read = result.overall_damage(screen, font, *metrics, most=200) if font is not None else None
                 damage = damage if read is None else read
             if hurt_first:
                 _overcharge(game, layout, hurt_first, blasted)

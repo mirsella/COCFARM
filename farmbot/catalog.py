@@ -194,6 +194,7 @@ PICTURES: list[Picture] = [
             "nor \"Request\"). Home village, zoomed out, nothing selected: your clan's badge over your Clan "
             "Castle, tight around the badge (not the clan name). One per account if their clans differ; kept "
             "on this PC only.", TREASURY, folder=True),
+    Picture(T.TREASURY_BUBBLE, "Treasury chest", "The keyhole chest floating above the Clan Castle.", TREASURY),
     Picture(T.TREASURY, "Treasury button", "Tap your Clan Castle: the keyhole chest and the word \"Treasury\" on "
             "the button under it.", TREASURY),
     Picture(T.TREASURY_TITLE, "Treasury title", "The window Treasury opens: its title \"Treasury\".", TREASURY),
@@ -323,6 +324,7 @@ PICTURES: list[Picture] = [
             "Upgrading walls"),
     Picture(T.HELPER_AVAILABLE, "Available (helper)", "Build list open: the word \"Available\" in a helper's "
             "bubble beside the list.", APPRENTICE),
+    Picture(T.HELPER_HUT, "Helper Hut", "The orange roof of the Helper Hut in the zoomed-out Home village.", APPRENTICE),
     Picture(T.APPRENTICE_FACE, "Builder's Apprentice", "Build list open: the Builder's Apprentice's face in his "
             "bubble beside the list.", APPRENTICE),
     Picture(T.APPRENTICE_TITLE, "Builder's Apprentice title", "His window: the words \"Builder's Apprentice\" "

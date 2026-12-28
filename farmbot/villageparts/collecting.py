@@ -157,6 +157,10 @@ def _castle_spots(game: Game) -> list[tuple[float, float, float, tuple]]:
             game.wait(CASTLE_LOOK_GAP)
         screen = game.refresh()
         spots = [(x, y, h, LABEL_TAPS) for x, y, h in castle_labels(screen, library, label_zoom(game.ui_scale))[:MAX_SPOTS]]
+        if library.has(T.TREASURY_BUBBLE):
+            chest = game.find(T.TREASURY_BUBBLE)
+            if chest:
+                spots.insert(0, (chest.x, chest.y, chest.h, ((0, 1.5),)))
         if library.has(T.CASTLE_BADGE):
             spots += [(b.x + b.w / 2, b.y + b.h / 2, b.h, CASTLE_TAPS)
                       for _, b in redact.matches(screen, library, T.CASTLE_BADGE)[:1]]

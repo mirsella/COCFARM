@@ -842,6 +842,7 @@ class BotConfig:
     # default, since loot moved from it to the storages can be raided. Needs
     # a picture of your own castle's badge (Settings → Pictures).
     collect_treasury: bool = False
+    treasury_near_full: bool = False  # collect only if a resource with storage room reaches 80%
     # Once a day, the game's village export (Settings → More Settings → Data
     # Export): the Town Hall's level and every building's, so what this
     # account can't do yet is left out (farmbot/townhall.py).
@@ -850,6 +851,7 @@ class BotConfig:
     # battles and uses what does better for this account's army, from a file of
     # its own: the settings here stay as they are (farmbot/tuner.py).
     learn_attacks: bool = False
+    mobile_learning: bool = False  # Local, per-account phone trials
     # Stop farming once all of these storages are full ("gold", "elixir", "dark").
     stop_when_full: list[str] = field(default_factory=list)
     # ...or once any one of them is.
@@ -861,6 +863,7 @@ class BotConfig:
     finish_star_bonus: bool = False
     # Stop at the Star Bonus itself, regardless of how full the storages are.
     star_bonus_only: bool = False
+    farm_for_builders: bool = False  # after the bonuses, fund idle Home builders only
     # ...or, on, only stop attacking: donating, collecting and upgrades go on,
     # and attacks start again once a storage has room (spent on upgrades).
     keep_on_when_full: bool = False
@@ -873,8 +876,8 @@ class BotConfig:
     history: str = "attacks.csv"  # one line per attack; "" turns it off
     error_screens: str = "screens/errors"  # screenshot saved when a round fails; "" turns it off
     # Where COCFARM's updates come from (GitHub "owner/name"; "" = never look).
-    update_repo: str = "BilinP/COCFARM"
-    check_updates: bool = True  # look for a newer COCFARM by itself (at most once an hour)
+    update_repo: str = ""
+    check_updates: bool = False
 
 
 @dataclass
@@ -962,6 +965,7 @@ class UpgradeConfig:
     apprentice: bool = True
     # The same for an idle Lab Assistant, on the research under way with the most time left.
     lab_assistant: bool = True
+    alchemist: bool = False  # phone: use only an already unlocked, available helper
     # How many of the village's builders upgrades may keep busy (walls aside),
     # once the village data says how many there are. 0: all but one; -1: none.
     builders: int = 0
@@ -1271,6 +1275,9 @@ class Config:
             raise ValueError("device.package must look like a package name (com.supercell.clashofclans)")
         if not SERIAL_RE.fullmatch(self.device.serial or ""):
             raise ValueError("device.serial must look like an adb serial (127.0.0.1:5555 or emulator-5554)")
+        # Legacy profiles named the desktop upstream, whose releases cannot update this fork.
+        if self.bot.update_repo.casefold() == "bilinp/cocfarm":
+            self.bot.update_repo, self.bot.check_updates = "", False
         if self.bot.update_repo and not REPO_RE.fullmatch(self.bot.update_repo):
             raise ValueError('bot.update_repo must look like "owner/name" (or be blank)')
         if self.notify.discord_webhook and not WEBHOOK_RE.fullmatch(self.notify.discord_webhook.strip()):

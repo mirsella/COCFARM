@@ -6,6 +6,72 @@ from farmbot.tasks import upgrade
 from farmbot.tasks.build_list import UPGRADED
 
 
+def test_phone_spending_needs_a_known_job_on_the_right_tab_with_a_regular_slot(monkeypatch):
+    from types import SimpleNamespace
+    from farmbot.tasks import build_list, row_names
+
+    game = SimpleNamespace(device=SimpleNamespace(phone_name="phone"))
+    row = build_list.Row("gold", 11_000_000, 100, 100, 20)
+    monkeypatch.setattr(upgrade, "tab_open", lambda g, tab, lst: g.open == tab)
+    monkeypatch.setattr(upgrade, "tab_free", lambda g, tab, lst: g.free)
+    monkeypatch.setattr(row_names, "names", lambda g, rows, lst, which: {row: g.name})
+    for tab, allowed in [("buildings", "Spell Tower"), ("army", "Electro Dragon"), ("pets", "Unicorn")]:
+        game.list_tab = (False, tab)
+        game.open, game.free, game.name = tab, 1, allowed
+        assert upgrade._phone_job(game, row, build_list.HOME) == allowed
+        for game.name in (None, "Barbarian King", "Town Hall", "Wall"):
+            assert upgrade._phone_job(game, row, build_list.HOME) is None
+        game.name = allowed
+        for game.free in (None, 0):
+            assert upgrade._phone_job(game, row, build_list.HOME) is None
+        game.free, game.open = 1, "equipment"
+        assert upgrade._phone_job(game, row, build_list.HOME) is None
+
+
+def test_phone_upgrade_rejects_price_changes_gems_and_player_input(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from farmbot.tasks import build_list as b
+
+    item = b.Row("gold", 11_000_000, 1400, 330, 23, look=(3, 5, 1, 4))
+    button = SimpleNamespace(x=1120, y=620, h=23)
+    coin = SimpleNamespace(x=1200, y=660, w=32)
+    taps = []
+    phone = SimpleNamespace(phone_name="phone", player_touch=0)
+    game = SimpleNamespace(device=phone, size=(1718, 773), clock=lambda: 0, wait=lambda _: None,
+                           tap=lambda *xy: taps.append(xy), tap_once=lambda *xy: taps.append(xy),
+                           refresh=lambda: None, find=lambda *_: None,
+                           find_all=lambda *_: [], has=lambda *_: False, read_number=lambda *_: game.price,
+                           find_any_size=lambda *_a, **_kw: game.icons)
+    monkeypatch.setattr(b, "rows", lambda *_: [item])
+    monkeypatch.setattr(b, "placing", lambda *_: None)
+    monkeypatch.setattr(b, "green_confirm", lambda *_: button)
+    monkeypatch.setattr(b, "asks_for_gems", lambda *_: game.gems)
+    game.price, game.icons, game.gems = item.price, [coin], False
+    assert b.upgrade_row(game, item) == UPGRADED and taps[-1] == (1120, 620)
+    taps.clear()
+    assert b.upgrade_row(game, b.Row("gold", item.price, 1400, 330, 23)) == b.FAILED and not taps
+    for game.price, game.icons, game.gems in [(5, [coin], False), (item.price, [], False), (item.price, [coin], True)]:
+        taps.clear()
+        assert b.upgrade_row(game, item) == b.FAILED and len(taps) == 1
+    game.gems = False
+    from farmbot.mobile.session import Session
+    cfg = load_config("android/phone.toml")
+    cfg.home = tmp_path
+    game.mobile = Session(SimpleNamespace(config=cfg, village=SimpleNamespace(tag="#2PP")))
+    game.mobile.sync()
+    for tab, switch in [("buildings", "enabled"), ("buildings", "buildings"), ("army", "lab"), ("pets", "pets")]:
+        cfg.upgrade.enabled = cfg.upgrade.buildings = cfg.upgrade.lab = cfg.upgrade.pets = True
+        game.list_tab = (False, tab)
+        game.tap = lambda *xy: setattr(cfg.upgrade, switch, False)
+        taps.clear()
+        assert game.mobile.can_pay(tab)
+        assert b.upgrade_row(game, item) == b.FAILED and not taps
+    del game.mobile
+    game.refresh = lambda: setattr(phone, "player_touch", 1)
+    taps.clear()
+    assert b.upgrade_row(game, item) == b.FAILED and (1120, 620) not in taps
+
+
 def _record(monkeypatch, started_per_call=1):
     """Swap the Build list work for a log of (kind, resources, builders)."""
     calls = []

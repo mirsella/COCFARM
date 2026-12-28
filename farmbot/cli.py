@@ -194,17 +194,17 @@ def cmd_gui(args: argparse.Namespace) -> int:
     from farmbot.gui_wake import bring_up_open, hand_over_start
 
     if args.start:
-        if hand_over_start():  # a COCFARM is open: it starts instead
+        if hand_over_start():  # a TwinHalls is open: it starts instead
             return 0
     elif bring_up_open(Path(args.config or "farmbot.toml").resolve().parent):
-        return 0  # COCFARM is open on these settings already: shown instead of a second one
+        return 0  # TwinHalls is open on these settings already: shown instead of a second one
     from farmbot import recovery, splash  # Qt is only needed here
 
     splash.show()  # while the rest loads
     if recovery.locked_folder(Path(args.config or "farmbot.toml").resolve().parent):
         return 1
     if recovery.begin():  # this version's last start never reached the window (a crash or a hang)
-        code = recovery.offer("COCFARM didn't finish starting last time.", stale=True)
+        code = recovery.offer("TwinHalls didn't finish starting last time.", stale=True)
         if code is not None:
             return code
     from farmbot import installed
@@ -235,10 +235,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("gui", help="open the control window")
     p.add_argument("--start", action="store_true",
-                   help="start farm 1 straight away (Windows opens COCFARM so: Close COCFARM between upgrades)")
+                   help="start farm 1 straight away (Windows opens TwinHalls so: Close TwinHalls between upgrades)")
     p.set_defaults(func=cmd_gui)
 
-    p = sub.add_parser("uninstall", help="remove COCFARM (the built exe's folder), after asking")
+    p = sub.add_parser("uninstall", help="remove TwinHalls (the built exe's folder), after asking")
     p.set_defaults(func=cmd_uninstall)
 
     p = sub.add_parser("run", help="start farming without the GUI (Ctrl+C to stop)")
@@ -304,7 +304,7 @@ def log_to_file(path: str) -> None:
 
 
 class _DailyLog(TimedRotatingFileHandler):
-    """A new file each midnight, unless another program (a second COCFARM
+    """A new file each midnight, unless another program (a second TwinHalls
     window) has the log open: Windows won't rename it then. It carries on
     in the same file until the next midnight, rather than lose every line
     (the standard handler tries again, and fails, for each one)."""
