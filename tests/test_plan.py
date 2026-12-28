@@ -125,7 +125,7 @@ class CountingBattle(SimulatedBattle):
 
 
 def run(make_game, cards, for_stars, focus="side", spells="bat", delay=None, field=None, taps=None, war_map=False,
-        quake_aim="path", funnel="off", push=True):
+        quake_aim="path", funnel="off", push=True, daily=False):
     battle = CountingBattle(cards) if field is None else CountingBattle(cards, field)
     line = redline.detect(battle_on(base_screen(), CountingBattle(cards)), Config().redline)
     times = []
@@ -149,7 +149,9 @@ def run(make_game, cards, for_stars, focus="side", spells="bat", delay=None, fie
     if delay is not None:
         cfg.attack.star_spell_delay = delay
         cfg.human.enabled = False  # waits to the moment: the delay shows as it is
-    attack.attack(game, cfg, for_stars=for_stars, war_map=war_map, push=push)
+    cfg.bot.star_bonus_only = daily
+    target = attack.Loot(800_000, 900_000, 0) if daily else None
+    attack.attack(game, cfg, target=target, for_stars=for_stars, war_map=war_map, push=push)
     return battle, times, line
 
 
@@ -344,6 +346,29 @@ def test_troops_open_a_funnel_at_each_end_of_the_way_in_first(make_game, monkeyp
     assert at[2 * attack.FUNNEL_TROOPS] - at[2 * attack.FUNNEL_TROOPS - 1] >= attack.FUNNEL_WAIT - 0.01  # they get at it
 
 
+def test_daily_electro_dragons_clear_the_flanks_then_push_together(make_game, monkeypatch):
+    monkeypatch.setattr(attack, "read_army_and_base", lambda *a: attack.BaseRead("air", electro_dragons=True))
+    monkeypatch.setattr(attack, "read_count", lambda *a: 10)
+    battle, times, line = run(make_game, [("troop", 10)], for_stars=True, delay=0, daily=True)
+    drops = [p for _, p in battle.deployed]
+    assert len(drops) == 10 and one_side(drops, line)
+    assert math.dist(*drops[:2]) > 100
+    assert times[2][1] - times[1][1] >= attack.FUNNEL_WAIT - 0.01
+    assert max(math.dist(a, b) for a in drops[2:] for b in drops[2:]) < math.dist(*drops[:2])
+
+
+def test_daily_dragons_aim_for_the_hall_across_from_the_launchers(make_game, monkeypatch):
+    read = attack.BaseRead("air", air_defenses=[(530, 520), (580, 540)], electro_dragons=True)
+    monkeypatch.setattr(attack, "read_army_and_base", lambda *a: read)
+    monkeypatch.setattr(attack.scout.Scout, "town_hall", lambda self: (1080, 245))
+    monkeypatch.setattr(attack, "read_count", lambda *a: 10)
+    battle, times, line = run(make_game, [("troop", 10)], for_stars=True, delay=0, daily=True)
+    drops = [p for _, p in battle.deployed]
+    assert len(drops) == 10 and one_side(drops, line) == "ne"
+    assert times[2][1] - times[1][1] >= attack.FUNNEL_WAIT - 0.01
+    assert all(min(drops[0][0], drops[1][0]) < x < max(drops[0][0], drops[1][0]) for x, _ in drops[2:])
+
+
 def test_heroes_open_the_funnel_and_the_troops_follow(make_game, monkeypatch):
     _quakes_are_the_spells(monkeypatch)
     battle, times, line = run(make_game, [("troop", 16), ("single", 1), ("single", 1), ("spell", 8)],
@@ -507,6 +532,44 @@ def test_the_electro_dragon_card_is_known_on_another_base():
         screen = fixture(name)
         cards = find_cards(screen, Config().bar)
         assert [card_is(screen, c, picture) for c in cards] == [True] + [False] * (len(cards) - 1)
+
+
+@pytest.mark.parametrize("kind", ["troop", "spell"])
+def test_silver_event_card_joins_the_troops_without_changing_the_dragon_plan(make_game, monkeypatch, kind):
+    from conftest import REPO_TEMPLATES, blank_screen
+    from farmbot.vision import TemplateLibrary, Vision
+
+    image = blank_screen()
+    game, _ = make_game(lambda d: image)
+    game.vision = Vision(TemplateLibrary(REPO_TEMPLATES), default_threshold=0.85)
+    cards = [attack.Card(x, x + 96, 640, 750, k, 85) for x, k in
+             [(262, "troop"), (366, kind), (470, "spell")]]
+    for card, name in zip(cards, ["cards/air/electro_dragon", "cards/bonus_cookie"]):
+        art = game.vision.library.get(name)[0][1]
+        h, w = art.shape[:2]
+        image[675:675 + h, card.left + 14:card.left + 14 + w] = art
+    monkeypatch.setattr(attack.armybar, "find_cards", lambda *a: cards)
+    actual = attack._bar_cards(game, Config())
+    assert [c.kind for c in actual] == ["troop", "troop", "spell"]
+    assert attack._army_troops(game, actual) == [cards[0]]
+    assert attack.army_kind(game, actual) == "air"
+    assert attack._electro_dragons(game, actual)
+    image[675:720, 380:450] = 0  # an unknown second troop still counts
+    game.refresh()
+    assert not attack._electro_dragons(game, actual)
+
+
+def test_silver_header_is_not_a_digit_before_the_count(make_game, monkeypatch):
+    from conftest import blank_screen
+    from types import SimpleNamespace
+
+    game, _ = make_game(lambda d: blank_screen())
+    card = attack.Card(366, 462, 640, 750, "troop", 85)
+    pieces = [np.ones((20, w), np.uint8) for w in (52, 9, 10, 11)]
+    font = SimpleNamespace(classify=lambda m: ("0" if m.shape[1] == 11 else "3", 1.0))
+    monkeypatch.setattr(attack.text, "segment", lambda *a: pieces)
+    monkeypatch.setattr(game.vision, "font", lambda name: font)
+    assert attack.read_count(game, card, Config()) == 30
 
 
 def test_the_shipped_air_cards_know_the_electro_dragon_whatever_its_count():

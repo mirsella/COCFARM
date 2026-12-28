@@ -361,6 +361,7 @@ class T:
     INVISIBILITY_SPELL_CARD = "cards/invisibility_spell"  # the Invisibility Spell card's: hides the walker
     ROCKET_SPEAR = "cards/rocket_spear"  # the Rocket Spear over the Royal Champion's card, once she's down
     AIR_CARDS = "cards/air"  # air troops' card pictures (one per troop): the army is an air army
+    BONUS_COOKIE = "cards/bonus_cookie"  # the temporary extra card in the C.O.O.K.I.E. event
     GROUND_CARDS = "cards/ground"  # ground troops' card pictures: the army is a ground army
     UNIT_CARDS = "cards/units"  # each troop's and spell's card picture, by name: troops and spells by role
     LURE_CARDS = "cards/lure"  # a cheap troop's card picture: one goes in first to pull out the Clan Castle

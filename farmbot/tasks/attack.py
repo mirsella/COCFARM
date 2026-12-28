@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from farmbot import (armybar, buildings, deployzone, diag, hud, human, lootspots, plan, redline as rl, result, roles,
-                     text)
+                     scout, text)
 from farmbot.armybar import Card
 from farmbot.config import HEROES, QUAKE_SPELLS, Config
 from farmbot.game import VIEW_STILL, Game, T, view_change
@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[str, list[Point]], Point | None]:
+def deploy_edges(game: Game, cfg: Config, war_map: bool = False, *,
+                 scouting: bool = False) -> tuple[dict[str, list[Point]], Point | None]:
     """Points to drop troops on, per attacked side, and the base centre.
 
     Tries the red line, then the ring around the building area (by its
@@ -43,9 +44,10 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
     clan war base, whose ground ends at the line (rock and lava beyond
     it): the line isn't judged by the ground around it there. Where each
     side's points came from ("red line", "building ring" or "fixed line")
-    is kept in ``game.deploy_origins``.
+    is kept in ``game.deploy_origins``. While scouting, use the same frame
+    the loot was read from; the actual deployment measures again.
     """
-    screen = game.refresh()
+    screen = game.screen if scouting else game.refresh()
     sides = cfg.attack.sides
     found: dict[str, list[Point]] = {}
     sources: dict[str, str] = {}
@@ -77,7 +79,7 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
         if not enabled or all(s in found for s in sides):
             continue
         take(name, detect(), minimum, screen)
-        if name == "red line" and not all(s in found for s in sides):
+        if not scouting and name == "red line" and not all(s in found for s in sides):
             # the line pulses: a side too faint on one frame shows on the next
             again = game.refresh()
             take(name, rl.detect(again, cfg.redline), minimum, again)
@@ -86,7 +88,9 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
         if side not in found:
             found[side] = lines[side]
             sources[side] = "fixed line"
-    floor = button_row_top(game)
+    # No inputs while judging an offer. Reserve the entire button row,
+    # avoiding a multi-scale button search until actual deployment.
+    floor = round(0.63 * screen.shape[0]) if scouting else button_row_top(game)
     if floor is not None:
         for s, pts in found.items():
             kept = [p for p in pts if p[1] < floor]
@@ -835,16 +839,29 @@ def warden_pick(game: Game, screen: np.ndarray, card: Card, want: str) -> Point 
     return at
 
 
+def _card_pictures(game: Game, name: str) -> list[np.ndarray]:
+    return [art for _, art in game.vision.library.get(name)] if game.has(name) else []
+
+
+def _bonus_troop(game: Game, card: Card) -> bool:
+    return any(armybar.card_is(game.screen, card, art) for art in _card_pictures(game, T.BONUS_COOKIE))
+
+
+def _army_troops(game: Game, cards: list[Card]) -> list[Card]:
+    """The trained army for planning. The event adds a free card beside
+    the regular troops; it still deploys, but doesn't decide how they fight."""
+    troops = [c for c in cards if c.kind == "troop"]
+    if len(troops) > 1:
+        troops = [c for c in troops if not _bonus_troop(game, c)]
+    return troops
+
+
 def army_kind(game: Game, cards: list[Card]) -> str | None:
     """"air" or "ground": what most of the troop cards are, by the pictures
     the user has of each kind's cards; None if not known."""
-    library = game.vision.library
-
-    def pictures(name: str) -> list:
-        return [p for _, p in library.get(name)] if library.has(name) else []
-
-    units = [c for c in cards if c.kind == "troop"]
-    return plan.army_kind(game.screen, units, pictures(T.AIR_CARDS), pictures(T.GROUND_CARDS), armybar.card_is)
+    units = _army_troops(game, cards)
+    return plan.army_kind(game.screen, units, _card_pictures(game, T.AIR_CARDS),
+                          _card_pictures(game, T.GROUND_CARDS), armybar.card_is)
 
 
 def set_warden_mode(game: Game, cfg: Config, cards: list[Card], singles: list[Card]) -> None:
@@ -891,10 +908,10 @@ def warden_card(game: Game, singles: list[Card]) -> Card | None:
 
 def open_funnel(game: Game, cfg: Config, ends: tuple[Point, Point], troops: list[Card], singles: list[Card],
                 counts: dict[Card, int | None], fallback: Iterator[Point], how: str | None = None,
-                wait: float = FUNNEL_WAIT) -> list[Card]:
+                wait: float = FUNNEL_WAIT, each: int = FUNNEL_TROOPS) -> list[Card]:
     """Before the main army: a few units at each end of the way in, to clear
     the buildings outside it, so the army behind them walks straight in
-    rather than round the base. "troops": FUNNEL_TROOPS of the first troop
+    rather than round the base. "troops": ``each`` units of the first troop
     card at each end (taken off its count); "heroes": every hero but the
     Grand Warden (he stays with the main army), shared between the ends.
     Then ``wait`` s for them to get at it. Returns the heroes that went."""
@@ -909,10 +926,10 @@ def open_funnel(game: Game, cfg: Config, ends: tuple[Point, Point], troops: list
             went = place_singles(game, heroes, itertools.cycle(ends), cfg, fallback)
     elif how == "troops" and troops:
         card = troops[0]
-        log.info("Funnel: %d troop(s) at each end of the way in, %s and %s", FUNNEL_TROOPS, ends[0], ends[1])
-        deploy_taps(game, card, iter([ends[0]] * FUNNEL_TROOPS + [ends[1]] * FUNNEL_TROOPS), 2 * FUNNEL_TROOPS, cfg)
+        log.info("Funnel: %d troop(s) at each end of the way in, %s and %s", each, ends[0], ends[1])
+        deploy_taps(game, card, iter([ends[0]] * each + [ends[1]] * each), 2 * each, cfg)
         if counts.get(card):
-            counts[card] = max(counts[card] - 2 * FUNNEL_TROOPS, 0)
+            counts[card] = max(counts[card] - 2 * each, 0)
         went = [card]
     if went:
         _wait(game, cfg, wait, SETTLE)
@@ -1029,17 +1046,30 @@ ZAP_LAND = 1.8  # s from the last tap until the bolts have struck and their flas
 ZAP_STANDS = 0.72  # likeness to its look before the first Lightning (standing: 0.79 and up, rubble: 0.63 at most)
 
 
-def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air: list[Point], front: Point) -> int:
-    """An air army's Lightning: on one Air Defense after the other, the
-    ones nearest ``front`` (where the troops go in) first, each until it's
-    down. Returns the spells left on the card (0: it's spent, or as good as)."""
-    left = count or SPELL_BURST
-    down = 0
+def zap_air_defenses(game: Game, cfg: Config, bolts: dict[Card, int], air: list[Point], front: Point,
+                     hall: Point | None = None, hits: dict[Point, int] | None = None) -> None:
+    """Clear the approach, using all Lightning cards in this view. Compare
+    with the same original picture across cards. Update remaining counts
+    in ``bolts`` and keep ``hits`` across pages of a scrolling troop bar."""
+    if hits is None:
+        hits = {}
     before, size = game.screen, game.vision.building_size or 1.0
-    for spot in sorted(air, key=lambda a: math.dist(a, front)):
-        on_it, stands = 0, True
-        while stands and left > 0 and on_it < ZAP_MOST:
-            taps = min(ZAP_VOLLEY if not on_it else 1, left)
+
+    def priority(place: Point) -> float:
+        return scout.zap_priority(front, hall, place) if hall else math.dist(place, front)
+
+    for spot in sorted(air, key=priority):
+        if hits.get(spot) == 0 or hits.get(spot, 0) >= ZAP_MOST:  # down or already tried
+            continue
+        if not any(bolts.values()):
+            break
+        on_it, stands = hits.get(spot, 0), True
+        while stands and on_it < ZAP_MOST:
+            card = next((c for c, n in bolts.items() if n > 0), None)
+            if card is None:
+                break
+            left = bolts[card]
+            taps = min(max(ZAP_VOLLEY - on_it, 1), left)
             _spell_burst(game, card, buildings.ground_of(spot, size), taps, cfg)
             on_it += taps
             _wait(game, cfg, ZAP_LAND, SETTLE)
@@ -1048,15 +1078,15 @@ def zap_air_defenses(game: Game, cfg: Config, card: Card, count: int | None, air
             else:
                 read = read_count(game, card, cfg)
                 left = read if read is not None and read < left else left - taps
+            bolts[card] = left
             likeness = buildings.likeness_to(before, game.screen, spot, size)
             stands = likeness >= ZAP_STANDS
             log.debug("Air Defense at %s after %d Lightning(s): likeness %.2f, %d left", spot, on_it, likeness, left)
-        down += not stands
+        hits[spot] = on_it if stands else 0
         log.info("Lightning: %d on the Air Defense at %s: %s", on_it, spot, "still up" if stands else "down")
-        if left <= 0:
-            break
-    log.info("Lightning: %d of the %d Air Defenses found are down, %d spell(s) left", down, len(air), left)
-    return max(left, 0)
+    down = sum(hits.get(spot) == 0 for spot in air)
+    log.info("Lightning: %d of the %d Air Defenses found are down, %d spell(s) left",
+             down, len(air), sum(bolts.values()))
 
 
 AIR_DEFENSES_MOST = 4  # no base has more
@@ -1068,15 +1098,14 @@ OUT_OF_VIEW = (("the troop bar", -0.3, (0.25, 1.0)), ("the top edge", 0.2, (0.0,
 SAME_BUILDING = 40  # px: a place this near one already known, the map's move taken off, is the same building
 
 
-def zap_out_of_view(game: Game, cfg: Config, card: Card, left: int, air: list[Point], front: Point,
-                    troop: Card) -> int:
-    """The Lightnings ``left`` after the Air Defenses in view (``air``), on those out of it: the map is
-    pulled over to show them, and put back. ``troop``: a card that casts nothing when a finger drags the
-    map. Returns the spells left."""
+def zap_out_of_view(game: Game, cfg: Config, bolts: dict[Card, int], air: list[Point], front: Point,
+                    troop: Card, hall: Point | None = None) -> None:
+    """Pan to hidden launchers while there are enough bolts across all cards.
+    Select a troop before dragging so the drag can't cast a spell."""
     w, h = game.size
     known = list(air)
     for behind, pull, (top, bottom) in OUT_OF_VIEW:
-        if left < ZAP_VOLLEY or len(known) >= AIR_DEFENSES_MOST:
+        if sum(bolts.values()) < ZAP_VOLLEY or len(known) >= AIR_DEFENSES_MOST:
             break
         game.tap(*troop.center)
         with game.dragged_view(0, round(pull * h)) as moved:
@@ -1088,10 +1117,10 @@ def zap_out_of_view(game: Game, cfg: Config, card: Card, left: int, air: list[Po
             new = [(x, y) for x, y in seen if all(math.dist((x - dx, y - dy), a) > SAME_BUILDING for a in known)]
             log.info("Lightning: %d more Air Defense(s) behind %s", len(new), behind)
             if new:
-                left = zap_air_defenses(game, cfg, card, left, new, (front[0] + dx, front[1] + dy))
+                moved_hall = (hall[0] + dx, hall[1] + dy) if hall else None
+                zap_air_defenses(game, cfg, bolts, new, (front[0] + dx, front[1] + dy), moved_hall)
                 known += [(x - dx, y - dy) for x, y in new]
                 game.tap(*troop.center)
-    return left
 
 
 RIM_REACH = 0.45  # league spells: this share of the way from the base's centre out to its deploy diamond (the outer buildings)
@@ -1915,7 +1944,9 @@ def read_count(game: Game, card: Card, cfg: Config) -> int | None:
     """The "xN" on a troop or spell card, or ``None`` if it cannot be read."""
     width = card.right - card.left
     region = Rect(card.left + int(width * 0.45), card.top - 6, int(width * 0.55), 28)
-    pieces = text.segment(game._current(), region)
+    # A silver event header can surround the whole count in one connected
+    # white piece. Skip it before stripping the "x", or x30 reads as 330.
+    pieces = [m for m in text.segment(game._current(), region) if m.shape[1] < region.w * 0.8]
     if len(pieces) < 2:
         return None
     font = game.vision.font(cfg.bar.count_font)
@@ -2473,6 +2504,9 @@ def _placed_on_show(game: Game, cfg: Config) -> list[Card]:
 def _bar_cards(game: Game, cfg: Config) -> list[Card]:
     acfg = cfg.attack
     cards = armybar.find_cards(game.refresh(), cfg.bar)
+    # The silver event card's hue straddles the troop/spell threshold.
+    # Trust the portrait before assigning spell roles or deployment points.
+    cards = [replace(c, kind="troop") if c.kind == "spell" and _bonus_troop(game, c) else c for c in cards]
     if not acfg.use_siege and any(c.kind == "siege" for c in cards):
         log.info("Leaving the siege machine out (turn on Use siege machines to deploy it)",
                  extra=diag.links(("Use siege machines", "attack.use_siege")))
@@ -2488,11 +2522,12 @@ class BaseRead:
     """What a battle fought for stars knows of its army and the base."""
 
     def __init__(self, kind: str | None = None, lure: Card | None = None, castle: Point | None = None,
-                 air_defenses: list[Point] | None = None):
+                 air_defenses: list[Point] | None = None, electro_dragons: bool = False):
         self.kind = kind  # "air", "ground" or None (not known)
         self.lure = lure  # the lure troop's card, when there's one and the Clan Castle was found
         self.castle = castle
         self.air_defenses = air_defenses or []
+        self.electro_dragons = electro_dragons
 
     @property
     def toward(self) -> list[Point]:
@@ -2502,23 +2537,56 @@ class BaseRead:
         return self.air_defenses if self.kind == "air" else []
 
 
+def _electro_dragons(game: Game, cards: list[Card]) -> bool:
+    troops = _army_troops(game, cards)
+    return len(troops) == 1 and game.has(T.AIR_CARDS) and any(
+        name.startswith(f"{T.AIR_CARDS}/electro_dragon") and armybar.card_is(game.screen, troops[0], picture)
+        for name, picture in game.vision.library.get(T.AIR_CARDS))
+
+
+def exposed_loot(game: Game, cfg: Config) -> bool:
+    """Several outer resource buildings are another way to start toward
+    50% damage. Use the quick color pass; a single pink spot isn't enough."""
+    from farmbot import basescore
+
+    reach = basescore.reach(game.screen, cfg.zone) if game.screen is not None else None
+    return bool(reach and reach.spots >= 6 and reach.share >= 0.60)
+
+
+def dragon_approach(game: Game, cfg: Config) -> float | None:
+    """Score only the current scouting frame. No inputs, extra frames or
+    fixed deployment lines: uncertain assessments leave the loot rule intact."""
+    screen = game.screen
+    if (cfg.attack.star_focus != "side" or screen is None
+            or not _electro_dragons(game, armybar.find_cards(screen, cfg.bar))):
+        return None
+    bar_top = Rect.from_list(cfg.bar.band).resolve(*game.size).y
+    view = scout.Scout(game.vision.library, screen, bar_top)
+    hall = view.town_hall()
+    if hall is None:
+        return None
+    edges, _ = deploy_edges(game, cfg, scouting=True)
+    # The launcher pictures were cut at PC zoom. A quick pass at one
+    # scale is enough here; reserve the slower multi-scale search for casting.
+    air = view.find(T.AIR_DEFENSE, buildings.AIR_DEFENSE_LIKENESS, art_scale=1.38)
+    route = scout.dragon_entry(edges, game.deploy_origins, cfg.attack.sides, hall,
+                               air[:AIR_DEFENSES_MOST], view.scale)
+    return route.cost if route else None
+
+
 def read_army_and_base(game: Game, cfg: Config) -> BaseRead:
     """The army's kind and lure troop (by their card pictures) and where the
     Clan Castle and Air Defenses stand (by their building pictures). Only
     what the user taught pictures of is ever found; the rest stays unknown."""
     from farmbot.tasks.village import _keep_screen
 
-    library = game.vision.library
-    screen = game.refresh()
+    cards = _bar_cards(game, cfg)
+    screen = game.screen
     _keep_screen(BASE_SCREENS, screen)
 
-    def pictures(name: str) -> list[np.ndarray]:
-        return [p for _, p in library.get(name)] if library.has(name) else []
-
-    cards = _bar_cards(game, cfg)
-    units = [c for c in cards if c.kind != "spell"]
-    kind = plan.army_kind(screen, units, pictures(T.AIR_CARDS), pictures(T.GROUND_CARDS), armybar.card_is)
-    lures = pictures(T.LURE_CARDS)
+    kind = army_kind(game, cards)  # heroes and siege don't vote against the air troops
+    dragons = kind == "air" and _electro_dragons(game, cards)
+    lures = _card_pictures(game, T.LURE_CARDS)
     lure = next((c for c in cards if c.kind == "troop" and any(armybar.card_is(screen, c, p) for p in lures)), None)
     castle = next(iter(buildings.find(game.vision, screen, T.CLAN_CASTLE)), None) if lure else None
     if lure is not None and castle is None:
@@ -2526,7 +2594,7 @@ def read_army_and_base(game: Game, cfg: Config) -> BaseRead:
     air = _air_defenses_on(game, cfg) if kind == "air" else []
     if kind:
         log.info("The army is a%s %s army", "n" if kind == "air" else "", kind)
-    return BaseRead(kind, lure if castle else None, castle, air)
+    return BaseRead(kind, lure if castle else None, castle, air, dragons)
 
 
 @dataclass
@@ -2695,12 +2763,11 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     """Attack the base on screen; ``target`` is its loot as scouted, and
     ``room`` what the storages still hold (the battle ends once that's taken).
     Returns the share of it taken, when the loot could be read.
-    ``for_stars``: a ranked or war battle, fought for stars and percentage:
+    ``for_stars``: a battle fought for stars and percentage:
     it is never ended early over loot (see :func:`finish_battle`).
     ``push``: with ``for_stars``, the army goes in from one side (or corner),
-    as ``star_focus`` says; off (a farming battle fought for the Star Bonus or
-    the Clan Games), it goes where farming sends it, and only the army
-    itself (Earthquakes, a hero walk) makes it one side.
+    as ``star_focus`` says. Daily bonus runs use this too. Off, the usual
+    farming deployment applies.
     ``war_map``: the base is on the clan war map (see :func:`deploy_edges`).
     ``village``: the account's village export already kept, if any (a hero
     walk goes by its Rocket Spear's level).
@@ -2778,8 +2845,6 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
                               base_screen=kept[-1].name if kept else "")
     if focus:
         sides = focus
-        log.info("Fought for stars: the army goes in from the %s side%s", " and ".join(sides),
-                 "" if len(sides) == 1 else "s")
     elif loot_pick:
         sides = loot_pick.sides
         troop_edges = {**edges, **loot_pick.stretches}
@@ -2809,10 +2874,39 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     ends = (funnel_ends(edges, sides, plan.push_spot(troop_edges, center, sides, 0.0), game.size[0],
                         HERO_LEAD_REACH if heroes_lead else FUNNEL_REACH)
             if quakes_first and (acfg.funnel != "off" or heroes_lead) else None)  # (where the funnel opens the way in)
-    if heroes_lead:  # the troops all go through the middle of the opening
+    # Daily farming with Electro Dragons: one clears each flank before the
+    # main group enters behind the Lightning. Only on a measured, single edge.
+    dragons = (target is not None and cfg.bot.star_bonus_only and read.electro_dragons
+               and focus and len(focus) == 1 and not (walking or quakes_first or read.lure))
+    route = None
+    hall = None
+    if dragons and acfg.star_focus == "side":
+        bar_top = Rect.from_list(cfg.bar.band).resolve(*game.size).y
+        view = scout.Scout(game.vision.library, game.screen, bar_top)
+        hall = view.town_hall()
+        if hall:
+            route = scout.dragon_entry(edges, game.deploy_origins, acfg.sides, hall, read.air_defenses, view.scale)
+        if route:
+            sides = focus = [route.side]
+            ends = route.flanks
+            front = tight_front(edges[route.side], route.middle, game.size[0])
+            troop_edges = {**edges, route.side: [p for p in front if p[1] >= scout.TOP_MARGIN * view.scale]}
+            game.star_plan.update(push=sides, town_hall=hall, entry=route.middle, flanks=ends)
+            log.info("Electro Dragons: %s entry at %s toward Town Hall %s, flanks %s",
+                     route.side, route.middle, hall, ends)
+        else:
+            log.info("Electro Dragons: %s; keeping the original %s entry",
+                     "no room for both flanks" if hall else "Town Hall unclear", sides[0])
+    if focus and not route:
+        log.info("Fought for stars: the army goes in from the %s side%s", " and ".join(sides),
+                 "" if len(sides) == 1 else "s")
+    if heroes_lead or (dragons and not route):
         middle_in = plan.push_spot(troop_edges, center, sides, 0.0)
-        troop_edges = {**troop_edges, **{s: tight_front(troop_edges[s], middle_in, game.size[0])
-                                         for s in sides if troop_edges.get(s)}}
+        if dragons:
+            ends = funnel_ends(edges, sides, middle_in, game.size[0])
+        if heroes_lead or ends:  # the troops go through the middle of the opening
+            troop_edges = {**troop_edges, **{s: tight_front(troop_edges[s], middle_in, game.size[0])
+                                             for s in sides if troop_edges.get(s)}}
     spare = [s for s in acfg.sides if s not in sides]  # brought in if the ones picked are refused
     edge_points = cycle_points(troop_edges, sides, game.rng, _rhythm(cfg), spare)
     game.reward_points = edge_points  # (where a troop a reward popup brings goes)
@@ -2891,6 +2985,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     waves = 1 if scrolls else acfg.waves  # waves only when the whole army is on show
 
     air = read.air_defenses  # an air army's Lightning goes on these (looked for below, if it wasn't yet)
+    lightning_hits: dict[Point, int] = {}
     placed: list[Card] = []
     singles_seen = placed_total = 0
     troops_seen = 0
@@ -2906,6 +3001,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         log.info("Troop bar%s: %s", f" (screen {page + 1})" if scrolls else "", ", ".join(
             f"{roles.label(c, found)} x{counts[c]}" if counts.get(c) else roles.label(c, found) for c in cards))
         troops = [c for c in cards if c.kind == "troop"]
+        regular = _army_troops(game, troops) if dragons and ends and page == 0 else []
         if found and by_role:
             troops = roles.troop_order(troops, found)  # tanks, up close, Wall Breakers, ranged
         singles = [c for c in cards if c.kind == "castle"
@@ -2970,15 +3066,14 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         def zap(cards: list[Card]) -> None:
             """The Lightning among ``cards`` on the Air Defenses; what's left of it is cast as usual."""
             nonlocal spells
-            for card in cards:
-                front = plan.middle([p for side in sides for p in troop_edges.get(side, [])] or [spot])
-                left = zap_air_defenses(game, cfg, card, counts.get(card), air, front) if air else (
-                    counts.get(card) or SPELL_BURST)
-                if troops and page == 0:  # (nobody's out yet: the view may move)
-                    left = zap_out_of_view(game, cfg, card, left, air, front, troops[0])
-                counts[card] = left
-                if not counts[card]:
-                    spells = [c for c in spells if c is not card]
+            front = route.middle if route else plan.middle([p for s in sides for p in troop_edges.get(s, [])] or [spot])
+            bolts = {c: SPELL_BURST if counts[c] is None else counts[c] for c in cards}
+            if air:
+                zap_air_defenses(game, cfg, bolts, air, front, hall, lightning_hits)
+            if troops and page == 0:  # (nobody's out yet: the view may move)
+                zap_out_of_view(game, cfg, bolts, air, front, troops[0], hall)
+            counts.update(bolts)
+            spells = [c for c in spells if c not in bolts or bolts[c]]
 
         zaps = [] if league else [c for c in spells if roles.spell_role(c, found) == roles.ZAP]
         if zaps and not air:
@@ -3002,7 +3097,11 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
 
         here: list[Card] = list(led_first)
         if ends and page == 0 and not here:
-            here = open_funnel(game, cfg, ends, troops, singles, counts, edge_points)
+            if dragons:
+                if len(regular) == 1 and (counts.get(regular[0]) or 0) >= 6:
+                    open_funnel(game, cfg, ends, regular, singles, counts, edge_points, how="troops", each=1)
+            else:
+                here = open_funnel(game, cfg, ends, troops, singles, counts, edge_points)
             if here:
                 led_at = game.clock()
         if lead and singles and not here:  # (heroes that opened a funnel led already: the Warden stays with the army)

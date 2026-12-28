@@ -409,14 +409,13 @@ def hero_bar(screen: np.ndarray, card: Card) -> tuple[float, int] | None:
         up, down = _block(runs, i)
         return max(beyond[r].mean() for r in range(up + 1, down)) >= 0.8
 
-    scenery = [i for i in found if _run(green[i]) >= green.shape[1] - 1 and _past(i)]
-    kept = [i for i in found if i not in scenery]
+    # Grass behind a waiting Stone Slammer can be the only green strip.
+    kept = [i for i in found if _run(green[i]) < green.shape[1] - 1 or not _past(i)]
+    if not kept:
+        return None
     # (Her bar sits just over the card, 14-20 px; a strip of grass showing through over it is higher
     # up: 18 Nov, one 25 px over read 100% while she fell, not crossing into the next card.)
-    near = [i for i in kept if top + i >= card.top - BAR_ABOVE]
-    at = near[0] if near else kept[0] if kept else found[0] if found else None
-    if at is None:
-        return None
+    at = next((i for i in kept if top + i >= card.top - BAR_ABOVE), kept[0])
     return _read_bar(green, hue, runs, outline, at)
 
 
