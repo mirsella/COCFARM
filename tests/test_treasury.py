@@ -121,6 +121,22 @@ def test_no_badge_picture_no_taps(template_root, make_game):
     assert device.taps == []
 
 
+def test_only_high_treasury_bars_that_fit_trigger_collection():
+    from types import SimpleNamespace
+
+    title = SimpleNamespace(x=600, y=100)
+    collect = SimpleNamespace(x=590, y=539)
+    screen = blank_screen()
+    green = (11, 195, 72)
+    screen[180:190, 566:966] = green  # full gold
+    screen[248:258, 566:885] = green  # just under 80% elixir
+    assert not village._treasury_high(screen, title, collect, {"elixir", "dark"})
+    assert village._treasury_high(screen, title, collect, {"gold"})
+    screen[248:258, 885:886] = green
+    assert village._treasury_high(screen, title, collect, {"elixir"})
+    assert not village._treasury_high(screen, title, collect, {"dark"})
+
+
 def test_the_bot_collects_the_treasury_only_when_asked_with_room_and_seldom(template_root, make_game, monkeypatch):
     teach(template_root)
     game, _ = make_game(lambda d: blank_screen())

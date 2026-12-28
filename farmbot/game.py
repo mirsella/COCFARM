@@ -234,6 +234,7 @@ class T:
     CASTLE_BADGE = "redact/castle_badge"  # your own Clan Castle's clan badge, village zoomed out (personal: kept out of git)
     CASTLE_LABEL = "buttons/castle_label"  # "Full!" or "Request" over the Clan Castle (the same in every clan)
     TREASURY = "buttons/treasury"  # under the selected Clan Castle
+    TREASURY_BUBBLE = "buttons/treasury_bubble"  # keyhole chest above the castle
     TREASURY_TITLE = "buttons/treasury_title"  # the Treasury window's title
     TREASURY_COLLECT = "buttons/treasury_collect"  # its green Collect button
     TREASURY_CONFIRM = "buttons/treasury_confirm"  # "Collect Resources?", the question Collect asks
@@ -1035,12 +1036,15 @@ class Game:
         return lines
 
     def find_any_size(self, name: str, sizes: tuple[float, ...], threshold: float | None = None,
-                      region: Rect | None = None) -> list[Match]:
+                      region: Rect | None = None, *, learn: bool = True) -> list[Match]:
         """``name`` at a size near one of ``sizes`` (each give or take 0.03),
         for a window drawn at a size its picture wasn't taken at. Slow (a
         look per size): only once the window is known to be open. The size
-        found is then the picture's usual one, so the next look is quick."""
+        found is then the picture's usual one, unless ``learn`` is false
+        (a popup temporarily enlarges the same icon that's in its list)."""
         found = self._find_any_size(self._current(), name, threshold, region, sizes)
+        if not learn:
+            return found
         for m in found[:1]:
             size = self._any_sizes.get(m.name)
             if size:

@@ -529,6 +529,11 @@ class PhoneDevice(AdbDevice):
     def _finger_moved(self) -> None:
         self._finger = time.monotonic()
 
+    @property
+    def player_touch(self) -> float:
+        """Last player input, excluding the bot's own taps."""
+        return self._finger
+
     def close(self) -> None:
         """Stop filming the screen, and watching it."""
         self.stop_filming()
@@ -1005,11 +1010,19 @@ class Tally:
     def __init__(self) -> None:
         self.home: list[AttackRecord] = []
         self.builder: list[Loot | None] = []  # what each battle there gained (None: not read)
+        self.builder_interrupted = 0
+
+    def builder_done(self, battle: dict) -> None:
+        interrupted = battle.get("interrupted", False)
+        self.builder_interrupted += int(interrupted)
+        self.builder.append(None if interrupted else battle["gained"])
 
     def did(self, bot: Bot) -> dict[str, Any]:
         """The run so far, as ``run`` in ``farmbot/panel.py`` has it."""
         villages = []
-        for name, gains in (("Home village", [r.gained for r in self.home]), ("Builder Base", self.builder)):
+        home = [None if r.interrupted else history.credited(r.gained, r.search_cost) for r in self.home]
+        builder = [history.credited(g) for g in self.builder]
+        for name, gains in (("Home village", home), ("Builder Base", builder)):
             if gains:
                 won = history.sum_loot(gains)
                 villages.append({"name": name, "battles": len(gains),
@@ -1022,6 +1035,12 @@ class Tally:
         games = None if score is None else {"score": score, "gained": None if first is None else score - first}
         # (Its labels begin with an emoji. How long it ran is in its start and end.)
         other = [f"{label.split(' ', 1)[-1]}: {value}" for label, value in bot.session_fields() if "Ran for" not in label]
+        fees = sum(r.search_cost for r in self.home)
+        if fees:
+            other.append(f"Search fees: {fees:,} gold")
+        interrupted = sum(r.interrupted for r in self.home) + self.builder_interrupted
+        if interrupted:
+            other.append(f"Loot excluded after player input: {interrupted}")
         return {"villages": villages, "games": games, "other": other}
 
 
@@ -1061,8 +1080,7 @@ def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str
             device.panel.tell(text=text, run=dict(run))
 
     threading.Thread(target=_watch_battery, args=(device, cfg.battery, done), name="battery", daemon=True).start()
-    bot = Bot(game, cfg, on_status=status, on_attack=tally.home.append,
-              on_builder=lambda battle: tally.builder.append(battle["gained"]))
+    bot = Bot(game, cfg, on_status=status, on_attack=tally.home.append, on_builder=tally.builder_done)
     bot.past_full = past_full
     bot.hold = lambda: device.hold
     try:

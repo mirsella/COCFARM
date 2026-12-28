@@ -182,6 +182,7 @@ PICTURES: list[Picture] = [
             "nor \"Request\"). Home village, zoomed out, nothing selected: your clan's badge over your Clan "
             "Castle, tight around the badge (not the clan name). One per account if their clans differ; kept "
             "on this PC only.", TREASURY, folder=True),
+    Picture(T.TREASURY_BUBBLE, "Treasury chest", "The keyhole chest floating above the Clan Castle.", TREASURY),
     Picture(T.TREASURY, "Treasury button", "Tap your Clan Castle: the keyhole chest and the word \"Treasury\" on "
             "the button under it.", TREASURY),
     Picture(T.TREASURY_TITLE, "Treasury title", "The window Treasury opens: its title \"Treasury\".", TREASURY),

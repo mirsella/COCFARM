@@ -67,7 +67,7 @@ def test_a_setting_changed_on_the_phone():
     with pytest.raises(ValueError):
         panel.change(cfg, "bot.full_share", "7")
     with pytest.raises(ValueError):
-        panel.change(cfg, "upgrade.enabled", "true")
+        panel.change(cfg, "upgrade.heroes", "true")
 
 
 @pytest.fixture
@@ -340,6 +340,25 @@ def test_what_a_run_did_counts_both_villages():
     assert phone._in_words({"start": 0, "end": 42 * 60_000, **did}) == [
         "Played for 42 min", "Home village: 2 battles, +500,000 gold, +10 dark", "On average 2.5 stars, 85% damage",
         "Builder Base: 1 battle, +74,000 gold", "Clan Games: 6,700 points (+400)", "Walls upgraded: 3"]
+
+
+def test_phone_reports_search_costs_and_leaves_player_spending_out_of_loot():
+    tally = phone.Tally()
+    bot = SimpleNamespace(session_fields=lambda: [], games_score=lambda: (None, None))
+    now, empty = datetime(2026, 12, 28, 16), Loot(0, 0, 0)
+    last = AttackRecord(now, empty, Loot(22_570_000, 0, 0), Loot(22_519_600, 1_732_079, 18_444),
+                        searches=36, search_cost=50_400, stars=3, damage=100)
+    assert last.gained.gold == -50_400 and last.row()[7] == "-50400"
+    tally.home += [last, AttackRecord(now, empty, empty, Loot(5000, 0, 0), search_cost=1400),
+                   AttackRecord(now, empty, Loot(10_000_000, 0, 0), Loot(5, 500, 0), interrupted=True)]
+    tally.builder_done({"gained": Loot(12_000, -50_000, 0)})
+    tally.builder_done({"gained": Loot(40_000, 1, 0), "interrupted": True})
+    run = tally.did(bot)
+    assert run["villages"] == [
+        {"name": "Home village", "battles": 3, "gold": 6400, "elixir": 1_732_079, "dark": 18_444,
+         "stars": 3, "damage": 100},
+        {"name": "Builder Base", "battles": 2, "gold": 12_000, "elixir": 0, "dark": 0}]
+    assert run["other"] == ["Search fees: 51,800 gold", "Loot excluded after player input: 2"]
 
 
 def test_a_setting_changed_on_the_phone_is_kept_where_it_was_read(tmp_path):

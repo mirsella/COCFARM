@@ -289,6 +289,7 @@ class BuilderBaseMixin:
         """The builder base battle itself, and what it gained. ``walls``, ``cart``: this round's
         walls upgraded and whether the elixir cart was emptied, for the window. True."""
         self.game.ledger.begin("builder", "battle")
+        touch = getattr(self.game.device, "player_touch", None)
         before = self.read_resources()
         started = self.game.clock()
         self.status("Attacking (builder base)")
@@ -319,6 +320,7 @@ class BuilderBaseMixin:
         if self._on_builder:
             self._on_builder({
                 "stages": result.stages, "seconds": seconds, "gained": gained, "screen": result.screen,
+                "interrupted": getattr(self.game.device, "player_touch", None) != touch,
                 "walls": walls, "cart": cart,
                 "cart_in": (self._cart_due - self._since_cart) if bcfg.collect_cart and self._cart_due else None,
             })

@@ -1662,6 +1662,10 @@ def _castle_spots(game: Game) -> list[tuple[float, float, float, tuple]]:
             game.wait(CASTLE_LOOK_GAP)
         screen = game.refresh()
         spots = [(x, y, h, LABEL_TAPS) for x, y, h in castle_labels(screen, library, label_zoom(game.ui_scale))[:MAX_SPOTS]]
+        if library.has(T.TREASURY_BUBBLE):
+            chest = game.find(T.TREASURY_BUBBLE)
+            if chest:
+                spots.insert(0, (chest.x, chest.y, chest.h, ((0, 1.5),)))
         if library.has(T.CASTLE_BADGE):
             spots += [(b.x + b.w / 2, b.y + b.h / 2, b.h, CASTLE_TAPS)
                       for _, b in redact.matches(screen, library, T.CASTLE_BADGE)[:1]]
@@ -1685,12 +1689,35 @@ def _village_showing(game: Game) -> bool:
     return game.find(T.BATTLE) is not None
 
 
-def collect_treasury(game: Game) -> bool:
+def _treasury_high(screen: np.ndarray, title: Match, collect: Match, room: set[str]) -> bool:
+    """Look along the uninterrupted green strip under each bar's white text.
+    The three bars scale with the distance from the title to Collect."""
+    scale = (collect.y - title.y) / 439
+    if scale <= 0 or abs(title.x - collect.x) > 40 * scale:
+        return False
+    x = title.x - round(34 * scale)
+    width = round(400 * scale)
+    if x < 0 or x + width > screen.shape[1] or width < 100:
+        return False
+    for kind, dy in (("gold", 85), ("elixir", 153), ("dark", 221)):
+        if kind not in room:
+            continue
+        y = title.y + round(dy * scale)
+        strip = screen[y - 2:y + 3, x:x + width]
+        green = cv2.inRange(cv2.cvtColor(strip, cv2.COLOR_BGR2HSV), (36, 140, 110), (65, 255, 255))
+        if (green > 0).mean() >= 0.8:
+            log.info("Treasury: %s bar at least 80%% full and storage has room", kind)
+            return True
+    return False
+
+
+def collect_treasury(game: Game, near_full: set[str] | None = None) -> bool:
     """Empty the Clan Castle's treasury (Clan War and Star Bonus loot):
     find the castle by its "Full!"/"Request" label (or the user's picture
     of its badge), tap it (another spot if something by it is picked), then
     Treasury and Collect. The window is closed and nothing left selected,
-    however it ends. True if Collect was tapped."""
+    however it ends. With ``near_full``, only collect if a resource in
+    that set has reached 80%. True if the transfer was confirmed."""
     spots = _castle_spots(game)
     if not spots:
         log.info("Treasury: the Clan Castle wasn't found (no \"Full!\" or \"Request\" over it, no badge picture match)")
@@ -1715,9 +1742,16 @@ def collect_treasury(game: Game) -> bool:
             log.info("Treasury: its window didn't open")
             return False
         game.refresh()
-        if not game.click(T.TREASURY_COLLECT):
+        collect = game.find(T.TREASURY_COLLECT)
+        if not collect:
             log.info("Treasury: no Collect button (nothing in it?)")
             return False
+        if near_full is not None:
+            title = game.find(T.TREASURY_TITLE)
+            if not title or not _treasury_high(game.screen, title, collect, near_full):
+                log.info("Treasury: no confirmed near-full resource with room; leaving it protected")
+                return False
+        game.tap_match(collect)
         # "Collect Resources? Are you sure you want to transfer all
         # resources from the Treasury to your storages?" Cancel / Okay.
         if not game.wait_for(T.TREASURY_CONFIRM, timeout=TREASURY_CONFIRM_TIMEOUT):

@@ -24,10 +24,11 @@ from typing import Iterable
 import cv2
 import numpy as np
 
+from farmbot import hud
 from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
-from farmbot.text import pieces
+from farmbot.text import fraction_by_digits, pieces
 from farmbot.vision import Match
 
 log = logging.getLogger(__name__)
@@ -164,6 +165,7 @@ class BuildList:
     # on their own, see village.py), and the Town Hall when it's left to the
     # player (see ``leaving_town_hall``).
     left_out: tuple[str, ...] = (T.WALL_SUGGESTION,)
+    allow_placement: bool = True
 
     @property
     def resources(self) -> tuple[str, ...]:
@@ -444,13 +446,20 @@ def tab_scale(screen: np.ndarray, lst: BuildList = HOME) -> float:
     return scale
 
 
+def _tab_strip(game: Game, lst: BuildList) -> tuple[int, float]:
+    # The safe inset stays brown to the right of the tabs on hole-punch
+    # phones. Measure their borders from the actual end of the list.
+    right = game.size[0] - hud.inset(game, measure_now=False)
+    return right, tab_scale(game._current()[:, :right], lst)
+
+
 def tab_open(game: Game, tab: str, lst: BuildList = HOME) -> bool | None:
     """Whether ``tab`` is the list's open tab, lighter than the others,
     which all look alike; None if that isn't what's seen (no list, say)."""
-    w, h = game.size
+    _, h = game.size
     x0, x1, y0, y1 = TAB_STRIP
     screen = game._current()
-    s = tab_scale(screen, lst)
+    w, s = _tab_strip(game, lst)
     light = {}
     for name, x in lst.tabs.items():
         hsv = _median_hsv(screen, w - round(s * (x + x0)), h - y0, w - round(s * (x + x1)), h - y1)
@@ -477,7 +486,8 @@ def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
     title = (slice(20, 50), slice(w - 377, w - 77))
     for _ in range(2):
         before = game._current()[title].astype(np.int16)
-        game.tap(w - round(tab_scale(game._current(), lst) * lst.tabs[tab]), h - lst.tab_from_bottom)
+        right, scale = _tab_strip(game, lst)
+        game.tap(right - round(scale * lst.tabs[tab]), h - lst.tab_from_bottom)
         game.wait(TAB_WAIT)
         game.refresh()
         lit = tab_open(game, tab, lst)
@@ -520,7 +530,7 @@ def priced(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME) -> list:
     see ``price_affordable``)."""
     w, h = game.size
     screen = game._current()
-    column = Rect(w - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
+    column = Rect(w - hud.inset(game, False) - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
     walls = _left_out(game, lst)
     found = []
     for kind in kinds:
@@ -955,7 +965,7 @@ def top_row_affordable(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME
     if there's no such row on show or its colour can't be told."""
     game.refresh()
     w, h = game.size
-    column = Rect(w - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
+    column = Rect(w - hud.inset(game, False) - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
     walls = _left_out(game, lst)
     icons = [m for kind in kinds if game.has(lst.cost_icons[kind])
              for m in game.find_all(lst.cost_icons[kind], threshold=COST_THRESHOLD, region=column)
@@ -1086,6 +1096,19 @@ def close_windows(game: Game, list_close_y: int) -> None:
         game.wait(WINDOW_CLOSE_WAIT)
 
 
+def _same_price(game: Game, confirm: Match, row: Row) -> bool:
+    """A phone's resource Confirm repeats the price below the word.
+    Require the same currency and amount as the affordable row."""
+    x, y, h = confirm.x, confirm.y, confirm.h
+    region = Rect(x - 5 * h, y + h // 2, 10 * h, 3 * h)
+    icons = game.find_any_size(COST_ICONS[row.kind], (1.4, 1.55, 1.7, 1.85), 0.75, region=region, learn=False)
+    if len(icons) != 1 or icons[0].x <= x:
+        return False
+    icon = icons[0]
+    price = Rect(region.x, icon.y - h, icon.x - icon.w // 2 - region.x, 2 * h)
+    return row.price > 0 and game.read_number(price, T.LOOT_FONT) == row.price
+
+
 def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     """Tap ``row`` and press its upgrade window's green Confirm (in the
     builder base: its price button), once; or, for a building not built
@@ -1093,6 +1116,8 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     pressed (the caller checks the resource went down; after PLACED the
     list has closed), LOCKED if the game says it can't be upgraded yet,
     FAILED otherwise. Nothing is left open over the list, or being put down."""
+    touch = getattr(getattr(game, "device", None), "player_touch", None)
+    phone_home = not lst.builder_base and hud.on_phone(game)
     game.refresh()
     list_close = game.find(T.CLOSE)
     list_y = list_close.y if list_close else 0
@@ -1100,6 +1125,14 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     confirm = None
     locked = False
     for _ in range(2):  # a tap just after the filter menu closes can be missed: once more if nothing opened
+        if touch is not None and touch != game.device.player_touch:
+            log.info("Upgrades: player input before selecting a row; skipping it")
+            return FAILED
+        if phone_home and not any(r.price == row.price and abs(row.y - r.y) <= 3
+                                  and any(row.look) and any(r.look) and same_look(row.look, r.look)
+                                  for r in rows(game, (row.kind,), lst)):
+            log.warning("Upgrades: the verified row moved or disappeared; skipping it")
+            return FAILED
         game.tap(w - ROW_TAP_FROM_RIGHT, row.y - round(ROW_TAP_ABOVE * row.h))
         # The camera pans to the building before its window opens: across
         # the builder base's map (two bases) that can take a while.
@@ -1107,7 +1140,13 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         while confirm is None and game.clock() < deadline:
             game.wait(CONFIRM_POLL)
             game.refresh()
-            if placing(game):
+            pair = placing(game)
+            if pair:
+                if phone_home or not lst.allow_placement:
+                    log.warning("Upgrades: unexpected new building; cancelling placement")
+                    game.tap_match(pair[1])
+                    game.wait(CROSS_WAIT)
+                    return FAILED
                 return PLACED if place(game) else FAILED
             if game.has(T.UPGRADE_LOCKED) and game.find(T.UPGRADE_LOCKED):
                 locked = True
@@ -1127,6 +1166,12 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     if confirm is not None and asks_for_gems(game, confirm[1]):
         # Some events make upgrades and research cost gems too: never paid.
         log.warning("Upgrades: that upgrade asks for gems; leaving it alone")
+        confirm = None
+    if confirm is not None and phone_home and not _same_price(game, m, row):
+        log.warning("Upgrades: couldn't confirm the row's resource and price; leaving it alone")
+        confirm = None
+    if confirm is not None and touch is not None and touch != game.device.player_touch:
+        log.warning("Upgrades: player input since selecting this row; leaving it alone")
         confirm = None
     if confirm is not None:
         game.tap(*confirm)
@@ -1291,7 +1336,8 @@ def goblins(game: Game, build: Match | None = None) -> set[str]:
     h = build.h
     x0, x1, y0, y1 = GOBLINS
     found = set()
-    for goblin in game.vision.find_all(game._current(), T.GOBLIN, region=Rect(
+    threshold = 0.73 if hud.on_phone(game) else None
+    for goblin in game.vision.find_all(game._current(), T.GOBLIN, threshold=threshold, region=Rect(
             build.x + round(x0 * h), build.y + round(y0 * h), round((x1 - x0) * h), round((y1 - y0) * h))):
         found.add("builder" if goblin.x < build.x else "lab")
     return found
@@ -1300,10 +1346,24 @@ def goblins(game: Game, build: Match | None = None) -> set[str]:
 def tab_free(game: Game, tab: str, lst: BuildList = HOME) -> int | None:
     """The free count under a tab's picture ("1/2": 1): builders under
     Buildings & Heroes, researchers under the builder base's Army Upgrades."""
-    w, h = game.size
+    _, h = game.size
     half, top, height = TAB_COUNTER
-    x = round(tab_scale(game._current(), lst) * lst.tabs[tab])
-    return _read_free(game, Rect(w - x - half, h - top, 2 * half, height))
+    right, scale = _tab_strip(game, lst)
+    x = right - round(scale * lst.tabs[tab])
+    region = Rect(x - half, h - top, 2 * half, height)
+    if not lst.builder_base and hud.on_phone(game):
+        # A green Goblin Researcher counts as "1/2" even while the free
+        # lab is busy. The same offer changes six builders to seven.
+        pair = fraction_by_digits(game.screen[h - top:h - top + height, x - half:x + half], game.vision.font)
+        if not pair or pair[0] > pair[1]:
+            return None
+        if pair[1] > (6 if tab == "buildings" else 1):
+            return 0
+        if tab != "pets" and game.has(T.GOBLIN) and game.find(
+                T.GOBLIN, threshold=0.73, region=Rect(x - half, h - 110, 2 * half, 55)):
+            return 0
+        return pair[0]
+    return _read_free(game, region)
 
 
 def _read_free(game: Game, region: Rect, lead: bool = False) -> int | None:

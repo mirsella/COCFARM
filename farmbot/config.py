@@ -861,6 +861,7 @@ class BotConfig:
     # default, since loot moved from it to the storages can be raided. Needs
     # a picture of your own castle's badge (Advanced → Pictures).
     collect_treasury: bool = False
+    treasury_near_full: bool = False  # collect only if a resource with storage room reaches 80%
     # Once a day, the game's village export (Settings → More Settings → Data
     # Export): the Town Hall's level and every building's, so what this
     # account can't do yet is left out (farmbot/townhall.py).
@@ -876,6 +877,7 @@ class BotConfig:
     finish_star_bonus: bool = False
     # Stop at the Star Bonus itself, regardless of how full the storages are.
     star_bonus_only: bool = False
+    farm_for_builders: bool = False  # after the bonuses, fund idle Home builders only
     # ...or, on, only stop attacking: donating, collecting and upgrades go on,
     # and attacks start again once a storage has room (spent on upgrades).
     keep_on_when_full: bool = False

@@ -21,13 +21,36 @@ the first battle on your phone.
    settings. The bot stands still while they're open, and folds them itself after
    a minute.
 
-**Stop after Star Bonus** is on by default. Choose **Home**, **Builder** or
+**Daily Star Bonuses** is on by default. Choose **Home**, **Builder** or
 **Both** under **Play in**. The bot finishes each
 battle and checks for another available bonus after a claim. It skips battles
 in a village that already has its bonus. If it can't read the count after
 three tries, or the count stays the same for three battles, it stops and tells
 you why. Daily runs skip random distractions between rounds. The configured
 delay, breaks and pauses after a touch still apply.
+
+**Home upgrades and helpers** is off on a fresh install. Turn it on to
+choose existing buildings, lab research, pets and the two free helpers.
+Each Home visit tries buildings first, then research and pets, using the
+resources on hand. All six regular builders can work. The Builder’s Apprentice and Lab Assistant can
+stay assigned to the longest remaining jobs even when new upgrades are
+off. Heroes, the Town Hall, walls, new placements and equipment are excluded.
+The bot skips a job if it can't verify the free slot, name, resource or price.
+
+With **Farm for idle Home builders after bonuses** on, the bot finishes the
+selected bonuses first, then checks Home again. It farms extra only for
+available Home builders, stopping when they're busy or both gold and elixir
+are full (99%). It stops if it can't verify room or free builders. A free
+lab or pet slot alone never prolongs the run.
+
+**Collect Treasury at 80%** checks the Clan Castle for a resource at least
+80% full that has room in Home storage. Collect moves everything that fits;
+the rest stays protected. The bot checks again after upgrades and bonus claims.
+
+Phone run summaries show positive storage gains with measured gold search
+fees listed separately. Player input between the balance readings excludes
+that battle's loot from totals. Its stars and damage still count. The CSV
+keeps the original net balance changes.
 
 At TH15 and above, daily Home searches count only loot that fits. The
 automatic target is 1.2M each of gold and elixir, or 2.4M combined plus
@@ -65,7 +88,7 @@ Copter to Firecrackers.
 If it can't identify the objective or the game refuses the drop, it retries
 from the configured corner. Turn the option off to use that corner every time.
 
-To farm longer, turn off **Stop after Star Bonus**. The bot then farms until
+To farm by storage instead, turn off **Daily Star Bonuses**. The bot then farms until
 gold or elixir reaches **Stop at storage** (90% by default). Turn on **Earn
 the Star Bonus first** to require both the storage target and the bonus.
 It never spends gems.

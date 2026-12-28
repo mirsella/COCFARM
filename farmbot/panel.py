@@ -228,7 +228,15 @@ def points(command: str) -> list[tuple[int, int]] | None:
 ON_OFF = [["true", "On"], ["false", "Off"]]
 SETTINGS: list[tuple[str, str, list[list[str]]]] = [
     ("bot.mode", "Play in", [["auto", "Both"], ["home", "Home"], ["builder", "Builder"]]),
-    ("bot.star_bonus_only", "Stop after Star Bonus", ON_OFF),
+    ("bot.star_bonus_only", "Daily Star Bonuses", ON_OFF),
+    ("bot.farm_for_builders", "Farm for idle Home builders after bonuses", ON_OFF),
+    ("bot.treasury_near_full", "Collect Treasury at 80%", ON_OFF),
+    ("upgrade.enabled", "Home upgrades and helpers", ON_OFF),
+    ("upgrade.buildings", "Upgrade existing buildings", ON_OFF),
+    ("upgrade.lab", "Research troops and spells", ON_OFF),
+    ("upgrade.pets", "Upgrade pets", ON_OFF),
+    ("upgrade.apprentice", "Assign Builder’s Apprentice", ON_OFF),
+    ("upgrade.lab_assistant", "Assign Lab Assistant", ON_OFF),
     ("builder.scout_pekka", "Choose P.E.K.K.A. entry", ON_OFF),
     ("bot.full_share", "Stop at storage", [["0.75", "75%"], ["0.9", "90%"], ["0.99", "Full"]]),
     ("bot.finish_star_bonus", "Earn the Star Bonus first", ON_OFF),
@@ -243,6 +251,11 @@ def offered(cfg: Any) -> list[dict[str, Any]]:
     """The settings as the panel shows them."""
     shown = []
     for key, label, choices in SETTINGS:
+        if key.startswith("upgrade.") and key != "upgrade.enabled" and not cfg.upgrade.enabled:
+            continue
+        if key == "bot.farm_for_builders" and not (cfg.bot.star_bonus_only and cfg.upgrade.enabled
+                                                   and cfg.upgrade.buildings and cfg.bot.mode != "builder"):
+            continue
         if cfg.bot.star_bonus_only and key in ("bot.full_share", "bot.finish_star_bonus"):
             continue
         if key == "clan_games.extra_battles" and not cfg.clan_games.enabled:
@@ -266,5 +279,9 @@ def change(cfg: Any, key: str, value: str) -> None:
     if value not in (c[0] for c in choices):
         raise ValueError(f"not a setting offered on the phone: {key} = {value!r}")
     part, name = key.split(".")
+    if key == "upgrade.enabled" and value == "true":
+        # A legacy PC profile can have all four on. The phone control only
+        # authorizes existing buildings, research, pets and the free helpers.
+        cfg.upgrade.heroes = cfg.upgrade.town_hall = cfg.upgrade.new_buildings = cfg.upgrade.equipment = False
     old = getattr(getattr(cfg, part), name)
     setattr(getattr(cfg, part), name, value == "true" if isinstance(old, bool) else type(old)(value))

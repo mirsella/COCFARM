@@ -2143,6 +2143,65 @@ def test_changing_the_phone_stop_rule_rechecks_the_other_village(make_game, monk
     assert bot.playing() == "home" and not bot.storage_full and not bot._bonus_stop
 
 
+def test_matchmaking_fees_are_measured_before_combat_and_player_input_invalidates_loot(make_game, monkeypatch):
+    game, _ = make_game(lambda d: blank_screen())
+    game.device.player_touch = 0
+    cfg = Config()
+    cfg.bot.history = ""
+    cfg.bot.mode = "home"
+    cfg.search.min_own_gold_share = 0
+    records = []
+    bot = Bot(game, cfg, on_attack=records.append)
+    monkeypatch.setattr(screen_check, "settle", lambda g: screen_check.Screen.HOME)
+    monkeypatch.setattr(bot, "check_account", lambda: False)
+    monkeypatch.setattr(bot, "maintain_village", lambda: None)
+    monkeypatch.setattr(bot, "read_resources", lambda: search.Loot(22_570_000, 0, 0))
+    monkeypatch.setattr(bot, "_home_after_battle", lambda: False)
+    monkeypatch.setattr(search, "start_search", lambda *a: 0)
+    monkeypatch.setattr(search, "own_gold", lambda *a: 22_519_600)
+    monkeypatch.setattr(attack, "attack", lambda *a, **k: None)
+
+    def found(game, wants, regions, seen, **kwargs):
+        loot = search.Loot(1_000_000, 1_000_000, 0)
+        for i in range(36):
+            seen(loot, i == 35)
+        return loot
+
+    monkeypatch.setattr(search, "search", found)
+    assert bot.cycle()
+    bot._settle_attack(search.Loot(22_519_600, 1_732_079, 18_444))
+    assert records[0].search_cost == 50_400 and not records[0].interrupted
+    assert bot.cycle()
+    game.device.player_touch = 2
+    bot._settle_attack(search.Loot(11_519_600, 1_732_079, 18_444))
+    assert records[1].interrupted
+
+
+def test_daily_builders_wait_for_both_bonuses_and_only_farm_with_room(make_game, monkeypatch):
+    from farmbot import starbonus
+
+    game, _ = make_game(lambda d: blank_screen())
+    cfg = Config()
+    cfg.bot.mode = "auto"
+    cfg.bot.star_bonus_only = cfg.bot.farm_for_builders = cfg.upgrade.enabled = True
+    cfg.storage.gold = cfg.storage.elixir = 1000
+    bot = Bot(game, cfg)
+    monkeypatch.setattr(bot, "_daily_stars", lambda where: starbonus.Stars(5, 5))
+    one_full = search.Loot(1200, 500, 0)
+    bot._builders_left = 1
+    assert bot._daily_done("home", one_full) and bot.playing() == "builder"
+    assert bot._daily_done("builder") and bot.playing() == "home" and not bot._bonus_stop
+    assert not bot._daily_done("home", one_full) and not bot._bonus_stop
+    assert bot._daily_done("home", search.Loot(1000, 990, 0)) and "full" in bot._bonus_stop
+    bot._builders_left = None
+    assert bot._daily_done("home", one_full) and "verify" in bot._bonus_stop
+    bot._builders_left = 0  # an idle pet slot and lab must not cause another attack
+    assert bot._daily_done("home", one_full) and "builders busy" in bot._bonus_stop
+    bot._builders_left = 1
+    cfg.upgrade.buildings = False
+    assert bot._daily_done("home", one_full) and bot._bonus_stop
+
+
 def test_daily_run_doesnt_farm_blind_or_with_a_frozen_count(make_game, monkeypatch):
     from farmbot import starbonus
 
