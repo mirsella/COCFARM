@@ -6,7 +6,9 @@ mode = "phone"
 [bot]
 mode = "auto"
 auto_first = "home"
-# A village is done once gold or elixir is 90% full (finish_star_bonus: and the day's Star Bonus is earned).
+# Finish the available Star Bonuses, favoring loot that fits, then stop.
+star_bonus_only = true
+# With star_bonus_only off, stop at 90% gold or elixir (finish_star_bonus: and the day's Star Bonus).
 stop_when_full = ["gold", "elixir"]
 stop_when_any = true
 full_share = 0.9
@@ -54,4 +56,6 @@ cart_every_min = 2
 cart_every_max = 4
 # "far" (the default) walks the troops in from the edge: made for an all Night Witch army.
 drop_distance = "close"
+# With Power P.E.K.K.A.s, use this corner only when scouting fails.
+scout_pekka = true
 corner = "left"
