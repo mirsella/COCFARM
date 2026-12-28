@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 FILE_ONLY = {"file_only": True}  # (see gui._QueueLogHandler: kept out of the window)
 # A log line's settings, as (title as written in the line, config path): in the
 # window's log each title is a link that opens its setting. log.info(..., extra=links(...))
-# In place of a config path, page("Advanced", "pictures") opens a page (and tab).
+# In place of a config path, page("Settings", "pictures") opens a page (and tab).
 SETTING_LINKS = "setting_links"
 
 

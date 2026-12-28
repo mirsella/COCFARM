@@ -65,7 +65,11 @@ class BuilderBaseMixin:
             return False
         # The first visit of a run is for what piled up before it.
         due = final or self._cart_due is None or self._since_cart >= self._cart_due
-        if "elixir" in self.full_storages("builder"):
+        mobile = getattr(self.game, "mobile", None)
+        if mobile:
+            before = mobile.before_collection()
+        full = self.full_storages("builder", loot=before.balance) if mobile else self.full_storages("builder")
+        if "elixir" in full:
             # Nowhere for it to go: left for when the storage has room (still due).
             log.info("Elixir cart: left for later (the elixir storage is full)")
             return False
@@ -74,6 +78,8 @@ class BuilderBaseMixin:
         if cart is None:
             log.warning("Elixir cart: visit not confirmed; still due next round")
             return False
+        if mobile and cart:
+            mobile.transfer("Elixir cart", before, self.read_resources(), builder=True)
         if not due and not cart:
             return False
         self._since_cart = 0
@@ -125,6 +131,7 @@ class BuilderBaseMixin:
         self.checkpoint()
         # The Clock Tower and the elixir cart, both on the first base, where the boat
         # lands and a battle ends ("Village jobs in a new order": either first).
+        builder.back_to_first_base(self.game)
         carted: list[bool] = []
         for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
                                self.game.uses("chore_order")):
@@ -275,10 +282,15 @@ class BuilderBaseMixin:
         waited = None if self._bb_collected_at is None else self.game.clock() - self._bb_collected_at
         if waited is None or waited >= bcfg.collect_minutes * 60:
             # A full storage's collectors can't be emptied (tapping them selects them instead).
-            full = self.full_storages("builder")
+            mobile = getattr(self.game, "mobile", None)
+            if mobile:
+                before = mobile.before_collection()
+            full = self.full_storages("builder", loot=before.balance) if mobile else self.full_storages("builder")
             kinds = tuple(k for k in ("gold", "elixir", "gems") if k not in full)
             if {"gold", "elixir"} & set(kinds):
-                builder.collect_resources(self.game, kinds=kinds)
+                builder.collect_resources(self.game, kinds=kinds, restore=False)
+                if mobile:
+                    mobile.transfer("Builder collectors", before, self.read_resources(), builder=True)
             else:
                 log.info("Builder storages full: not collecting")
             self._bb_collected_at = self.game.clock()
@@ -289,7 +301,11 @@ class BuilderBaseMixin:
         """The builder base battle itself, and what it gained. ``walls``, ``cart``: this round's
         walls upgraded and whether the elixir cart was emptied, for the window. True."""
         self.game.ledger.begin("builder", "battle")
-        touch = getattr(self.game.device, "player_touch", None)
+        device = getattr(self.game, "device", None)
+        mobile = getattr(self.game, "mobile", None)
+        if mobile:
+            player = mobile.current_player()
+        touch = getattr(device, "player_touch", None)
         before = self.read_resources()
         started = self.game.clock()
         self.status("Attacking (builder base)")
@@ -297,6 +313,8 @@ class BuilderBaseMixin:
             bcfg = builder.without_hero(bcfg)
         # (A Clan Games challenge's note: caught right after Return Home, and read once home.)
         self.game.note_wanted, self.game.games_note = bool(self.config.clan_games.enabled and self._games_going), None
+        if mobile:
+            mobile.builder(bcfg, self.game.note_wanted)
         with screens.battling(self.game):
             result = builder.attack(self.game, bcfg,
                                     on_stage=lambda n: self.status(f"Attacking (builder base): base {n}"),
@@ -307,6 +325,7 @@ class BuilderBaseMixin:
         self._since_cart += 1
         self._builder_attacks += 1
         self.attacks += 1
+        self._bb_attacks += 1
         self.attacks_today += 1
         self._since_break += 1
         log.info("Builder attack #%d done (%d stage(s))", self.attacks, result.stages)
@@ -317,10 +336,19 @@ class BuilderBaseMixin:
         if before and after:
             gained = Loot(after.gold - before.gold, after.elixir - before.elixir, 0)
             log.info("Builder gained gold %s, elixir %s", f"{gained.gold:+,}", f"{gained.elixir:+,}")
+        interrupted = getattr(device, "player_touch", None) != touch
+        if mobile:
+            if player != mobile.current_player():
+                log.warning("Builder balance excluded: the player changed during combat")
+                gained = None
+            mobile.builder_done(result, interrupted or gained is None)
         if self._on_builder:
             self._on_builder({
+                "stars": getattr(result, "stars", None), "damage": getattr(result, "damage", None),
+                "strategy": mobile.stages if mobile else [],
+                "player": player if mobile else None,
                 "stages": result.stages, "seconds": seconds, "gained": gained, "screen": result.screen,
-                "interrupted": getattr(self.game.device, "player_touch", None) != touch,
+                "interrupted": interrupted,
                 "walls": walls, "cart": cart,
                 "cart_in": (self._cart_due - self._since_cart) if bcfg.collect_cart and self._cart_due else None,
             })

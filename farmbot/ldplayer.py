@@ -44,7 +44,7 @@ Runner = Callable[[list[str]], str]
 def _run(cmd: list[str]) -> str:
     try:
         result = subprocess.run(cmd, capture_output=True, timeout=60, check=False, creationflags=NO_WINDOW)
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:  # (not there, or Windows won't start it for us)
         raise DeviceError(f"ldconsole failed: {exc}") from exc
     # ldconsole prints in the system code page (Chinese builds use GBK).
     try:
@@ -159,7 +159,8 @@ def pick_install(cfg: DeviceConfig, installs: list[Install]) -> Install | None:
 def parse_list2(text: str) -> list[Instance]:
     instances = []
     for line in text.splitlines():
-        parts = line.strip().split(",")
+        first, _, rest = line.strip().partition(",")
+        parts = [first, *rest.rsplit(",", 8)]  # (the instance's name can have a comma of its own)
         if len(parts) < 10 or not parts[0].isdigit():
             continue
         try:
@@ -273,9 +274,18 @@ def _write(install: Install, inst: Instance, changes: dict[str, object], run: Ru
     keys = {name: want for name, want in changes.items() if not name.startswith("--")}
     if keys:  # after modify, which rewrites the same file
         path = install.config_file(inst.index)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        data.update(keys)
-        path.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.update(keys)
+            # (Whole or not at all: LDPlayer doesn't start an instance whose settings are cut short.)
+            temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            try:
+                temp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+                os.replace(temp, path)
+            finally:
+                temp.unlink(missing_ok=True)
+        except (OSError, ValueError) as exc:
+            raise DeviceError(f"{install.name}'s settings couldn't be changed: {exc}") from exc
 
 
 def _quit(install: Install, inst: Instance, run: Runner, sleep: Callable[[float], None]) -> bool:
@@ -614,7 +624,7 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
     installs = find()
     install = pick_install(cfg, installs)
     if install is None:
-        raise DeviceError("LDPlayer was not found. Install LDPlayer 9 or newer, or pick another emulator in Advanced → Emulator.")
+        raise DeviceError("LDPlayer was not found. Install LDPlayer 9 or newer, or pick another emulator in Settings → Emulator.")
     found = instances(install, run)
     inst = next((i for i in found if i.index == cfg.ldplayer_index), None)
     if inst is None:
@@ -654,7 +664,7 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
         inst.running = False
     if not inst.running:
         if not cfg.launch_emulator:
-            raise DeviceError(f"{install.name} is not running. Start it, or turn on 'Open the emulator automatically' in Advanced → Emulator.")
+            raise DeviceError(f"{install.name} is not running. Start it, or turn on 'Open the emulator automatically' in Settings → Emulator.")
         log.info("Starting %s (instance %d)", install.name, inst.index + 1)
         run([str(install.console), "launch", "--index", str(inst.index)])
     launched = clock()
@@ -672,7 +682,7 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
                     # LDPlayer's first instance, and wins: playing on would
                     # quietly farm in the wrong emulator.
                     raise WrongEmulator(f"{inst.serial} reached BlueStacks instead of {install.name}: both use "
-                                        f"port {5555 + 2 * inst.index}. Close BlueStacks, or pick BlueStacks in Advanced → Emulator.")
+                                        f"port {5555 + 2 * inst.index}. Close BlueStacks, or pick BlueStacks in Settings → Emulator.")
                 switch_off_ad_apps(device, AD_PACKAGES, install.name)
                 start_ad_watch(installs)
                 log.info("Connected to %s at %s", install.name, inst.serial)

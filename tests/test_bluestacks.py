@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -43,6 +44,20 @@ def scoped_player(monkeypatch, tmp_path):
     monkeypatch.setattr(bluestacks, "_owned_players", {})
     monkeypatch.setattr(bluestacks, "find_install", lambda: install)
     return install, inst
+
+
+def test_a_windows_tool_that_hangs_is_given_up_on(monkeypatch):
+    # tasklist and taskkill had no time limit: one that never answered stopped the farm for good.
+    def hangs(cmd, **kwargs):
+        raise bluestacks.subprocess.TimeoutExpired(cmd, kwargs["timeout"])  # (no timeout given: a KeyError)
+
+    monkeypatch.setattr(bluestacks.sys, "platform", "win32")
+    monkeypatch.setattr(bluestacks, "_owned_players", {})
+    monkeypatch.setattr(bluestacks.subprocess, "run", hangs)
+    with pytest.raises(bluestacks.DeviceError, match="tasklist didn't answer"):
+        bluestacks.is_running()
+    with pytest.raises(bluestacks.DeviceError, match="taskkill didn't answer"):
+        bluestacks.stop_player(sleep=lambda s: None)
 
 
 def test_scoped_close_uses_the_launched_player_when_command_lines_are_hidden(monkeypatch, scoped_player):
@@ -97,6 +112,7 @@ def make_install(tmp_path, conf=CONF):
     data_dir.mkdir()
     (data_dir / "bluestacks.conf").write_text(conf)
     (install_dir / "HD-Adb.exe").write_text("")
+    (install_dir / "HD-Player.exe").write_text("")
     return install_dir, data_dir
 
 
@@ -108,6 +124,35 @@ def test_find_install_from_registry(tmp_path):
     assert found.instance("").name == "Pie64"
     assert found.instance("nope") is None
     assert bluestacks.find_install(registry=lambda key: None, defaults=()) is None
+
+
+def test_bluestacks_removed_with_its_data_left_behind_isnt_found(tmp_path):
+    install_dir, data_dir = make_install(tmp_path)
+    (install_dir / "HD-Player.exe").unlink()  # (its uninstaller leaves the data folder)
+    assert bluestacks.find_install(registry=lambda key: None, defaults=((install_dir, data_dir),)) is None
+
+
+def test_settings_windows_wont_let_it_write_are_a_device_error(tmp_path, monkeypatch):
+    install = bluestacks.find_install(registry=lambda key: None, defaults=(make_install(tmp_path),))
+    monkeypatch.setattr(Path, "write_bytes", _refused)
+    with pytest.raises(DeviceError, match="settings couldn't be changed"):
+        bluestacks.apply_settings(install, install.instances[0], {"dpi": 240}, sleep=lambda _: None,
+                                  running=lambda: False)
+
+
+def test_a_player_windows_wont_start_is_a_device_error(tmp_path, monkeypatch):
+    install = bluestacks.find_install(registry=lambda key: None, defaults=(make_install(tmp_path),))
+
+    def popen(*args, **kwargs):
+        raise OSError(22, "The requested operation requires elevation", None, 740)
+
+    monkeypatch.setattr(bluestacks.subprocess, "Popen", popen)
+    with pytest.raises(DeviceError, match="couldn't be started"):
+        bluestacks.launch(install, install.instances[0])
+
+
+def _refused(*args, **kwargs):
+    raise PermissionError(13, "Permission denied")
 
 
 class FakeAdb:
@@ -303,6 +348,37 @@ def test_ldplayer_instances_and_needed_setup(tmp_path):
                   "propertySettings.phoneManufacturer": "OnePlus"})
     right = ldplayer.Instance(0, "LDPlayer", False, 860, 672, 240)
     assert ldplayer.setup_needed(right, after, DeviceConfig()) == {}
+
+
+def test_an_ldplayer_instance_with_a_comma_in_its_name():
+    from farmbot import ldplayer
+
+    found = ldplayer.parse_list2("0,LDPlayer,0,0,0,-1,-1,860,672,240\n1,Max, farm 2,1,2,1,99,98,1280,720,320\n")
+    assert [(i.index, i.title, i.running, i.width, i.height, i.dpi) for i in found] == [
+        (0, "LDPlayer", False, 860, 672, 240), (1, "Max, farm 2", True, 1280, 720, 320)]
+
+
+def test_ldplayer_settings_that_cant_be_written_are_a_device_error(tmp_path):
+    from farmbot import ldplayer
+
+    install = ldplayer.Install(tmp_path, 9)  # (its settings file isn't there)
+    with pytest.raises(DeviceError, match="LDPlayer 9's settings couldn't be changed"):
+        ldplayer.set_up(install, ldplayer.Instance(0, "LDPlayer", False, 860, 672, 240), {"basicSettings.adbDebug": 1},
+                        run=lambda cmd: "", sleep=lambda s: None)
+
+
+@pytest.mark.parametrize("name", ["ldplayer", "mumu"])
+def test_a_console_windows_wont_start_is_a_device_error(name, monkeypatch):
+    import importlib
+
+    module = importlib.import_module(f"farmbot.{name}")
+
+    def run(*args, **kwargs):
+        raise OSError(22, "The requested operation requires elevation", None, 740)
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    with pytest.raises(DeviceError, match="WinError 740"):
+        module._run(["console.exe", "list2"])
 
 
 def test_ldplayer_refuses_to_play_on_bluestacks_holding_its_port(tmp_path):

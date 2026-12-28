@@ -92,7 +92,7 @@ def usable(plan: Plan, unlocked: set[str]) -> Plan | None:
 
 def choose(district: str, unlocked: set[str], history: dict | None = None) -> Plan | None:
     """The army for a district: of the ones the unlocked units allow, the
-    one that did the most damage there (by the account's history), an army
+    one that did best there (by the account's history), an army
     not tried yet counting by its place in the district's list."""
     order = DISTRICT_PLANS.get(district, tuple(PLANS))
     done = (history or {}).get(district, {})
@@ -110,18 +110,33 @@ def choose(district: str, unlocked: set[str], history: dict | None = None) -> Pl
 
 # --- the account's raid history ---------------------------------------------
 
+RESULTS = "share_of_left"  # the file's part that's read: up to 1.15 it kept the points gained, which don't compare
+
+
 def load_history(path: Path | None) -> dict:
+    """The account's results: district -> army -> its last raids there."""
     if path is None:
         return {}
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        results = data.get(RESULTS) if isinstance(data, dict) else None
+        return results if isinstance(results, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
+def share_of_left(before: int, after: int) -> int | None:
+    """How much of what still stood a raid destroyed, in %: finishing a
+    district from 85% is all there was to do (100), not 15. None with
+    nothing left to destroy."""
+    if before >= 100:
+        return None
+    return round(100 * max(after - before, 0) / (100 - before))
+
+
 def note_result(path: Path | None, district: str, plan: str, gained: int) -> None:
-    """Keeps the damage an army did on a district (its last 5 raids there)."""
+    """Keeps how well an army did on a district (:func:`share_of_left`; its
+    last 5 raids there)."""
     if path is None:
         return
     history = load_history(path)
@@ -129,7 +144,7 @@ def note_result(path: Path | None, district: str, plan: str, gained: int) -> Non
     gains.append(int(gained))
     del gains[:-5]
     try:
-        Path(path).write_text(json.dumps(history, indent=1), encoding="utf-8")
+        Path(path).write_text(json.dumps({RESULTS: history}, indent=1), encoding="utf-8")
     except OSError as e:
         log.warning("Clan Capital: couldn't keep the raid result (%s)", e)
 

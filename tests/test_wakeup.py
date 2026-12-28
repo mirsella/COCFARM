@@ -271,6 +271,50 @@ def test_pause_when_idle_farms_on_while_a_builder_is_free(tmp_path, monkeypatch)
     assert not bot._leave_for_upgrades() and stopped == [] and rests == []
 
 
+def _free_lab_bot(tmp_path, monkeypatch, full):
+    """GitHub issue 64: every builder busy, the laboratory free with nothing it can start, though the
+    list read this morning still names a troop. ``full``: the storages full (changed by the test)."""
+    now = datetime(2026, 11, 12, 12)
+    bot, stopped, rests = _bot(tmp_path, [], now)
+    bot.config.upgrade.wake_up, bot.config.upgrade.pause_when_idle = False, True
+    t = now.timestamp()
+    bot.village = _busy_village(t + 3600, t - 7200, t - 60)
+    _reads(bot, monkeypatch, lambda: None)
+    upgradable.save(upgradable.path_for(tmp_path / "village.json"), "research", bot.village, {"Archer"},
+                    "2026-11-12")
+    bot.full_storages = lambda village="home", loot=None: set(full)
+
+    def round_(started=0, **found):
+        bot._upgrade_report = ({"builders_left": 0, "lab_free": 1, "lab_nothing": True, **found}, started)
+        return bot._leave_for_upgrades()
+
+    return bot, rests, round_
+
+
+def test_a_free_laboratory_with_nothing_to_start_doesnt_hold_the_game_open(tmp_path, monkeypatch):
+    full = {"gold", "elixir", "dark"}
+    bot, rests, round_ = _free_lab_bot(tmp_path, monkeypatch, full)
+    assert not round_() and rests == []  # (one look could be wrong: seen twice)
+    assert round_() and rests == [3660.0]
+    full.clear()  # the next building took the elixir: still nothing left for the laboratory
+    assert round_() and len(rests) == 2
+    bot.village.buildings[townhall.LABORATORY] = (13, 1)  # it went up: there's more to research
+    assert not round_() and len(rests) == 2
+
+
+def test_a_free_laboratory_short_of_loot_farms_on(tmp_path, monkeypatch):
+    full = {"gold", "elixir"}  # (dark elixir pays for research too)
+    bot, rests, round_ = _free_lab_bot(tmp_path, monkeypatch, full)
+    assert not round_() and not round_() and rests == []
+    bot.locked = lambda: {"dark": "dark elixir comes at Town Hall 7"}
+    assert not round_() and round_() and rests == [3660.0]
+
+
+def test_a_laboratory_that_couldnt_be_looked_through_farms_on(tmp_path, monkeypatch):
+    bot, rests, round_ = _free_lab_bot(tmp_path, monkeypatch, {"gold", "elixir", "dark"})
+    assert not round_() and not round_(lab_nothing=False) and not round_() and rests == []  # not twice in a row
+
+
 def test_pause_when_idle_round_trips_through_the_file(tmp_path):
     from farmbot.config import load_config
 

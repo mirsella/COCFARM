@@ -561,3 +561,189 @@ Nothing. `bot.py` keeps importing the names that moved.
 - **`gui.py`'s `setLevel(INFO)`** (its second logging setup) stays. It is behaviour: with `--verbose`, the window still cuts logging back to INFO when it opens. Removing it would change what the log panel and the daily log show, so that's the user's call.
 - **The rest of `bot.py`** (the game and recovery, village chores, upgrades, the round): these read the module constants tests patch, so they move only with those tests updated to patch the new home.
 - **Other files over 500 lines** (section "Files over 500 lines"): unchanged.
+
+## Second round, item 1: `gui.py` split (2026-12-24, from `25fbdac`)
+
+### What changed
+- **`gui.py`: 13,584 → 4,515 lines.** 151 of its 187 top-level names and 252 of `FarmbotWindow`'s 414 members moved, as written, into the new package `farmbot/guiparts/`:
+  - widgets: `looks` (colours, pills, small pictures), `bindings`, `pages`, `cards`, `pickers`, `side_bar`, `log_panel`, `canvas` (crop and black-out), `dialogs`;
+  - pages, as mixins `FarmbotWindow` inherits: `making` (pages built in pieces), `controls`, `dashboard`, `status`, `history`, `home_village`, `wars_raids`, `builder_base`, `how_it_plays`, `pictures`, `settings_page`, `browser`, `updates`, `checks`, `form_state`.
+- **`packaging/locales.py`** reads `gui.py` and `guiparts/*.py` as one area, so every text keeps its `gui.…` key, and it keeps `en.json`'s order. The order matters: it settles ties between texts of the same shape in `i18n.Catalog`. `en.json` comes out byte for byte the same.
+- `gui.py` keeps all its old imports, used there or not: `farmbot.gui.QLabel`, `farmbot.gui.instances` and the like are used by tests and tools.
+
+### How the split was kept safe
+- **What tests replace on `farmbot.gui` itself** is `notice`, `Confirm`, `ReviewDialog` and `HAND_OFF_POLL`. Everything that reads one (or `undo_notice`, which calls `notice`) stayed in `gui.py`. Other patches change attributes of shared classes and modules, which reach moved code too. `tests/test_gui_parts.py` fails if a part ever reads one of those names, or if `farmbot.gui` lacks a name a part defines.
+- The mixins come before `FluentWindow`. The methods that override Qt's or the library's (`__init__`, `eventFilter`, `resizeEvent`, `showEvent`, `switchTo`, `closeEvent`) stayed in `FarmbotWindow`.
+- Each part logs through `logging.getLogger("farmbot.gui")`. No part imports `farmbot.gui` except for type hints.
+
+### How it was checked
+- By script: every top-level name and window member is AST-identical and exists exactly once; every old line, comments included, is still there; every global a moved function reads is the same object `farmbot.gui` has; no name is gone from `farmbot.gui` or `FarmbotWindow`; CRLF on disk.
+- Offscreen, at `d265f13`: the window tests (`-m gui`), 262 passed; the rest, 3412 passed, 333 skipped (nearly all the opt-in detection baseline: no detection code changed) and 5 failed, all known before: `test_every_language_file_matches_english`, `test_the_list_holds_every_opencv_name_the_code_uses`, and 3 in `test_web.py` about other devices, which a VPN blocks.
+- Not checked: the real window on screen, and a built exe.
+
+### What's risky
+- Setting a moved name on `farmbot.gui` (a constant, a helper) no longer reaches the moved code: patch it in its `guiparts` module, or on the class.
+- A change on another branch to a moved method lands in its old place in `gui.py` and must be carried over by hand.
+- **Android:** `bot-excludes.txt` in the Android repo needs the line `guiparts/**` at its next sync. It already lacks other Qt modules made since (`fluent.py`, `look.py`, `motion.py`, `slide.py`, `skeleton.py`, `gui_lang.py`, `history_view.py`).
+
+### Left in `gui.py`, and why
+- **They read a replaced name, most of them throughout:** the Farms page (`AccountsPanel`, `FarmRow`, `SpareRow`, `FarmsPage`), farms and accounts, modes, attack setups and the army, `start`, `_run_bot`, `_poll`. Moving them needs the tests to patch the new home first.
+- **The theme** (`_setting_theme`, `_sync_accent`, `_apply_theme`): one global written and read together.
+- **The AI cards:** being changed on another branch.
+
+## Second round, item 2: more of `bot.py` (2026-12-24, from `678e1a3`)
+
+### What changed
+- **`bot.py`: 3,350 → 1,473 lines.** 105 more members of `Bot` and 38 module names moved, as written, into `farmbot/botparts/`: `village` (chores, storages, village data), `upgrades` (and the rest until the next one), `accounts` (telling, switching), `recovery` (the view, the display, another device, the maintenance break), `rests`, `reports`. `farmbot.bot` keeps every name.
+
+### How it was checked
+- As for `gui.py`: members and names AST-identical and there once, every line kept, every global read the same object `farmbot.bot` has, no method defined in two parts.
+- What tests replace on `farmbot.bot` itself is `ERROR_SCREENS_KEPT`, `STARTUP_TIMEOUT`, `view_shift` and `off_centre`: what reads them stayed. `tests/test_bot_parts.py` fails if a part ever reads one. `BLOCKED_WAIT`, `IDLE_LOOK` and the other constants that waited here are only read by tests, never replaced.
+- Full suite at `9696cdc`: 3,699 passed, 333 skipped (nearly all the opt-in detection baseline), 6 failed, all known: the 5 listed under item 1 and `test_splash_ask` under load, which passes alone.
+
+### What's risky
+- **An error's trail in the log** ("at bot.py:1460 run") names the file the code is in now ("accounts.py:…"). `village.py`, `clan.py` and `clan_games.py` are also names in `tasks/`: the method's name tells them apart.
+- Setting a moved constant on `farmbot.bot` no longer reaches the moved code: patch it in its part.
+
+### Left in `bot.py`, and why
+- **They read a replaced name:** `ensure_game_running`, `_wait_for_android`, `_remove_home_obstacles`, `_save_error_screen`.
+- **They need the exceptions defined here** (a traceback names an exception by its module, so these stay): `_claim`, `_extra`, `_army` and the rounds.
+- **The round itself:** `__init__`, `cycle`, `run`, `_rounds`, the dark elixir run's judgement and the AI suggestions (`test_ai` reads this file's source for them).
+
+## Second round, item 3: `tasks/attack.py` split (2026-12-24, from `359860e`)
+
+### What changed
+- **`attack.py`: 3,754 → 2,238 lines.** 149 of its 245 names moved, as written, into the new package `farmbot/attackparts/`: `opening` (into the battle, what's known of the base), `points` (where troops go down), `spells` (where and when they land), `pace`, `heroes`, `bar` (the troop bar), `ending`. It's the half that works things out; the half that acts stayed. `farmbot.tasks.attack` keeps every name.
+
+### How it was checked
+- **41 names are replaced on `farmbot.tasks.attack`** by tests and live test scripts (`tests/test_attack_parts.py` lists them, and fails if a part reads one). What reads one stayed, and so did what needs something that stayed. Default arguments count as reads.
+- Names AST-identical and there once, every line kept, every global read the same object, the same defaults, and 120 of 122 functions the same bytecode. The other two (`_bar_strip`, `bar_scrolled`) import `cv2` themselves: Python 3.11 writes `cv2.x()` differently when the module imports it at the top too, and does the same thing.
+- Full suite on the code of the last move: 3,740 passed, 333 skipped (nearly all the opt-in detection baseline), 6 failed, the same known ones as in item 2.
+
+### What's risky
+- As for `bot.py`: an error's trail in the log names the file the code is in now, and setting a moved constant on `farmbot.tasks.attack` (`HEAL_GAP`, `RAGE_FIRST`, `DARK_NO_LOOT`...) no longer reaches the moved code.
+
+### Left in `attack.py`, and why
+- **They read a replaced name, or need what does:** the drops (`deploy_edges`, `deploy_card`, `hold_out`, `place_single(s)`), the casts, the Warden's mode, reviving, the reward cards, the result's wait, `attack`, `finish_battle`. Moving these needs the tests, and the live scripts, to replace them in their new home first.
+- `ResultNotFound` (a traceback names an exception by its module), and the constants only the code above reads.
+
+## Second round, item 4: `tasks/builder.py` split (2026-12-24, from `04a2ccb`)
+
+### What changed
+- **`builder.py`: 1,768 → 972 lines.** 120 of its 181 names moved, as written, into the new package `farmbot/builderparts/`: `timings` (the waits), `view` (the builder base told, its map dragged), `collecting` (bubbles, red tags, the cart's tag), `walls`, `cards` (the battle's troop bar), `heroes`, `battle` (the opponent found, the stages, the ending). `farmbot.tasks.builder` keeps every name.
+
+### How it was checked
+- **35 names are replaced on `farmbot.tasks.builder`** (`tests/test_builder_parts.py` lists them, and fails if a part reads one). What reads one stayed, and so did what needs something that stayed.
+- Names AST-identical and there once, every line kept, every global read the same object, the same defaults and bytecode.
+- The tests naming the builder base or `Bot` (without the window's and the web's): 1,896 passed, 5 skipped, 1 known failure (`test_every_language_file_matches_english`). The full suite: see item 5.
+
+### What's risky
+- As for `attack.py`: an error's trail in the log names the file the code is in now, and setting a moved constant on `farmbot.tasks.builder` no longer reaches the moved code.
+
+### Left in `builder.py`, and why
+- **They read a replaced name, or need what does:** the boat both ways, the view put back, `Memory`, `collect_resources`, the elixir cart and the Clock Tower, `upgrade_walls`, the battle itself (`start_battle`, `deploy_stage`, `_finish`, `attack`).
+- `BuilderError` and `DeploymentCountError` (a traceback names an exception by its module), and what raises them.
+
+## Second round, item 5: `tasks/village.py` split (2026-12-24, after item 4)
+
+### What changed
+- **`village.py`: 1,675 → 695 lines.** 151 of its 186 names moved, as written, into the new package `farmbot/villageparts/`: `timings` (the waits), `popups` (the chest room told, a lost connection, ads, a battle left, windows closed), `rewards` (the reward cards found), `collecting` (collectors, the loot cart, where the Clan Castle is), `walls` (found, their price read, more selected), `obstacles` (found on the map, their panel read). `farmbot.tasks.village` keeps every name.
+
+### How it was checked
+- **31 names are replaced on `farmbot.tasks.village`** (`tests/test_village_parts.py` lists them, and fails if a part reads one).
+- As for `builder.py`: AST, lines, global reads, defaults and bytecode the same; no name gone.
+- Full suite, both splits in: 3,771 passed, 333 skipped (nearly all the opt-in detection baseline), 6 failed, the same known ones as in item 2 (`test_splash_ask` passes alone).
+- Not checked: a live round, and a built exe.
+
+### What's risky
+- As for `builder.py`. Obstacle, wall and collector thresholds are now read in their part: replace them there.
+
+### Left in `village.py`, and why
+- **They read a replaced name, or need what does:** `clear_popups`, `open_event_chests`, `pick_reward`, `upgrade_walls` and its buying, `remove_home_obstacle`, `clear_gravestones`, `collect_treasury`.
+- `OtherDevice` (a traceback names an exception by its module), and `_keep_screen` with the folders it writes to (tests move those).
+
+## Second round, item 6: `tasks/clan_games.py` split (2026-12-24, from `943f8d7`)
+
+### What changed
+- **`clan_games.py`: 1,469 → 659 lines.** 110 of its 150 names moved, as written, into the new package `farmbot/clangamesparts/`: `timings`, `when` (the games' days), `telling` (a challenge's kind and worth from its words), `memory` (`Tile`, `Visit`, `Memory`), `units`, `board` (opened, scrolled, its tiles found), `reading`, `rewards`. `farmbot.tasks.clan_games` keeps every name.
+
+### How it was checked
+- **25 names are replaced on `farmbot.tasks.clan_games`** (`tests/test_clan_games_parts.py` lists them, and fails if a part reads one).
+- Names AST-identical and there once, every line kept, every global read the same object, the same defaults, and 67 of 68 functions the same bytecode. The other, `play`, calls `_scroll.update()`: Python 3.11 writes that differently for a name the module imports, and does the same thing.
+- The Clan Games' tests, `test_flow`, `test_bot_parts` and the engine import guard pass. The full suite: see item 7.
+
+### What's risky
+- As for the other splits: an error's trail names the file the code is in now, and a moved constant must be replaced in its part.
+
+### Left in `clan_games.py`, and why
+- **They read a replaced name, or need what does:** `play` and what it runs, `read_board`, a challenge's window read, started or trashed (`read_popup`, `tell`, `start`), the score and the note, `collect_rewards`.
+- `stuck_after`, `goal_of`, `_at_goal`, `_over`, `cant_do`: small, and only the playing uses them.
+
+## Second round, item 7: `config.py` split in part (2026-12-24, after item 6)
+
+### What changed
+- **`config.py`: 1,708 → 1,343 lines.** 79 of its 116 names moved, as written, into the new package `farmbot/configparts/`: `choices` (what a setting may be, the form of addresses), `minimums` (the search minimums by Town Hall or storages), `older` (settings removed or carried over from older versions), `tomltext` (TOML written, a file edited line by line, its daily copies). `farmbot.config` keeps every name.
+
+### How it was checked
+- No test or script replaces a name on `farmbot.config`, so there's no list to guard.
+- As for the other splits: AST, lines, global reads, defaults and bytecode the same; no name gone.
+- **Old and new code compared byte for byte** in a temporary folder: every dataclass (module, field order, types, defaults, resolved hints) and every constant; then 86 settings texts (the example, the starting profile, the defaults, those written in the tests, one for each older setting carried over), each as it is and with CRLF and a byte-order mark. 134 loaded, 38 were refused with the same message; each loaded one was dumped, saved new, saved over itself and saved with changes, its daily copy included. No difference.
+- Full suite, both splits in: 3,792 passed, 333 skipped (nearly all the opt-in detection baseline), 6 failed, the same known ones as in item 2 (`test_splash_ask` passes alone).
+
+### What's risky
+- Setting a moved constant on `farmbot.config` no longer reaches the moved code: replace it in its part.
+
+### Left in `config.py`, and why
+- **Every dataclass:** `sharing.py` and `snapshots.py` look their types up by name in the module that defines them (`typing.get_type_hints`), and their comments document each setting. They are most of what's left.
+- **Loading and saving** (`load_config`, `save_config`, `dump_config`, `_merge`, `_updated_toml`), the core of the file; `_count_font`, which reads `BarConfig`.
+- `ensure_config` and `PROFILE` (found from this file's own folder), and `clean_army` (its import is relative to `farmbot`): moved as written, they'd break.
+
+## Second round, item 8: `build_list.py` split (2026-12-24, from `3af298b`)
+
+### What changed
+- **`build_list.py`: 1,294 → 817 lines.** 95 of its 155 names moved, as written, into the new package `farmbot/buildlistparts/`: `layout`, `looks`, `reading`, `counters`, `windows`. They read a screenshot; none of them buys. `farmbot.tasks.build_list` keeps every name.
+
+### How it was checked
+- AST, lines, global reads, defaults and bytecode the same; no name gone. Each part imports alone.
+- `tests/test_build_list_parts.py` lists the 9 names replaced on the module and fails if a part reads one.
+- The tests that use the list: 645 passed.
+
+### What's risky
+- Setting a moved constant on `build_list` no longer reaches the moved code: replace it in its part. The log's error trails name the new files.
+
+### Left in `build_list.py`, and why
+- **All that scrolls, filters, picks a row, taps or buys** (`set_filter`, `rows`, `first_affordable`, `dearest_affordable`, `upgrade_row`, `place`, `close_windows` and what they use): it spends loot, and most of it reads a replaced name.
+
+## Second round, item 9: `upgrade.py` split in part (2026-12-24, after item 8)
+
+### What changed
+- **`upgrade.py`: 963 → 806 lines.** 21 of its 55 names moved, as written, into the new package `farmbot/upgradeparts/`: `order` (which kinds, in what order), `builders` (how many builders a round may use), `kept` (rows passed over, picks not found, the sort that was quicker). `farmbot.tasks.upgrade` keeps every name.
+
+### How it was checked
+- AST, lines, global reads, defaults and bytecode the same; no name gone. Each part imports alone.
+- `tests/test_upgrade_parts.py` lists the 34 names replaced on the module and fails if a part reads one.
+- The tests that touch upgrades: 939 passed.
+
+### What's risky
+- Setting a moved constant (`PASS_OVER_FOR`, `PICKED_NONE_FOR`) on `upgrade` no longer reaches the moved code: replace it in its part.
+
+### Left in `upgrade.py`, and why
+- **All that opens the list, picks and buys**, for both villages: it spends loot, and nearly all of it reads a replaced name.
+
+## Second round, item 10: `game.py` split in part (2026-12-24, after item 9)
+
+### What changed
+- **`game.py`: 1,362 → 894 lines.** 28 of its 66 names moved, as written, into the new package `farmbot/gameparts/`: `names` (class `T`, the pictures' names), `scale` (the screen's size and the UI's scale), `views` (how far the view slid or zoomed between two screenshots). `farmbot.game` keeps every name.
+
+### How it was checked
+- AST, lines, global reads, defaults and bytecode the same; no name gone. Each part imports alone.
+- Only `Game` itself is replaced on the module (by a test), and it stays, so there's no list to guard.
+- Full suite, items 8 to 10 in: 3,813 passed, 333 skipped (nearly all the opt-in detection baseline), 6 failed, the same known ones as in item 2 (`test_splash_ask` passes alone).
+
+### What's risky
+- Setting a moved constant (`UI_SCALES`, `VIEW_NEAR`...) on `farmbot.game` no longer reaches the moved code: replace it in its part.
+- The Android app copies `farmbot/`: its next copy needs the new folders too.
+
+### Left in `game.py`, and why
+- **`Game`, whole**, with the constants only it reads, and its exceptions (`Stopped`, `TakenOver`, `GameNotInFront`).
+- `find_pool`, which sets a global of the module.

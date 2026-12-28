@@ -18,8 +18,9 @@ still fits; then the siege machine and spells picked. With no main troops
 picked, it gives the preset army of the requester's Clan Castle level,
 read from the room the request's bubble shows (see farmbot/castle.py). It never
 donates while the window is set to pay with gems. Every tap is checked to
-have given a unit (the window's counters change); one that didn't means
-the request filled up from others' donations, and it's left at once.
+have given a unit (the window's counters change). One that didn't, twice,
+means the request filled up from others' donations, and it's left; if the
+card went grey instead, only part of the room went: what still fits is given.
 """
 
 from __future__ import annotations
@@ -49,6 +50,21 @@ TROOP_ROWS = ((268, 382), (386, 500))
 SPELL_ROWS = ((553, 667),)
 PANEL_X = (455, 1125)
 GAP_BGR = np.array([205, 210, 210])  # the light grey between cards
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where a donate window's cards are, with its title at ``title_y``: the
+    clan chat's (:data:`CHAT`) and the war map's (``war_donate.WAR``) show the
+    same cards in other places."""
+
+    title_y: int
+    troop_rows: tuple[tuple[int, int], ...]
+    panel_x: tuple[int, int]
+    gap: tuple[int, int, int]  # BGR of the light grey between cards
+    counters: tuple[tuple[int, int, int, int], ...]  # what changes when a tap gives a unit (x, y, w, h)
+
+
 GAP_RUN = 3  # px: a gap is at least this wide (about 5); a thinner run is a card's own light grey (a greyed-out one has plenty)
 CARD_W = (78, 92)
 ART = (0.05, 0.5, 0.06, 0.94)  # the card's picture: top, bottom, left, right shares (no level, no price)
@@ -142,18 +158,19 @@ class Offset(int):
         return made
 
 
-def _panel_x(dy: int) -> tuple[int, int]:
+def _panel_x(dy: int, win: Layout) -> tuple[int, int]:
     """The cards' panel, left to right, for the window at ``dy`` (an Offset)."""
     dx = getattr(dy, "dx", 0)
-    return PANEL_X[0] + dx, PANEL_X[1] + dx
+    return win.panel_x[0] + dx, win.panel_x[1] + dx
 
 
-def _columns(screen: np.ndarray, y0: int, y1: int, dy: int = 0) -> list[tuple[int, int]]:
+def _columns(screen: np.ndarray, y0: int, y1: int, win: Layout | None = None, dy: int = 0) -> list[tuple[int, int]]:
     """Left and right edge of each whole card in a row, from the gaps between them."""
-    x0, x1 = _panel_x(dy)
+    win = win or CHAT
+    x0, x1 = _panel_x(dy, win)
     x0, x1 = max(0, x0), min(screen.shape[1], x1)
     band = screen[y0 + 7:y1 - 7, x0:x1].astype(np.int16)
-    gap = list((np.abs(band - GAP_BGR).max(axis=2) < 14).mean(axis=0) > 0.5)
+    gap = list((np.abs(band - np.array(win.gap)).max(axis=2) < 14).mean(axis=0) > 0.5)
     # A greyed-out card's picture can have a stripe as light as the gap:
     # not a gap unless it's as wide as one (or the card is split and lost).
     i = 0
@@ -179,13 +196,13 @@ def _columns(screen: np.ndarray, y0: int, y1: int, dy: int = 0) -> list[tuple[in
 
 
 def read_cards(screen: np.ndarray, rows: Sequence[tuple[int, int]], pictures: list[tuple[str, np.ndarray]],
-               dy: int = 0) -> list[DonateCard]:
+               dy: int = 0, win: Layout | None = None) -> list[DonateCard]:
     """The donate window's cards in ``rows`` (moved down ``dy``), each named
     and marked whether it can be given (in colour)."""
     cards = []
     for y0, y1 in rows:
         y0, y1 = y0 + dy, y1 + dy
-        for left, right in _columns(screen, y0, y1, dy):
+        for left, right in _columns(screen, y0, y1, win, dy):
             card = screen[y0:y1, left:right]
             saturation = float(cv2.cvtColor(_art(card), cv2.COLOR_BGR2HSV)[:, :, 1].mean())
             cards.append(DonateCard(name_card(card, pictures), left, y0, right - left, y1 - y0,
@@ -223,9 +240,11 @@ def choose(cards: list[DonateCard], main: list[str], fill: bool) -> DonateCard |
 def names_units(*groups: list[DonateCard]) -> bool:
     """True if the open request names the units it wants: those lead the
     troops' and spells' cards in colour (column by column), the rest grey.
-    A request that doesn't has every card you can give in colour."""
+    A request that doesn't has every card you can give in colour. (A kind
+    all in colour beside one all grey tells nothing: that kind's room is
+    full, as with 0/45 troops and 3/3 spells.)"""
     shown = [[c.available for c in sorted(cards, key=lambda c: (c.x, c.y))] for cards in groups]
-    return (any(any(s) for s in shown) and not all(all(s) for s in shown)
+    return (any(any(s) and not all(s) for s in shown)
             and all(s == sorted(s, reverse=True) for s in shown))
 
 
@@ -426,11 +445,15 @@ def read_castle(game: Game, screen: np.ndarray, button: tuple[int, int]) -> Cast
 # of what's been given, at the bottom. A tap that changes none of them was
 # turned down (the request filled up from others' donations meanwhile).
 COUNTERS = ((455, 238, 320, 26), (455, 518, 320, 26), (455, 712, 670, 100))  # x, y, w, h with the title at TITLE_Y
+CHAT = Layout(TITLE_Y, TROOP_ROWS, PANEL_X, tuple(int(v) for v in GAP_BGR), COUNTERS)
 CHANGED = 40  # a pixel this much brighter or darker in any channel has changed...
 CHANGED_PIXELS = 4  # ...and this many of them is a donation that went through (a still window changes none: one thin digit is enough)
 TAP_LOOKS = (0.12, 0.15, 0.2, 0.3)  # s between looks for a tap's donation to show (0.77 s in all)
 # The first of them is the pause before the next tap too: a person's, so it
 # follows "Waits run a touch longer" and tiredness (the others are polls).
+MOST_TURNED_DOWN = 3  # taps that gave nothing, the window different after each, before a kind is left
+COVERED_LOOKS = 12  # looks at a window whose title can't be seen while the chat's still dimmed behind it...
+COVERED_POLL = 0.3  # ...this many s apart: a message of the game's over it goes in a few seconds
 OPEN_LOOKS = 6  # looks (0.15 s apart) for the window's cards to show once it opens
 
 # Scrolling a row of cards sideways. A drag that slows to a stop before it
@@ -457,72 +480,106 @@ class Refused(Exception):
         self.given = given
 
 
-def _counters(screen: np.ndarray, dy: int) -> list[np.ndarray]:
+def _counters(screen: np.ndarray, dy: int, win: Layout = CHAT) -> list[np.ndarray]:
     h, w = screen.shape[:2]
     out = []
     dx = getattr(dy, "dx", 0)
-    for x, y, cw, ch in COUNTERS:
+    for x, y, cw, ch in win.counters:
         y0, y1 = max(0, y + dy), min(h, y + dy + ch)
         out.append(screen[y0:y1, max(0, x + dx):min(w, x + dx + cw)].astype(np.int16))
     return out
 
 
-def went_through(before: np.ndarray, after: np.ndarray, dy: int) -> bool:
+def went_through(before: np.ndarray, after: np.ndarray, dy: int, win: Layout = CHAT,
+                 now_dy: int | None = None) -> bool:
     """True if a donation shows between two looks at the window: a counter
-    or the strip of given units changed."""
+    or the strip of given units changed. ``now_dy``: the window's offset in
+    the second look, if it moved."""
     changed = 0
-    for a, b in zip(_counters(before, dy), _counters(after, dy)):
+    for a, b in zip(_counters(before, dy, win), _counters(after, dy if now_dy is None else now_dy, win)):
         if a.shape == b.shape and a.size:
             changed += int((np.abs(a - b).max(axis=2) >= CHANGED).sum())
     return changed >= CHANGED_PIXELS
 
 
-def _title_on(game: Game, screen: np.ndarray | None) -> int | None:
+def _title_on(game: Game, screen: np.ndarray | None, win: Layout = CHAT) -> int | None:
     """The window's offset on this very screenshot (``None``: closed)."""
     if screen is None:
         return None
     match = game.vision.find(screen, T.DONATE_WINDOW)
-    return None if match is None else Offset(match.y - TITLE_Y, match.x - TITLE_X)
+    return None if match is None else Offset(match.y - win.title_y, match.x - TITLE_X if win == CHAT else 0)
+
+
+def _uncovered(game: Game, screen: np.ndarray, win: Layout = CHAT) -> np.ndarray:
+    """``screen``, or a later look if the window's title can't be seen on it
+    though the clan chat is still dimmed behind: the window is open under a
+    message of the game's (a donation turned down shows one), not closed.
+    Closed for real, the chat is bright again and there's no wait."""
+    x, y, w, h = CHAT_HEADER
+    for _ in range(COVERED_LOOKS if win is CHAT else 0):
+        if _title_on(game, screen, win) is not None:
+            break
+        header = screen[y:y + h, x:x + w]
+        if not header.size or float(header.mean()) >= CHAT_DIMMED:
+            break
+        if game.has(T.OPEN_CHAT) and game.vision.find(screen, T.OPEN_CHAT) is not None:
+            break  # (the chat is shut too: that's the village, as dark there)
+        game.wait(COVERED_POLL, exact=True)
+        screen = game.refresh()
+    return screen
+
+
+def _closed(game: Game) -> bool:
+    """The clan chat's donate window is gone (not only hidden by a message)."""
+    return _title_on(game, _uncovered(game, game.screen if game.screen is not None else game.refresh())) is None
 
 
 def _row_band(rows, dy: int) -> tuple[int, int]:
     return rows[0][0] + dy + 7, rows[-1][1] + dy - 7
 
 
-def _drag_row(game: Game, rows, dy: int, distance: int, ms: int, slow_end: bool) -> None:
+def slow_drag(game: Game, x1: int, y1: int, x2: int, y2: int, ms: int) -> bool:
+    """One finger from (x1, y1) to (x2, y2), slowing down, then held still a
+    moment before lifting: what's dragged stops where the finger does. False
+    where the device can't (nothing was touched)."""
+    drag = getattr(game.device, "drag", None)
+    if drag is None:
+        return False
+    game.check_in_front()
+    steps = 14
+    shares = [1 - (1 - i / steps) ** 2 for i in range(steps + 1)]
+    points = [(round((x1 + (x2 - x1) * share) * game.scale), round((y1 + (y2 - y1) * share) * game.scale))
+              for share in shares]
+    if not drag(points + [points[-1]] * 4, ms):
+        return False
+    game.screen = None
+    return True
+
+
+def _drag_row(game: Game, rows, dy: int, distance: int, ms: int, slow_end: bool, win: Layout = CHAT) -> None:
     """Drag a row of cards ``distance`` px to the left (negative: to the
     right, back to its start), along the gap between the two troop rows (or
     a spell card's top edge): long enough never to read as a tap on a card."""
     y = ((rows[0][1] + rows[1][0]) // 2 if len(rows) > 1 else rows[0][0] + 10) + dy
-    x0, x1 = _panel_x(dy)
+    x0, x1 = _panel_x(dy, win)
     x1 = x1 - 50 if distance > 0 else x0 + 50
     x2 = x1 - distance
-    drag = getattr(game.device, "drag", None)
-    if slow_end and drag is not None:
-        # Along the row, slowing down, then held still a moment before
-        # lifting: the row stops where the finger does.
-        game.check_in_front()
-        steps = 14
-        points = [(round((x1 + (x2 - x1) * (1 - (1 - i / steps) ** 2)) * game.scale), round(y * game.scale))
-                  for i in range(steps + 1)]
-        points += [points[-1]] * 4
-        if drag(points, ms):
-            game.screen = None
-            return
+    if slow_end and slow_drag(game, x1, y, x2, y, ms):
+        return
     game.swipe(x1, y, x2, y, ms)
 
 
-def _at_rest(game: Game, rows, dy: int) -> np.ndarray:
+def _at_rest(game: Game, rows, dy: int, win: Layout = CHAT) -> np.ndarray:
     """The screen once a row let go of has stopped (a flick coasts, and
     may bounce at the row's end): two looks in a row the same."""
     y0, y1 = _row_band(rows, dy)
-    x0, x1 = _panel_x(dy)
+    x0, x1 = _panel_x(dy, win)
     game.wait(SCROLL_SETTLE, exact=True)
     last = game.refresh()
     for _ in range(STILL_LOOKS):
         game.wait(STILL_POLL, exact=True)
         now = game.refresh()
-        if _title_on(game, now) != dy:
+        if _title_on(game, now, win) != dy:
             return now
         band = (slice(y0, y1), slice(x0, x1))
         if float(np.abs(now[band].astype(np.int16) - last[band].astype(np.int16)).mean()) < ROW_RESTING:
@@ -531,38 +588,39 @@ def _at_rest(game: Game, rows, dy: int) -> np.ndarray:
     return last
 
 
-def scroll_row(game: Game, rows: Sequence[tuple[int, int]], dy: int, to_end: bool = False, back: bool = False) -> np.ndarray | None:
+def scroll_row(game: Game, rows: Sequence[tuple[int, int]], dy: int, to_end: bool = False, back: bool = False,
+               win: Layout = CHAT) -> np.ndarray | None:
     """Move a row of cards on (a page, or a flick towards its end; ``back``:
     a flick towards its start); the screen after, or ``None`` if it didn't
     move (it was at that end) or the window closed."""
     before = game.screen if game.screen is not None else game.refresh()
     y0, y1 = _row_band(rows, dy)
-    x0, x1 = _panel_x(dy)
+    x0, x1 = _panel_x(dy, win)
     if back:
-        _drag_row(game, rows, dy, -FLICK, FLICK_MS, slow_end=False)
+        _drag_row(game, rows, dy, -FLICK, FLICK_MS, slow_end=False, win=win)
     elif to_end:
-        _drag_row(game, rows, dy, FLICK, FLICK_MS, slow_end=False)
+        _drag_row(game, rows, dy, FLICK, FLICK_MS, slow_end=False, win=win)
     else:
-        _drag_row(game, rows, dy, PAGE_DRAG, PAGE_MS, slow_end=True)
-    after = _at_rest(game, rows, dy)
-    if _title_on(game, after) != dy:
+        _drag_row(game, rows, dy, PAGE_DRAG, PAGE_MS, slow_end=True, win=win)
+    after = _at_rest(game, rows, dy, win)
+    if _title_on(game, after, win) != dy:
         return None
     moved = float(np.abs(after[y0:y1, x0:x1].astype(np.int16) - before[y0:y1, x0:x1].astype(np.int16)).mean())
     return after if moved >= ROW_STILL else None
 
 
-def _flick_along(game: Game, rows, dy: int, back: bool = False) -> np.ndarray:
+def _flick_along(game: Game, rows, dy: int, back: bool = False, win: Layout = CHAT) -> np.ndarray:
     """Flick a row to its end (``back``: its start) until it stops moving;
     the screen after."""
     for _ in range(MAX_PAGES):
-        if scroll_row(game, rows, dy, to_end=not back, back=back) is None:
+        if scroll_row(game, rows, dy, to_end=not back, back=back, win=win) is None:
             break
     return game.screen if game.screen is not None else game.refresh()
 
 
 def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
           counts: dict[str, int | None] | None = None, to_end: bool = False, asked: bool = False,
-          why: str = "each", told: set | None = None) -> int:
+          why: str = "each", told: set | None = None, win: Layout = CHAT) -> int:
     """Donate from one set of rows (troops or spells) until nothing more
     should or can be given; with ``counts``, at most that many of each main
     unit (``None``: as many as fit). The row is paged through while a main
@@ -570,15 +628,17 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
     (the siege machines). ``asked``: the request names its units (they lead
     the row, in colour), so the row isn't paged: what's further is grey.
     Each tap is checked to have given a unit: one that didn't raises
-    :class:`Refused`. Returns how many units were given; a main unit that
-    got none is logged with why (``why``: "each", "named" for units the
-    request names, "any" for one line if none of ``main`` was given)."""
+    :class:`Refused`, unless its card went grey while others are still in
+    colour (others' donations took part of the room): those are given then.
+    Returns how many units were given; a main unit that got none is logged
+    with why (``why``: "each", "named" for units the request names, "any"
+    for one line if none of ``main`` was given)."""
     left = {name: count for name, count in (counts or {}).items() if count is not None}
 
     def wanted() -> list[str]:
         return [n for n in main if left.get(n, 1) > 0]
 
-    given = pages = 0
+    given = pages = turned_down = 0
     seen: set[str | None] = set()  # every unit on show so far (paging stops once the wanted ones have)
     coloured: set[str | None] = set()  # ...and the ones of them in colour
     gave: dict[str | None, int] = {}
@@ -590,14 +650,14 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             n not in main and not (n in BY_NAME and BY_NAME[n].kind == "siege") for n in coloured)
 
     screen = game.refresh()
-    dy = _title_on(game, screen)
+    dy = _title_on(game, screen, win)
     if dy is not None and to_end:
         # Straight to the row's end, unless what's wanted is in colour
         # where the window opens (a request that names it may put it first).
-        here = read_cards(screen, rows, pictures, dy)
+        here = read_cards(screen, rows, pictures, dy, win)
         if not any(c.available and c.name in main for c in here):
-            screen = _flick_along(game, rows, dy)
-    elif dy is not None and not any(c.available for c in read_cards(screen, rows, pictures, dy)):
+            screen = _flick_along(game, rows, dy, win=win)
+    elif dy is not None and not any(c.available for c in read_cards(screen, rows, pictures, dy, win)):
         # Nothing in colour where the window opens, the cheapest units
         # included: this kind's room is full (or there's no elixir).
         # Paging on would find only grey cards.
@@ -608,10 +668,11 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
                      else "the request has no room left for them, or there isn't the elixir")
         return 0
     while given < limit:
-        dy = _title_on(game, screen)
+        screen = _uncovered(game, screen, win)
+        dy = _title_on(game, screen, win)
         if dy is None:
             break  # the window closed: the request is full
-        cards = read_cards(screen, rows, pictures, dy)
+        cards = read_cards(screen, rows, pictures, dy, win)
         seen.update(c.name for c in cards)
         coloured.update(c.name for c in cards if c.available)
         card = choose(cards, wanted(), fill)
@@ -621,14 +682,14 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             # given was further back: back to the row's start to fill.
             went_back = True
             seen.update(wanted())
-            screen = _flick_along(game, rows, dy, back=True)
+            screen = _flick_along(game, rows, dy, back=True, win=win)
             continue
-        if card is None or (card.name not in main and unseen):
+        if card is None or (card.name not in wanted() and unseen):
             # A main unit wanted may be further along the row: page on to
             # it (filling waits until every one has shown, or the row ends).
             if not unseen:
                 break
-            moved = scroll_row(game, rows, dy) if pages < MAX_PAGES else None
+            moved = scroll_row(game, rows, dy, win=win) if pages < MAX_PAGES else None
             pages += 1
             if moved is not None:
                 screen = moved
@@ -651,16 +712,33 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             for i, pause in enumerate(TAP_LOOKS):
                 game.wait(pause, exact=i > 0)
                 after = game.refresh()
-                if _title_on(game, after) != dy or went_through(screen, after, dy):
+                if _title_on(game, after, win) != dy or went_through(screen, after, dy, win):
                     break
-            if _title_on(game, after) != dy:
+            after = _uncovered(game, after, win)
+            now_dy = _title_on(game, after, win)
+            if now_dy is None:
                 # It closed: the request filled (this tap may have been the last).
-                return given + 1 if went_through(screen, after, dy) else given
-            if not went_through(screen, after, dy):
+                return given + 1 if went_through(screen, after, dy, win) else given
+            landed = went_through(screen, after, dy, win, now_dy)
+            if now_dy != dy and not landed:
+                # It moved (its request did, with a new message): read again
+                # where it is now, the tap maybe beside the card.
+                turned_down += 1
+                if turned_down >= MOST_TURNED_DOWN:
+                    raise Refused(given)
+                screen = after
+                break
+            if not landed:
                 # Once more if it's still there in colour (a tap the game
                 # missed); a second that gives nothing: the request is full.
-                here = read_cards(after, rows, pictures, dy)
+                here = read_cards(after, rows, pictures, dy, win)
                 again = next((c for c in here if c.name == name and c.available and abs(c.x - card.x) < 20), None)
+                if again is None and any(c.available for c in here) and turned_down + 1 < MOST_TURNED_DOWN:
+                    # Its card went grey: others' donations took part of the
+                    # room. What's still in colour fits: on with that.
+                    turned_down += 1
+                    screen = after
+                    break
                 if retried or again is None:
                     raise Refused(given)
                 retried, card, screen = True, again, after
@@ -670,11 +748,15 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             if name in left:
                 left[name] -= 1
             screen = after
-            here = read_cards(screen, rows, pictures, dy)
+            if now_dy != dy:
+                break  # the window moved: its cards are read where it is now
+            here = read_cards(screen, rows, pictures, dy, win)
             card = next((c for c in here if c.name == name and c.available and abs(c.x - card.x) < 20), None)
             if card is None or choose(here, wanted(), fill) != card:
                 break  # greyed out, given enough, or something better is on show now
-    if given < limit and _title_on(game, game.screen if game.screen is not None else game.refresh()) is not None:
+            if name not in wanted() and not asked and any(n not in seen for n in wanted()):
+                break  # its number given: more of it only fills, once the others wanted were looked for
+    if given < limit and _title_on(game, game.screen if game.screen is not None else game.refresh(), win) is not None:
         if why == "any":
             if not any(gave.values()):
                 log.info("Not donating a siege machine: none in colour (each greyed out, or the request's room went)")
@@ -753,18 +835,18 @@ def why_not(name: str, seen: set, coloured: set, asked: bool, fill: bool) -> str
     return "greyed out: no room left for it in the request, not unlocked, or not enough elixir / dark elixir"
 
 
-def wait_for_cards(game: Game) -> int | None:
+def wait_for_cards(game: Game, win: Layout = CHAT) -> int | None:
     """Once the window's title shows, a few quick looks until its cards do
     (they slide in with it). Its offset, or ``None`` if it closed."""
     for _ in range(OPEN_LOOKS):
         screen = game.refresh()
-        dy = _title_on(game, screen)
+        dy = _title_on(game, screen, win)
         if dy is None:
             return None
-        if _columns(screen, TROOP_ROWS[0][0] + dy, TROOP_ROWS[0][1] + dy, dy):
+        if _columns(screen, win.troop_rows[0][0] + dy, win.troop_rows[0][1] + dy, win, dy):
             return dy
         game.wait(OPEN_POLL, exact=True)
-    return _title_on(game, game.screen)
+    return _title_on(game, game.screen, win)
 
 
 def donate_open_window(game: Game, cfg: ClanConfig, request: np.ndarray | None = None,
@@ -813,7 +895,7 @@ def donate_open_window(game: Game, cfg: ClanConfig, request: np.ndarray | None =
                     given += _give_requested(game, rows, kinds, pictures, limit - given, button)
                 except Refused as refused:
                     given += refused.given
-                if _title_on(game, game.screen if game.screen is not None else game.refresh()) is None:
+                if _closed(game):
                     return given  # it closed: full
     siege = of("siege", siege_picked)
     spells = of("spell", spells_picked)
@@ -855,6 +937,6 @@ def donate_open_window(game: Game, cfg: ClanConfig, request: np.ndarray | None =
             given += refused.given
             kind = "spells" if rows == SPELL_ROWS else "siege machines" if to_end else "troops"
             log.info("No more %s for this request (the game turned one down)", kind)
-        if _title_on(game, game.screen if game.screen is not None else game.refresh()) is None:
+        if _closed(game):
             break  # it closed: full
     return given

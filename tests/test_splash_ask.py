@@ -10,6 +10,17 @@ from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
 from farmbot import splash  # noqa: E402
 
 
+def _once_asked(look):
+    """``look`` run once the question shows (on a busy PC, later than any set wait)."""
+    def wait():
+        card = splash._splash
+        if card.asking and any(b.isVisible() for b in card.findChildren(QPushButton)):
+            look()
+        else:
+            QTimer.singleShot(10, wait)
+    QTimer.singleShot(10, wait)
+
+
 def _press(words):
     def go():
         card = splash._splash
@@ -19,7 +30,7 @@ def _press(words):
                 button.click()
                 return
         raise AssertionError(f"no {words!r} button on the card")
-    QTimer.singleShot(50, go)
+    _once_asked(go)
 
 
 def test_no_card_asks_nothing(monkeypatch):
@@ -36,8 +47,8 @@ def test_the_card_asks_takes_the_click_and_goes_back_to_loading():
         seen["texts"] = [label.text() for label in card.findChildren(QLabel) if label.isVisible()]
         seen["click_through"] = bool(card.windowFlags() & Qt.WindowType.WindowTransparentForInput)
         seen["asking"] = card.asking
-    QTimer.singleShot(20, look)
-    _press("Start fresh")
+        _press("Start fresh")
+    _once_asked(look)
     assert splash.ask("Your farms are in another folder. Bring them over?",
                       ["Bring them over", "Start fresh"], detail=r"C:\old\COCFARM") == 1
     assert seen == {"texts": ["Your farms are in another folder. Bring them over?", r"C:\old\COCFARM"],
@@ -63,7 +74,7 @@ def test_choices_that_say_what_they_do_are_full_width_rows_and_the_card_fits_the
         seen["fits"] = all(row.geometry().bottom() < close.geometry().top() for row in rows) and \
             card.mask().boundingRect().contains(close.mapTo(card, close.rect().bottomRight()))
         rows[1].click()
-    QTimer.singleShot(50, look)
+    _once_asked(look)
     choices = [("Start anyway", "Try once more."), ("Go back to 1.13.0", "No download."),
                ("Download again", "Replaces broken files."), "Close"]
     assert splash.ask("COCFARM didn't finish starting last time.", choices, detail="farmbot.log") == 1

@@ -15,6 +15,8 @@ def test_the_list_holds_every_opencv_name_the_code_uses():
         if path.name != "cvcheck.py":
             used |= set(re.findall(r"\bcv2\.([A-Za-z_]\w*)", path.read_text(encoding="utf-8")))
     assert used - set(cvcheck.NAMES) == set(), "add these to cvcheck.NAMES (and their module to opencv_build.py)"
+    if not (ROOT / "farmbot" / "recorder.py").exists():  # (a tool of the maintainer's own, not in the repo, uses these)
+        used |= {"IMWRITE_WEBP_QUALITY", "error", "imwrite"}
     assert set(cvcheck.NAMES) - used == set(), "no longer used: take these out of cvcheck.NAMES"
 
 

@@ -20,13 +20,30 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from farmbot.castle import PRESETS
+from farmbot.castle import CASTLE_ROOMS, PRESETS, WAR_ARMY
 from farmbot.geometry import Rect
+# (What farmbot/configparts holds, and what's imported here only for it, stays farmbot.config.<name>)
+from farmbot.configparts.choices import (BREAK_BY, BUILDER_CORNERS, BUILDER_HEROES, BUILDER_UPGRADE_ORDER, COMMANDER_BY,
+                                         COMMANDERS, DISTRICT_ORDERS, EMULATORS, FUNNELS, HERO_SIDES, HERO_WALKS,
+                                         HEROES, LIGHTNING_TARGETS, MODES, MOST_DARK_LIGHTNING, OBSTACLE_KINDS,
+                                         OTHER_DEVICE, PACKAGE_RE, PUSH_LEADS,
+                                         QUAKE_AIMS, QUAKE_SPELLS, RANGES, REPO_RE, RESOURCES, REWARD_PICKS, SERIAL_RE,
+                                         SETUP_NAME_MOST, SIDES, SPELL_CHOICES, SPELL_PLACEMENTS, SPELL_SPOTS,
+                                         STAR_FOCUS, TELEGRAM_TOKEN_RE, THEMES, TOTEM_TIMINGS, TROOP_PLACEMENTS,
+                                         UPGRADE_FIRST, UPGRADE_ORDER, WALK_FOXES, WALL_RESOURCES, WAR_STRATEGIES,
+                                         WAR_TARGETS, WARDEN_MODES, web_address, WEBHOOK_RE)
+from farmbot.configparts.minimums import (_from_storage, _OLD_BY_TOWN_HALL, _storage_minimum, MAX_TOWN_HALL,
+                                          minimums_in_use, MOST_LOOT, SEARCH_BY_TOWN_HALL, SEARCH_DEFAULTS,
+                                          search_minimums_for, SEARCH_SHARES, SEARCH_STEPS, SEARCH_TOP,
+                                          SMALL_STORAGE_SHARE, town_hall_minimums,
+                                          unreachable_minimums, unreachable_note)
+from farmbot.configparts.older import (_closer_offsets, _presets_for_new_levels, _siege_out_of_main, _two_spell_choices,
+                                       _upgrade_orders, _widen_own_regions, DONATE_MOVED, NEW_OWN_REGIONS, OLD_OFFSETS,
+                                       OLD_OWN_REGIONS, REMOVED_SETTINGS, SAVED_BLANK)
+from farmbot.configparts.tomltext import (_key_of, _leaves, _set_line, _table_of, _toml_key, _toml_value, BACKUP_DAYS,
+                                          backup_settings, BACKUPS)
 
 log = logging.getLogger(__name__)
-
-SIDES = ("nw", "ne", "sw", "se")
-EMULATORS = ("bluestacks", "ldplayer", "mumu")  # device.mode values COCFARM finds, sets up and starts by itself
 
 
 @dataclass
@@ -86,102 +103,6 @@ class RegionsConfig:
         return Rect.from_list(getattr(self, name))
 
 
-# The search minimums a new profile starts with. The first time the home
-# storages are read, minimums all still at these are set from what the
-# storages hold instead (bigger storages: a higher town hall, richer bases).
-SEARCH_DEFAULTS = {"gold": 300_000, "elixir": 300_000, "dark": 0}
-SEARCH_SHARES = {"gold": 0.025, "elixir": 0.025, "dark": 0.01}
-SEARCH_STEPS = {"gold": 50_000, "elixir": 50_000, "dark": 1_000}  # rounded to these
-
-
-# Gold and elixir a base should offer, by your Town Hall: about 1 base in 4
-# searched offering both (each Next costs gold). From the farms' own searches
-# (2026-10/11): of the bases seen, 24% offered 5,000 at Town Hall 2, 21%
-# 10,000 at TH3, ~35% 30,000 at TH4, 43% 1M and 57% 800k at TH14, 15% 900k
-# at TH18; the Town Halls between follow the curve. Dark elixir stays 0:
-# with "Any one is enough" off, a base would need it as well.
-SEARCH_BY_TOWN_HALL = {1: 1_000, 2: 5_000, 3: 10_000, 4: 30_000, 5: 60_000, 6: 100_000, 7: 150_000,
-                       8: 200_000, 9: 300_000, 10: 400_000, 11: 500_000, 12: 600_000, 13: 750_000,
-                       14: 900_000}
-# Town Hall 15 and up. Bases there offer a median 1.4M gold+elixir; replaying 194
-# scouted (4.2 s a Next) puts the most loot an hour at 1.2M-1.5M each (900k: about 13% less).
-SEARCH_TOP = 1_200_000
-MAX_TOWN_HALL = 19
-# The amounts before 1.5.3: minimums still at one of these were never typed
-# in, so they move to the new ones.
-_OLD_BY_TOWN_HALL = {1: 1_000, 2: 3_000, 3: 10_000, 4: 25_000, 5: 50_000, 6: 80_000, 7: 120_000,
-                     8: 160_000, 9: 200_000, 10: 250_000, 11: 300_000, 12: 350_000, 13: 400_000,
-                     14: 450_000, 15: 500_000}
-
-
-def town_hall_minimums(town_hall: int) -> dict[str, int]:
-    """The search minimums that suit ``town_hall``."""
-    amount = SEARCH_BY_TOWN_HALL.get(town_hall, SEARCH_TOP if town_hall > 14 else SEARCH_BY_TOWN_HALL[1])
-    return {"gold": amount, "elixir": amount, "dark": 0}
-
-
-# Small storages (a low Town Hall): a share of them is under a step, so the
-# minimum is the Town Hall amount that's at most this share of the storage
-# (a 16,000 gold storage asks 5,000, a Town Hall 2's) rather than a whole
-# step, which no base near that Town Hall offers.
-SMALL_STORAGE_SHARE = 0.35
-
-
-def _storage_minimum(kind: str, held: int) -> int:
-    step, share = SEARCH_STEPS[kind], SEARCH_SHARES[kind]
-    if kind != "dark" and held * share < step:
-        fits = [v for v in SEARCH_BY_TOWN_HALL.values() if v <= min(held * SMALL_STORAGE_SHARE, step)]
-        return max(fits, default=SEARCH_BY_TOWN_HALL[1])
-    return max(step, round(held * share / step) * step)
-
-
-def _from_storage(storage: dict[str, int]) -> dict[str, int]:
-    if not {"gold", "elixir"} <= set(storage):
-        return {}
-    return {k: _storage_minimum(k, storage[k]) for k in SEARCH_SHARES if k in storage}
-
-
-def search_minimums_for(storage: dict[str, int], current: dict[str, int],
-                        town_hall: int | None = None, by_hand: bool = False) -> dict[str, int]:
-    """The search minimums to set, if the ``current`` ones were never set by
-    hand (still the defaults, or what this set before): from the
-    ``town_hall`` when it's known, else from what the storages hold
-    (``storage``). Only those that change; none when set by hand
-    (``by_hand``: typed in the window, whatever the amounts)."""
-    if by_hand:
-        return {}
-    fitted = _from_storage(storage)
-    untouched = [SEARCH_DEFAULTS, *(town_hall_minimums(t) for t in range(1, MAX_TOWN_HALL + 1)),
-                 *({**SEARCH_DEFAULTS, "gold": v, "elixir": v} for v in _OLD_BY_TOWN_HALL.values())]
-    # (the lowest older versions set from small storages: a whole step)
-    untouched.append({**SEARCH_DEFAULTS, "gold": SEARCH_STEPS["gold"], "elixir": SEARCH_STEPS["elixir"]})
-    if fitted:
-        untouched.append({**SEARCH_DEFAULTS, **fitted})
-    if current not in untouched:
-        return {}
-    target = town_hall_minimums(town_hall) if town_hall else fitted
-    return {k: v for k, v in target.items() if current.get(k) != v}
-
-
-# More than any base offers to loot (the richest seen give about half): a
-# minimum above it is a typo (an extra zero, say), and every base is skipped.
-MOST_LOOT = {"gold": 5_000_000, "elixir": 5_000_000, "dark": 50_000}
-
-
-def unreachable_minimums(minimums: dict[str, int]) -> dict[str, int]:
-    """The minimums no base ever meets: resource -> its minimum."""
-    return {k: v for k, v in minimums.items() if k in MOST_LOOT and v > MOST_LOOT[k]}
-
-
-def unreachable_note(resource: str, minimum: int, match_any: bool) -> str:
-    """What a minimum no base meets means for the search, in words."""
-    name = "dark elixir" if resource == "dark" else resource
-    most = f"{MOST_LOOT[resource] / 1_000_000:g}M" if MOST_LOOT[resource] >= 1_000_000 \
-        else f"{MOST_LOOT[resource] // 1_000}k"
-    effect = "this one is never met" if match_any else "every base will be skipped"
-    return f"No base offers {minimum:,} {name} (under {most}): {effect}. An extra zero?"
-
-
 @dataclass
 class SearchConfig:
     min_gold: int = SEARCH_DEFAULTS["gold"]
@@ -202,7 +123,7 @@ class SearchConfig:
     # (1), measured while it's scouted (``farmbot/basescore.py``). Lowered
     # with the minimums on a long search. 0: off.
     min_loot_reach: float = 0.0
-    next_delay: float = 2.5  # seconds to wait for the next base to load
+    next_delay: float = 2.5  # least seconds from Next to judging the next base (it loads and is read meanwhile)
     # Readings (0.3 s apart) of a base's loot for two in a row to agree; the
     # counters count up as a base loads. Not settled in these, it's skipped.
     settle_reads: int = 4
@@ -211,6 +132,10 @@ class SearchConfig:
     # gold storages hold (0 = always search).
     min_own_gold_share: float = 0.01
     maintain_only: bool = False  # never search; just look after the village
+
+    def minimums(self) -> dict[str, int]:
+        """The minimums a base is judged on, by kind."""
+        return minimums_in_use({k: getattr(self, f"min_{k}") for k in ("gold", "elixir", "dark")})
 
     def scaled(self, share: float) -> "SearchConfig":
         """The minimums (loot and loot reach) times ``share``: 0 takes any base."""
@@ -317,6 +242,28 @@ class AttackConfig:
     # paid in full from there, so the rest of the battle isn't worth waiting for.
     league_bonus: bool = False
     league_bonus_damage: float = 0.7
+    # A dark elixir run: Lightning Spells take the Dark Elixir Drills first (see
+    # dark_lightning), then the army goes in toward the Dark Elixir Storage, wherever
+    # placement says (farmbot/tasks/darkrun.py). Lightning left over stays in the
+    # bar. Never in battles fought for stars or for the league bonus.
+    dark_run: bool = False
+    # How many go on each drill in one go, the surest drill first, with no look
+    # between them (low-level Lightning needs more). 0: one at a time, looking at
+    # what each brought (slower; an empty drill gets no more).
+    dark_lightning: int = 3
+    # A dark elixir run's battle is ended once its Lightning is down, the army
+    # kept (no Lightning dropped: the army attacks as usual).
+    dark_leave: bool = False
+    # Farming battles: Lightning Spells take the Air Defenses first, a few at a
+    # time until each is gone (farmbot/tasks/airzap.py); any too few for another
+    # stay in the bar. War and ranked battles with an air army always do it. A
+    # dark elixir run keeps its Lightning for the drills.
+    zap_air_defenses: bool = False
+    # What the Lightning Spells go for: "auto" (the bot's own choice), "strongest"
+    # (whichever strong defense found hurts most) or one kind of defense. They land
+    # toward its corner, so that what stands beside it is hit too
+    # (farmbot/attackparts/zapspot.py). None of that kind found: the strongest that was.
+    lightning_target: str = "auto"
     # Earn the day's Star Bonus: while the strip above Battle still has stars to
     # light, home battles are fought for stars (never left early over loot; see
     # star_focus), then farming goes on as usual once all five are earned.
@@ -334,6 +281,11 @@ class AttackConfig:
     # End once what's taken fills the storages (bot.stop_when_full's, or all of
     # them): the rest of the battle couldn't bring any more in.
     end_when_full: bool = True
+    # Farming: with no star yet, the loot rules above (no loot for a while, enough
+    # of it taken) don't end the battle while the Overall Damage is near 50% and
+    # still going up: a won battle pays a loot bonus on top, a lost one none
+    # (25 Dec, 51 battles at TH16: 0.47M gold and elixir, beside 0.7M taken).
+    stay_for_star: bool = False
     taps_per_batch: int = 6  # deploy taps between checks of the troop card
     max_batches_per_card: int = 12
     battle_timeout: float = 180.0
@@ -380,6 +332,11 @@ class AttackConfig:
     # in, each a little further in than the last, as they get there; not all
     # at once round the base (only when the army goes in from one side).
     rage_ahead: bool = False
+    # Farming, when the army goes in from one side (Earthquakes on its path, a hero
+    # walk): the other spells go on its way in, as in battles fought for stars (Rages one
+    # at a time once the troops are down; with rage_ahead, the first just before them),
+    # with no star_spell_delay. Off: a Heal or Rage lands anywhere round the base.
+    spells_follow: bool = False
     # The Grand Warden walks (ground) or flies (air), by the button on his card:
     # "auto" sets it to the army's kind (by its card pictures: an air army, he
     # flies with it), "ground"/"air" always that, "off": as the game has it.
@@ -613,6 +570,16 @@ class WarConfig:
     # (``farmbot/setups.py``) or built in: its settings, and its army recipe made
     # before the battles. Farming battles never use it.
     strategy: str = "off"
+    # On preparation day, the clan's war bases (their war Clan Castles) are filled, everyone's:
+    # each gets the army picked less what's in it already. "same": donate_army to every base;
+    # "room": the army for its castle's troop space (donate_presets, by "55"; donate_army for
+    # one that isn't there). Entries as in clan.donate_army, troops only, given in that order;
+    # a unit can be there more than once.
+    donate: bool = False
+    donate_by: str = "same"
+    donate_army: list[str] = field(default_factory=lambda: list(WAR_ARMY))
+    donate_presets: dict[str, list[str]] = field(
+        default_factory=lambda: {str(room): list(WAR_ARMY) for room in CASTLE_ROOMS})
 
 
 @dataclass
@@ -685,6 +652,9 @@ class ScheduleConfig:
 
     enabled: bool = False
     active_hours: list[int] = field(default_factory=lambda: list(range(24)))  # 0-23, local time
+    # After Start: the emulator is closed while the schedule keeps it from playing (outside the hours,
+    # a day off, the day's attacks done) and opened again when it may play. Stop ends it: nothing reopens.
+    close_emulator: bool = False
     # Attacks per day: each day a random number between the two (0 and 0 = no limit).
     daily_attacks_min: int = 0
     daily_attacks_max: int = 0
@@ -707,7 +677,7 @@ class ScheduleConfig:
 @dataclass
 class HumanConfig:
     """Playing like a person (see ``farmbot/human.py``): one switch for them
-    all, and one for each habit. The "Like a person" page shows what each
+    all, and one for each habit. The "Like a person" tab shows what each
     adds to a round."""
 
     enabled: bool = True
@@ -746,27 +716,36 @@ class HumanConfig:
 
 @dataclass
 class WebConfig:
-    """A read-only page in a browser with what the farms are doing (farmbot/web.py)."""
+    """A page in a browser with what the farms are doing (farmbot/web.py)."""
 
     enabled: bool = False
     port: int = 8765
-    lan: bool = False  # other devices on the network reach it too (with the token)
-    token: str = ""  # made when first needed; asked of every request from the network
+    lan: bool = False  # other devices on the network reach it too
+    control: bool = False  # farms can be started, paused, stopped and given a mode from it
+    control_lan: bool = False  # ...from other devices too, not only this PC's browser
 
 
 @dataclass
 class AIConfig:
     """Optional: your own AI model, run on this PC by Ollama, explains the
     log's errors, changes settings from a sentence and suggests what to do
-    next (Advanced → Bug report). The bot works the same without it (see
+    next (Settings → Help). The bot works the same without it (see
     ``farmbot/ai.py``)."""
 
     enabled: bool = False
     ollama_url: str = "http://localhost:11434"
-    model: str = ""  # e.g. "gemma3", "qwen3", "llama3.2"; empty: the first Ollama has
+    model: str = ""  # e.g. "qwen3.5:4b", "gemma3:4b"; empty: the best tested one Ollama has
     # Every this many attacks, the model suggests what to do next (in the log
     # and the window; nothing is done by it): ``farmbot/aiadvice.py``. 0: never.
     suggest_every: int = 0
+    # The attack commander (``farmbot/commander.py``) plans home village battles: "off"; "suggest" (its plan is
+    # only written to the log); "plan" (the battle follows the plan); "full" (it gives orders during the battle too).
+    commander: str = "off"
+    # Who picks: "scorer" (COCFARM's own rules, no Ollama needed) or "ollama" (the model above, with enabled on).
+    commander_by: str = "scorer"
+    commander_war: bool = True
+    commander_ranked: bool = True
+    commander_farming: bool = False  # planned only, one plan for several attacks
 
 
 @dataclass
@@ -811,12 +790,9 @@ class GoalConfig:
     amount: int = 0
 
 
-OTHER_DEVICE = ("reload", "wait", "pause")  # bot.other_device: what to do when you play elsewhere
-
-
 @dataclass
 class BotConfig:
-    # What to farm: "home" (the home village), "builder" (the builder base) or
+    # The village: "home" (the home village), "builder" (the builder base) or
     # "auto" (start in auto_first; once that village's stop_when_full storages
     # are full, farm the other one; stop when both are full).
     mode: str = "home"
@@ -826,6 +802,11 @@ class BotConfig:
     # you for other_device_wait minutes first, "pause" until Resume is pressed.
     other_device: str = "reload"
     other_device_wait: int = 30
+    # A click or a key press in the emulator's own window pauses the farm at
+    # once, until the window has been left alone for manual_wait minutes
+    # (farmbot/manual.py; Windows, with ADB).
+    manual_pause: bool = False
+    manual_wait: int = 3
     theme: str = "auto"  # the window's look: "auto" (follow Windows), "light" or "dark"
     language: str = "en"  # the window's language: a file in locales/ (English when it has none)
     templates: str = "templates"
@@ -859,13 +840,18 @@ class BotConfig:
     use_snacks: bool = False
     # The Clan Castle's treasury (Clan War and Star Bonus loot): off by
     # default, since loot moved from it to the storages can be raided. Needs
-    # a picture of your own castle's badge (Advanced → Pictures).
+    # a picture of your own castle's badge (Settings → Pictures).
     collect_treasury: bool = False
     treasury_near_full: bool = False  # collect only if a resource with storage room reaches 80%
     # Once a day, the game's village export (Settings → More Settings → Data
     # Export): the Town Hall's level and every building's, so what this
     # account can't do yet is left out (farmbot/townhall.py).
     read_village: bool = True
+    # Tries small changes of the attack settings in some farming and Star Bonus
+    # battles and uses what does better for this account's army, from a file of
+    # its own: the settings here stay as they are (farmbot/tuner.py).
+    learn_attacks: bool = False
+    mobile_learning: bool = False  # Local, per-account phone trials
     # Stop farming once all of these storages are full ("gold", "elixir", "dark").
     stop_when_full: list[str] = field(default_factory=list)
     # ...or once any one of them is.
@@ -890,8 +876,8 @@ class BotConfig:
     history: str = "attacks.csv"  # one line per attack; "" turns it off
     error_screens: str = "screens/errors"  # screenshot saved when a round fails; "" turns it off
     # Where COCFARM's updates come from (GitHub "owner/name"; "" = never look).
-    update_repo: str = "BilinP/COCFARM"
-    check_updates: bool = True  # look for a newer COCFARM by itself (at most once an hour)
+    update_repo: str = ""
+    check_updates: bool = False
 
 
 @dataclass
@@ -979,47 +965,13 @@ class UpgradeConfig:
     apprentice: bool = True
     # The same for an idle Lab Assistant, on the research under way with the most time left.
     lab_assistant: bool = True
+    alchemist: bool = False  # phone: use only an already unlocked, available helper
     # How many of the village's builders upgrades may keep busy (walls aside),
     # once the village data says how many there are. 0: all but one; -1: none.
     builders: int = 0
 
 
-WALL_RESOURCES = ("gold", "elixir", "both")
-UPGRADE_FIRST = ("defense", "resource", "army", "none")
-# "walls": where the walls take their turn (they have their own settings: walls.*, builder.walls*).
-# "equipment": hero equipment (ore, at once). An older file without it gets it last.
-UPGRADE_ORDER = ("pets", "hero", "research", "equipment", "building", "walls")
-BUILDER_UPGRADE_ORDER = ("research", "hero", "building", "walls")
-MODES = ("home", "builder", "auto")  # auto: one village until its storages are full, then the other
-THEMES = ("auto", "light", "dark")
-BREAK_BY = ("attacks", "minutes")  # what schedule.breaks come after
-# Settings set as a range, "<name>_min" to "<name>_max": the first never more than the second.
-RANGES = ("schedule.break_every", "schedule.break_minutes", "schedule.break_play", "clan.donate_every",
-          "bot.collect_minutes", "builder.cart_every")
-BUILDER_CORNERS = ("auto", "left", "top", "right")
 DROP_DISTANCES = ("close", "far")
-BUILDER_HEROES = ("any", "machine", "copter")
-SPELL_PLACEMENTS = ("together", "spread")
-TROOP_PLACEMENTS = ("spread", "loot", "layout")
-SPELL_CHOICES = ("auto", "bat", "earthquake", "all")
-QUAKE_SPELLS = ("auto", "earthquake", "all")  # the choices that cast Earthquakes
-SPELL_SPOTS = ("middle", "random")
-HERO_WALKS = ("off", "queen", "champion")
-REWARD_PICKS = ("left", "middle", "right", "recommended")
-WALK_FOXES = {"off": 0.0, "1-4": 3.0, "5-9": 3.5, "10": 4.0}  # the Spirit Fox's level: s it hides her each time
-QUAKE_AIMS = ("path", "spots", "ring")
-PUSH_LEADS = ("quakes", "heroes")
-HERO_SIDES = ("round", "troops")
-TOTEM_TIMINGS = ("after", "before")
-WARDEN_MODES = ("auto", "ground", "air", "off")
-HEROES = ("king", "queen", "warden", "champion", "prince", "duke")  # the home village's, in the bar's order
-FUNNELS = ("troops", "heroes", "off")
-STAR_FOCUS = ("side", "corner", "spread")
-WAR_TARGETS = ("mirror", "bottom", "gain")
-WAR_STRATEGIES = ("off", "auto")  # or an attack setup's name
-SETUP_NAME_MOST = 40  # (setups.MAX_NAME)
-DISTRICT_ORDERS = ("destroyed", "stars")
-
 
 @dataclass
 class BuilderConfig:
@@ -1112,9 +1064,6 @@ class BuilderConfig:
     def tap_delay(self) -> float:
         """Seconds between troops, as for the home village's troop speed."""
         return 0.03 + (9 - _speed(self.troop_speed)) * 0.04
-
-
-RESOURCES = ("gold", "elixir", "dark")
 
 
 @dataclass
@@ -1247,6 +1196,10 @@ class Config:
             raise ValueError(f"attack.placement must be one of {TROOP_PLACEMENTS}")
         if self.attack.spell_placement not in SPELL_PLACEMENTS:
             raise ValueError(f"attack.spell_placement must be one of {SPELL_PLACEMENTS}")
+        if self.attack.lightning_target not in LIGHTNING_TARGETS:
+            raise ValueError(f"attack.lightning_target must be one of {LIGHTNING_TARGETS}")
+        if not 0 <= self.attack.dark_lightning <= MOST_DARK_LIGHTNING:
+            raise ValueError(f"attack.dark_lightning must be from 0 to {MOST_DARK_LIGHTNING}")
         if self.attack.spells not in SPELL_CHOICES:
             raise ValueError(f"attack.spells must be one of {SPELL_CHOICES}")
         if not 1 <= self.attack.quakes_per_spot <= 20:
@@ -1282,6 +1235,8 @@ class Config:
             raise ValueError(f"attack.spell_spot must be one of {SPELL_SPOTS}")
         if self.attack.star_focus not in STAR_FOCUS:
             raise ValueError(f"attack.star_focus must be one of {STAR_FOCUS}")
+        if self.war.donate_by not in ("same", "room"):
+            raise ValueError("war.donate_by must be same or room")
         if self.war.target not in WAR_TARGETS:
             raise ValueError(f"war.target must be one of {WAR_TARGETS}")
         for key, fight in (("war", self.war), ("ranked", self.ranked)):
@@ -1320,6 +1275,9 @@ class Config:
             raise ValueError("device.package must look like a package name (com.supercell.clashofclans)")
         if not SERIAL_RE.fullmatch(self.device.serial or ""):
             raise ValueError("device.serial must look like an adb serial (127.0.0.1:5555 or emulator-5554)")
+        # Legacy profiles named the desktop upstream, whose releases cannot update this fork.
+        if self.bot.update_repo.casefold() == "bilinp/cocfarm":
+            self.bot.update_repo, self.bot.check_updates = "", False
         if self.bot.update_repo and not REPO_RE.fullmatch(self.bot.update_repo):
             raise ValueError('bot.update_repo must look like "owner/name" (or be blank)')
         if self.notify.discord_webhook and not WEBHOOK_RE.fullmatch(self.notify.discord_webhook.strip()):
@@ -1329,64 +1287,10 @@ class Config:
             raise ValueError("notify.telegram_token must look like a bot token (123456:ABC...)")
         if self.ai.ollama_url and not web_address(self.ai.ollama_url):
             raise ValueError("ai.ollama_url must be a web address (http://localhost:11434)")
-
-
-PACKAGE_RE = re.compile(r"[A-Za-z]\w*(\.\w+)+")
-SERIAL_RE = re.compile(r"[A-Za-z0-9._:-]*")  # (blank: the one found)
-REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")
-# A Discord webhook, also posting into a forum thread (?thread_id=...) or
-# in Slack's or GitHub's format (/slack, /github).
-WEBHOOK_RE = re.compile(r"https://(ptb\.|canary\.)?discord(app)?\.com/api/webhooks/\d+/[\w-]+"
-                        r"(/(slack|github))?(\?[\w=&%-]*)?")
-TELEGRAM_TOKEN_RE = re.compile(r"\d+:[\w-]+")
-
-
-def web_address(text: str) -> bool:
-    """True for an http(s) address, its http:// left out or not (localhost:11434)."""
-    from urllib.parse import urlparse
-
-    text = text.strip()
-    try:
-        parsed = urlparse(text if "://" in text else "http://" + text)
-        parsed.port  # (raises on a port that isn't a number)
-    except ValueError:
-        return False
-    return parsed.scheme in ("http", "https") and bool(parsed.hostname)
-
-
-# Settings that existed once and were removed (the game dropped Quick Train;
-# dead-base search is out for now; Clan Castle troops come with the siege machine): older farmbot.toml files may still have
-# them, so they're skipped quietly.
-REMOVED_SETTINGS = {"redline.reveal_tap",  # never used: inside a base, grass by buildings can take a troop
-                    "profiles.switch_when_full",  # one switch for every farm now: instances.switching()
-                    # Every emulator is set to farmbot.standard: the display, cores and memory aren't choices.
-                    "device.set_display", "device.display_width", "device.display_height", "device.display_dpi",
-                    "device.set_resources", "device.cpus", "device.memory",
-                    "bot.quick_train", "bot.army_recipe", "clan.request_text", "search.dead_base",
-                    "search.dead_base_collectors", "attack.use_cc",
-                    "search.min_total", "search.dark_weight",
-                    # A request is given what fits its room (the window closes when it's full).
-                    "clan.max_donations_per_request",
-                    # Storages are judged full from what they hold (read in the game), not
-                    # the bars' colour; amounts to keep became shares of what they hold.
-                    "regions.full_gold", "regions.full_elixir", "regions.full_dark",
-                    "search.min_own_gold", "walls.min_gold", "walls.min_elixir", "builder.walls_min_gold",
-                    "builder.walls_min_elixir",
-                    # Walls: as many as the spare covers, not a set number a round.
-                    "walls.max_per_round", "builder.walls_per_round",
-                    # Profiles are always on (picked by the account in the game).
-                    "profiles.auto",
-                    # Walls are always the cheapest (taking the first one shown saved little).
-                    "walls.pick",
-                    # Recording raids was a tool for working on the raids, not a setting.
-                    "capital.record"}
-
-
-# One unit each to donate became lists: older files' choices carry over.
-DONATE_MOVED = {"clan.donate_troop": "donate_main", "clan.donate_spell": "donate_spells"}
-
-OBSTACLE_KINDS = ("remove_trees", "remove_bushes", "remove_trunks", "remove_mushrooms",
-                  "remove_stones", "remove_gem_boxes")
+        if self.ai.commander not in COMMANDERS:
+            raise ValueError(f"ai.commander must be one of {COMMANDERS}")
+        if self.ai.commander_by not in COMMANDER_BY:
+            raise ValueError(f"ai.commander_by must be one of {COMMANDER_BY}")
 
 
 def _merge(obj: Any, data: dict[str, Any], path: str) -> None:
@@ -1428,25 +1332,6 @@ def _merge(obj: Any, data: dict[str, Any], path: str) -> None:
             setattr(obj, key, value)
 
 
-def _presets_for_new_levels(presets: dict[str, list[str]]) -> dict[str, list[str]]:
-    """A Clan Castle level added since the presets were saved gets the level
-    below's preset (the default where there's none): missing from a file not
-    saved since, or, for Town Hall 19's level 15 (1.9.7), saved empty while
-    the level below has one (the window showed it blank and kept it so)."""
-    out = {str(level): list(entries) for level, entries in presets.items()}
-    for level in sorted(int(k) for k in PRESETS):
-        key, below = str(level), out.get(str(level - 1))
-        if key not in out:
-            out[key] = list(below) if below else list(PRESETS[key])
-        elif key in SAVED_BLANK and not out[key] and below:
-            out[key] = list(below)
-    return out
-
-
-# Castle levels a version's window saved empty in every file from before them.
-SAVED_BLANK = {"15"}
-
-
 PROFILE = Path(__file__).parent / "profiles" / "bluestacks-860x672.toml"
 
 
@@ -1462,75 +1347,11 @@ def ensure_config(path: str | Path) -> bool:
     return True
 
 
-def _siege_out_of_main(clan: ClanConfig) -> None:
-    """Siege machines picked among the main troops (before they had their own
-    list) move to the siege list; old slugs ("battle_blimp") become names."""
-    from farmbot.units import BY_NAME, BY_SLUG
-
-    def is_siege(name: str) -> bool:
-        return name in BY_NAME and BY_NAME[name].kind == "siege"
-
-    siege = []
-    for name in clan.donate_siege:
-        unit = BY_SLUG.get(str(name).strip().lower()) or BY_NAME.get(str(name).strip())
-        siege.append(unit.name if unit else name)
-    siege += [n for n in clan.donate_main if is_siege(n)]
-    clan.donate_main = [n for n in clan.donate_main if not is_siege(n)]
-    clan.donate_siege = list(dict.fromkeys(siege))
-
-
-# Where the starting profile read your resources before 0.6.3: too narrow
-# for a number starting with a wide digit ("20 000 000" read as
-# 10 000 000). Settings still holding them get the wider ones.
-OLD_OWN_REGIONS = {"own_gold": [-195, 25, 130, 32], "own_elixir": [-195, 78, 130, 32],
-                   "own_dark": [-160, 130, 95, 32]}
-NEW_OWN_REGIONS = {"own_gold": [-215, 25, 150, 32], "own_elixir": [-215, 78, 150, 32],
-                   "own_dark": [-180, 130, 115, 32]}
-
-
-def _widen_own_regions(regions: RegionsConfig) -> None:
-    for name, old in OLD_OWN_REGIONS.items():
-        if list(getattr(regions, name)) == old:
-            setattr(regions, name, list(NEW_OWN_REGIONS[name]))
-
-
-# Offsets that put troops a tile or more out (before 1.0.1): files still
-# holding them get the ones that sit right at the line.
-OLD_OFFSETS = {"redline": 12, "zone": 30}
-
-
-def _closer_offsets(config: Config) -> None:
-    for name, old in OLD_OFFSETS.items():
-        part = getattr(config, name)
-        if part.offset_px == old:
-            part.offset_px = type(part).offset_px
-
-
 def _count_font(bar: BarConfig) -> None:
     """Before 0.9.7 the troop counts were read with the loot digits, which
     misread them (x68 as 50); settings still naming them get the bar's own."""
     if bar.count_font == "fonts/loot":
         bar.count_font = BarConfig.count_font
-
-
-def _upgrade_orders(config: Config) -> None:
-    """Each kind once, in the order given; any missing (an older file, or a
-    hand edit) go after, in the default order. "Heroes first" became a
-    place in that order, so builders then go to any kind of building."""
-    for obj, name, kinds in ((config.upgrade, "order", UPGRADE_ORDER),
-                             (config.builder, "upgrade_order", BUILDER_UPGRADE_ORDER)):
-        given = [k for k in dict.fromkeys(getattr(obj, name)) if k in kinds]
-        setattr(obj, name, given + [k for k in kinds if k not in given])
-    for obj, name in ((config.upgrade, "first"), (config.builder, "upgrade_first")):
-        if getattr(obj, name) == "hero":
-            setattr(obj, name, "none")
-
-
-def _two_spell_choices(attack: AttackConfig) -> None:
-    """The window offers only Auto and Bat Spells only: settings (or a share
-    code) still holding "Bats + quakes" or "All spells" cast them by Auto."""
-    if attack.spells in ("earthquake", "all"):
-        attack.spells = "auto"
 
 
 def load_config(path: str | Path | None) -> Config:
@@ -1541,6 +1362,10 @@ def load_config(path: str | Path | None) -> Config:
     if path is not None:
         # utf-8-sig: Notepad (and PowerShell) can save the file with a byte-order mark.
         data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
+        # The page had a password in its address; now it's a PIN, set or not. Without one the whole network
+        # could look, so other devices wait until that's chosen.
+        if isinstance(page := data.get("web"), dict) and page.get("token"):
+            page["lan"] = False
         # One switch for all of it, from before each habit had its own.
         human_like = data.get("bot", {}).pop("human_like", None) if isinstance(data.get("bot"), dict) else None
         _merge(config, data, "")
@@ -1572,24 +1397,6 @@ def new_settings(config: Config, path: Path, shipped: Path) -> list[str]:
     return added
 
 
-def _toml_value(value: Any) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return repr(value)
-    if isinstance(value, str):
-        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    if isinstance(value, list):
-        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
-    if isinstance(value, dict):  # an inline table (attack.army's entries)
-        return "{" + ", ".join(f"{_toml_key(str(k))} = {_toml_value(v)}" for k, v in value.items()) + "}"
-    raise TypeError(f"cannot write {type(value).__name__} to TOML")
-
-
-def _toml_key(key: str) -> str:
-    return key if key and all(c.isalnum() or c in "_-" for c in key) else _toml_value(key)
-
-
 def dump_config(config: Config) -> str:
     """The whole config as TOML; it round-trips through :func:`load_config`."""
     lines: list[str] = []
@@ -1605,33 +1412,6 @@ def dump_config(config: Config) -> str:
     for name, data in asdict(config).items():
         table(name, data)
     return "\n".join(lines)
-
-
-BACKUPS = "backups"  # beside the settings file
-BACKUP_DAYS = 14  # a settings file's copies kept: its newest days
-
-
-def backup_settings(path: Path, today: date | None = None, keep: int = BACKUP_DAYS) -> Path | None:
-    """Before a settings file is first changed on a day, a copy of it as it
-    was: ``backups/<name>.<YYYY-MM-DD><ext>`` beside it, the ``keep`` newest
-    kept. The copy, or None (one is there for today already, or it
-    couldn't be made: saving goes on regardless)."""
-    day = (today or date.today()).isoformat()
-    folder = path.parent / BACKUPS
-    copy = folder / f"{path.stem}.{day}{path.suffix}"
-    if copy.exists():
-        return None
-    try:
-        folder.mkdir(exist_ok=True)
-        copy.write_bytes(path.read_bytes())
-        dated = re.compile(rf"{re.escape(path.stem)}\.\d{{4}}-\d{{2}}-\d{{2}}{re.escape(path.suffix)}$")
-        old = sorted(p for p in folder.iterdir() if dated.match(p.name))
-        for stale in old[:max(0, len(old) - keep)]:
-            stale.unlink()
-    except OSError as exc:
-        log.warning("Settings not backed up to %s: %s", folder, exc)
-        return None
-    return copy
 
 
 def save_config(config: Config, path: str | Path) -> None:
@@ -1662,16 +1442,6 @@ def save_config(config: Config, path: str | Path) -> None:
         raise
 
 
-def _leaves(data: dict[str, Any], prefix: tuple[str, ...] = ()) -> dict[tuple[str, ...], Any]:
-    out: dict[tuple[str, ...], Any] = {}
-    for key, value in data.items():
-        if isinstance(value, dict):
-            out.update(_leaves(value, prefix + (key,)))
-        else:
-            out[prefix + (key,)] = value
-    return out
-
-
 def _updated_toml(text: str, saved: Config, config: Config) -> str | None:
     """``text`` (which loads as ``saved``) edited to load as ``config``;
     ``None`` if it can't be done line by line."""
@@ -1686,51 +1456,18 @@ def _updated_toml(text: str, saved: Config, config: Config) -> str | None:
             # Save the master with the full selection when first editing an older file.
             changes.update({path: after[path] for path in obstacle_paths if path[1] not in bot})
     lines = text.splitlines()
+    if tomllib.loads(text).get("web", {}).get("token"):  # (gone from the file, or loading it would turn lan off again)
+        table: tuple[str, ...] | None = ()
+        kept = []
+        for line in lines:
+            table = _table_of(line) or table
+            if table != ("web",) or line.split("=")[0].strip() != "token":
+                kept.append(line)
+        lines = kept
+        changes["web", "lan"] = config.web.lan
     for path, value in changes.items():
         _set_line(lines, path[:-1], path[-1], value)
     result = "\n".join(lines) + "\n"
     check = Config()
     _merge(check, tomllib.loads(result), "")
     return result if check == config else None
-
-
-def _table_of(line: str) -> tuple[str, ...] | None:
-    stripped = line.strip()
-    if not (stripped.startswith("[") and stripped.endswith("]")) or stripped.startswith("[["):
-        return None
-    path, node = [], tomllib.loads(stripped)
-    while isinstance(node, dict) and len(node) == 1:
-        key, node = next(iter(node.items()))
-        path.append(key)
-    return tuple(path)
-
-
-def _key_of(line: str) -> str | None:
-    stripped = line.strip()
-    if not stripped or stripped.startswith(("#", "[")):
-        return None
-    parsed = tomllib.loads(stripped)  # a value spread over several lines raises: fall back
-    if len(parsed) != 1 or isinstance(next(iter(parsed.values())), dict):
-        raise ValueError("dotted keys are not edited in place")
-    return next(iter(parsed))
-
-
-def _set_line(lines: list[str], table: tuple[str, ...], key: str, value: Any) -> None:
-    entry = f"{_toml_key(key)} = {_toml_value(value)}"
-    current, start, last = None, None, None
-    for i, line in enumerate(lines):
-        header = _table_of(line)
-        if header is not None:
-            current = header
-            if header == table:
-                start = last = i
-            continue
-        if current == table and _key_of(line) is not None:
-            last = i
-            if _key_of(line) == key:
-                lines[i] = entry
-                return
-    if start is None:
-        lines.extend(["", "[" + ".".join(_toml_key(k) for k in table) + "]", entry])
-    else:
-        lines.insert(last + 1, entry)

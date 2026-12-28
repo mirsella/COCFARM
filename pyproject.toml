@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "farmbot"
-version = "1.15.0"
-description = "Clean-room Clash of Clans farming bot for Android emulators (ADB + OpenCV)"
+version = "1.16.0"
+description = "TwinHalls: on-device village automation and the COCFARM desktop engine"
 requires-python = ">=3.11"
 classifiers = ["License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)"]
 dependencies = [
@@ -28,7 +28,7 @@ cocfarm = "farmbot.cli:gui_main"  # the GUI without a console window
 include = ["farmbot*"]
 
 [tool.setuptools.package-data]
-farmbot = ["assets/*.png", "profiles/*.toml", "ocr.ps1", "ocr_lines.ps1"]
+farmbot = ["assets/*.png", "assets/*.json", "profiles/*.toml", "ocr.ps1", "ocr_lines.ps1", "attack_knowledge.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

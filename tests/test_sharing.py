@@ -17,7 +17,6 @@ def _private(cfg: Config) -> Config:
     cfg.device.serial = "127.0.0.1:5555"
     cfg.notify.discord_webhook = "https://discord.com/api/webhooks/1/secret"
     cfg.notify.telegram_token = "123:secret"
-    cfg.web.token = "secret"
     cfg.storage.gold = 12_000_000
     cfg.bot.update_repo = "jdoe/COCFARM"
     cfg.bot.templates = "C:/Users/jdoe/pictures"

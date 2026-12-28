@@ -17,14 +17,26 @@ from farmbot.game import Game, T
 log = logging.getLogger(__name__)
 
 LOGIN_TIMEOUT = 90.0  # seconds to wait for a village after starting the game
+BOOT_TIMEOUT = 60.0  # seconds to wait for an emulator just opened to say what's installed
 
 
-def installed(device: Device, package: str) -> bool:
-    """Whether ``package`` is installed on ``device`` (False if it can't be asked)."""
-    try:
-        return f"package:{package}" in device.shell("pm", "list", "packages", package).split()
-    except DeviceError:
-        return False
+def installed(device: Device, package: str, timeout: float = BOOT_TIMEOUT, sleep: Callable[[float], None] = time.sleep,
+              clock: Callable[[], float] = time.monotonic) -> bool | None:
+    """Whether ``package`` is installed on ``device``. None if it can't say
+    within ``timeout``: an emulator still starting answers adb before it
+    knows its apps."""
+    deadline = clock() + timeout
+    while True:
+        try:
+            if f"package:{package}" in device.shell("pm", "list", "packages", package).split():
+                return True
+            if device.shell("getprop", "sys.boot_completed").strip() == "1":
+                return False
+        except DeviceError as exc:
+            log.debug("Couldn't ask what's installed: %s", exc)
+        if clock() >= deadline:
+            return None
+        sleep(3)
 
 
 def in_a_village(game: Game) -> bool:
@@ -46,3 +58,20 @@ def logged_in(game: Game, package: str, timeout: float = LOGIN_TIMEOUT,
         if clock() >= deadline:
             return False
         game.wait(3)
+
+
+def why_not(game: Game) -> str:
+    """What keeps the village from showing: "login" (no account signed in),
+    "maintenance", "language" (Android isn't in English, so the game
+    probably isn't), "display" (a device COCFARM doesn't set up, on another
+    screen size or density), or "" (not known)."""
+    from farmbot import display, language, screens
+
+    screen = screens.identify(game)
+    if screen is screens.Screen.LOGIN:
+        return "login"
+    if screen is screens.Screen.MAINTENANCE:
+        return "maintenance"
+    if not language.is_english(language.android_language(game.device)):
+        return "language"
+    return "display" if display.check(game.device, fix=False) else ""

@@ -56,7 +56,7 @@ def test_break_by_must_be_attacks_or_minutes():
 # -- looking at the chat -----------------------------------------------
 def test_the_chat_is_looked_at_every_n_to_m_minutes(make_game, monkeypatch):
     looks = []
-    monkeypatch.setattr(clan, "donate", lambda game, cfg, close=True: looks.append(game.clock()) or 0)
+    monkeypatch.setattr(clan, "donate", lambda game, cfg, close=True, further=True: looks.append(game.clock()) or 0)
     cfg = donor()
     cfg.clan.donate_every_min = cfg.clan.donate_every_max = 5
     game, _ = make_game(lambda d: None)
@@ -69,7 +69,7 @@ def test_the_chat_is_looked_at_every_n_to_m_minutes(make_game, monkeypatch):
 
 def test_with_no_interval_it_looks_every_round(make_game, monkeypatch):
     looks = []
-    monkeypatch.setattr(clan, "donate", lambda game, cfg, close=True: looks.append(1) or 0)
+    monkeypatch.setattr(clan, "donate", lambda game, cfg, close=True, further=True: looks.append(1) or 0)
     game, _ = make_game(lambda d: None)
     bot = Bot(game, donor())
     for _ in range(4):

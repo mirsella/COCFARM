@@ -154,14 +154,15 @@ def request_troops(game: Game, cfg: ClanConfig, close: bool = True) -> tuple[boo
     button's cooldown timer; ``None`` if unknown). A Request button with a
     gem price is on cooldown and is never pressed. (With the Clan Castle
     emptied first, the request goes from the army window instead:
-    ``request_from_army``.)"""
+    ``request_from_army``.) A request that couldn't be tried (the chat or
+    the request window didn't open) gives 0 s: due again the next round."""
     missing = _missing(game, (T.OPEN_CHAT, T.CLOSE_CHAT, T.REQUEST, T.REQUEST_SEND))
     if missing:
         log.warning("Cannot request troops; missing pictures: %s", ", ".join(missing))
         return False, None
     if not _open_chat(game):
         log.info("Couldn't open the clan chat")
-        return False, None
+        return False, 0.0
     if game.has(T.NO_CLAN) and game.find(T.NO_CLAN):
         log.info("Not in a clan: can't request troops")
         _close_chat(game)
@@ -190,7 +191,8 @@ def request_troops(game: Game, cfg: ClanConfig, close: bool = True) -> tuple[boo
             last = wait
         log.info("The next request in %s", f"{wait / 60:.0f} min at most" if wait else "an unknown time")
     elif _request_free(game):
-        log.info("The request didn't go out, though its button is free")
+        log.info("The request didn't go out, though its button is free: trying again next round")
+        wait = 0.0
     else:
         log.info("Request is on cooldown%s", f" for {wait / 60:.0f} more min" if wait else "")
     if close:
@@ -381,18 +383,16 @@ def _drop_open_request(game: Game) -> Rect | None:
 
 
 def _close_army(game: Game) -> None:
-    """The army window's X, then the battle menu under it (Back closes it,
-    as ``screens.settle`` does): each as soon as it shows, not after a set
-    wait. Anything else left open goes to ``screens.settle``."""
+    """The army window's X, then the battle menu under it (a tap beside it,
+    ``screens.close_battle_menu``; never Android's Back): each as soon as it
+    shows, not after a set wait. Anything else left open goes to
+    ``screens.settle``."""
     from farmbot import screens
 
     game.refresh()
     if game.find(T.REMOVE_TROOPS) is None and game.find(T.CASTLE_ROW) is not None and game.click(T.CLOSE):
         game.wait_for(T.FIND_MATCH, timeout=SHORT_CLOSE_TIMEOUT, interval=CLOSE_POLL)
-    back = getattr(game.device, "back", None)
-    if back and game.find(T.FIND_MATCH) is not None:
-        back()
-        game.screen = None
+    if game.find(T.FIND_MATCH) is not None and screens.close_battle_menu(game):
         if game.wait_for(T.BATTLE, timeout=WINDOW_CLOSE_TIMEOUT, interval=CLOSE_POLL) is not None:
             return
     screens.settle(game)
@@ -415,12 +415,27 @@ def _send_request(game: Game) -> bool:
     return False
 
 
+# Requests further up the chat: dragged down a page at a time (slowing to a
+# stop, so nothing's flung past), then flicked back to the newest message.
+CHAT_MESSAGES = [20, 70, 470, 760]  # [x, y, w, h]: the messages alone, without the chat's edge
+CHAT_PAGES = 3  # pages looked up at most, each visit
+CHAT_DRAG = (250, 260, 700)  # x, then y from and to: overlaps the page before by about two requests
+CHAT_DRAG_MS = 900
+CHAT_FLICK_MS = 200
+CHAT_REST = 0.25  # s before the first look at a chat let go of...
+CHAT_POLL = 0.1  # ...then looks this far apart until it's at rest
+CHAT_LOOKS = 8  # looks at most
+CHAT_MOVED = 0.02  # share of the chat's pixels changed (by SAME_GREY) by a drag that moved it (4 px already change 0.08)
+CHAT_BLANK = 2.0  # spread of the chat's pixels while it hasn't loaded (0.04; with messages over 30)
+CHAT_LOAD_LOOKS = 10  # looks, CHAT_LOAD_POLL s apart, for its messages to show
+CHAT_LOAD_POLL = 0.3
 CHAT_CLOSE_SPOT = (250, 150)  # a tap here, on the chat, closes the donate window
 MAX_OPENS = 12  # donate windows opened in one visit at most
 # A request's bubble, from its Donate button: who asks, what for, and its
 # room ("35/45"...). It tells requests apart wherever the chat has moved
 # them (a request filling up, or a new message, moves the others).
 BUBBLE = (-370, -150, 330, 166)  # x, y, w, h from the button's centre
+BUBBLE_TOP = -130  # from the button's centre up to the units it names
 SAME_BUBBLE = 0.0005  # share of a bubble's pixels changed (by SAME_GREY) below which it's the same request (another name alone changes more)
 SAME_GREY = 40
 SAME_PLACE = 12  # px: a Donate button this close to where it was is the same one (a message moves it further)
@@ -450,10 +465,77 @@ def _close_window(game: Game) -> None:
             return
 
 
-def donate(game: Game, cfg: ClanConfig, close: bool = True) -> int:
-    """Fill every open request in clan chat, the ones that come in
-    meanwhile too: the main units first, then the biggest that fit (see
-    farmbot/tasks/donate.py). Returns units given."""
+def _messages(game: Game, screen: np.ndarray) -> np.ndarray:
+    """The chat's messages on ``screen``."""
+    r = game.region(CHAT_MESSAGES)
+    return screen[r.y:r.y + r.h, r.x:r.x + r.w]
+
+
+def _wait_loaded(game: Game) -> None:
+    """The chat can open blank and fill a moment later: wait for a message."""
+    for _ in range(CHAT_LOAD_LOOKS):
+        if float(_messages(game, game._current()).std()) >= CHAT_BLANK:
+            return
+        game.wait(CHAT_LOAD_POLL, exact=True)
+        game.refresh()
+
+
+def _changed(a: np.ndarray, b: np.ndarray) -> bool:
+    return float((np.abs(a.astype(np.int16) - b.astype(np.int16)).max(axis=2) >= SAME_GREY).mean()) >= CHAT_MOVED
+
+
+def _scroll_chat(game: Game, up: bool) -> bool:
+    """Move the open chat a page up (older messages), or flick it towards
+    its newest. False if it didn't move: it was at that end."""
+    from farmbot.tasks.donate import slow_drag
+
+    before = _messages(game, game._current()).copy()
+    x, y1, y2 = CHAT_DRAG
+    if not up:
+        game.swipe(x, y2, x, y1, CHAT_FLICK_MS)
+    elif not slow_drag(game, x, y1, x, y2, CHAT_DRAG_MS):
+        game.swipe(x, y1, x, y2, CHAT_DRAG_MS)
+    game.wait(CHAT_REST, exact=True)
+    last = _messages(game, game.refresh())
+    for _ in range(CHAT_LOOKS):
+        game.wait(CHAT_POLL, exact=True)
+        now = _messages(game, game.refresh())
+        still, last = not _changed(last, now), now
+        if still:
+            break
+    return _changed(before, last)
+
+
+def _chat_to_newest(game: Game) -> None:
+    for _ in range(CHAT_PAGES + 1):
+        if not _scroll_chat(game, up=False):
+            return
+
+
+def _chat_shown(game: Game) -> bool:
+    """The chat is open, or opened again: a tap meant for a donate window
+    that closed just then (others filled its request) lands on the village
+    and can shut it, with requests still waiting."""
+    game.refresh()
+    if game.find(T.CLOSE_CHAT):
+        return True
+    if game.find(T.DONATE_WINDOW):
+        _close_window(game)  # (it was hidden by a message of the game's, and taken for closed)
+        if game.find(T.CLOSE_CHAT):
+            return True
+    log.info("The clan chat closed while donating: opening it again")
+    game.deselect()  # (a building that tap selected)
+    if not _open_chat(game):
+        return False
+    _wait_loaded(game)
+    return True
+
+
+def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True) -> int:
+    """Fill every open request in clan chat: the ones on show, then those up
+    to CHAT_PAGES further up, then the ones that came in meanwhile. The main
+    units first, then the biggest that fit (see farmbot/tasks/donate.py).
+    ``further``: off, only the ones on show. Returns units given."""
     from farmbot.tasks.donate import donate_open_window
 
     missing = _missing(game, (T.OPEN_CHAT, T.CLOSE_CHAT, T.DONATE, T.DONATE_WINDOW))
@@ -467,14 +549,34 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True) -> int:
         return 0
     if not _open_chat(game):
         return 0
-    donated = done = 0
+    _wait_loaded(game)
+    donated = done = pages = opened = 0
+    top = back = False  # at the oldest message; at the newest again, after looking further up
     handled: list[np.ndarray] = []  # the bubbles of requests done with, as they look now
-    for _ in range(MAX_OPENS):
-        chat = game.refresh()  # the requests' bubbles, before a window covers them
+    while opened < MAX_OPENS:
+        if not _chat_shown(game):
+            break
+        chat = game.screen  # the requests' bubbles, before a window covers them
         requests = [m for m in sorted(game.find_all(T.DONATE), key=lambda m: m.y)
                     if not any(same_bubble(bubble(chat, m.point), b) for b in handled)]
+        more = further and not (top or back or pages >= CHAT_PAGES)
+        if more:
+            # One cut by the chat's top edge waits for the next page: the
+            # units it names are read off its bubble.
+            requests = [m for m in requests if m.y + BUBBLE_TOP >= CHAT_MESSAGES[1]]
         if not requests:
-            break
+            if back:
+                break
+            if more:
+                top = not _scroll_chat(game, up=True)
+                pages += not top
+                continue
+            if not pages:
+                break  # (all of the chat is on show)
+            _chat_to_newest(game)
+            back = True
+            continue
+        opened += 1
         request = requests[0]
         handled.append(bubble(chat, request.point))
         game.tap_match(request)
@@ -493,6 +595,8 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True) -> int:
         still = [m for m in game.find_all(T.DONATE) if abs(m.y - request.y) <= SAME_PLACE]
         if still:
             handled.append(bubble(after, still[0].point))
+    if pages and not back and _chat_shown(game):
+        _chat_to_newest(game)
     if close:
         _close_chat(game)
     if donated:

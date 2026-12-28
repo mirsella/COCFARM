@@ -117,7 +117,7 @@ def test_pause_waits_for_resume(make_game, monkeypatch):
         if len(waits) == 3:
             bot.pause_event.clear()  # Resume pressed
 
-    monkeypatch.setattr(bot.game, "wait", wait)
+    monkeypatch.setattr(bot.game, "rest", wait)
     said = []
     bot._on_status = said.append
     bot._wait_for_other_device()

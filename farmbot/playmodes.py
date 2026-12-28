@@ -1,4 +1,4 @@
-"""Modes: how an account plays (Farm, War, Ranked, Donate only...), saved
+"""Modes: how an account plays (Farm, Dark elixir, War, Donate only...), saved
 under a name and picked on the Dashboard.
 
 A mode keeps the account's army and attack settings (``[attack]``, the
@@ -9,9 +9,11 @@ walls, the schedule...) belongs to the account whatever its mode.
 
 Each account keeps its own modes, in ``<profile>.modes.json`` beside its
 profile (``modes.json`` beside the settings file before any account was
-seen): ``{"active": "Farm", "modes": {"Farm": {...}, ...}}``. The mode in
-use follows the settings: a change to them is kept in it (``capture``).
-A mode can be copied to another account.
+seen): ``{"active": "Farm", "modes": {"Farm": {...}, ...}, "given": [...]}``.
+The mode in use follows the settings: a change to them is kept in it
+(``capture``). A mode can be copied to another account. ``given``: the
+built-in modes added since that the account was offered (``DARK``), so one
+it deleted doesn't come back.
 
 War and ranked battles can be fought with another mode (war.strategy,
 ranked.strategy naming it): its attack settings and army for those battles
@@ -24,6 +26,7 @@ import copy
 import json
 import logging
 import os
+import threading
 from dataclasses import asdict, fields, replace
 from pathlib import Path
 
@@ -37,6 +40,8 @@ MAX_NAME = 40
 SWITCHES = ("bot.mode", "bot.auto_first", "war.enabled", "war.strategy", "ranked.enabled", "ranked.strategy",
             "clan.donate", "clan.request_troops", "capital.raid", "clan_games.enabled")
 FARM, WAR, RANKED, DONATE, BUILDER, BOTH = "Farm", "War", "Ranked", "Donate only", "Builder only", "Both villages"
+DARK = "Dark elixir"  # dark elixir runs (attack.dark_run), on bases with at least MIN_DARK
+MIN_DARK = 3_000
 
 
 def path_for(settings: str | Path, profile: str = "", config: Config | None = None) -> Path:
@@ -77,19 +82,22 @@ def clean_name(name: str) -> str:
 class Store:
     """An account's modes, as read from its file."""
 
-    def __init__(self, path: Path, active: str = "", modes: dict[str, dict] | None = None):
+    def __init__(self, path: Path, active: str = "", modes: dict[str, dict] | None = None,
+                 given: list[str] | None = None, whole: bool = True):
         self.path = path
         self.active = active
         self.modes: dict[str, dict] = modes or {}
+        self.given: list[str] = given or []  # built-in modes offered to an account that had modes already
+        self.whole = whole  # nothing in the file was left out as unusable
 
     def names(self) -> list[str]:
         return list(self.modes)
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix(".tmp")
-        temp.write_text(json.dumps({"active": self.active, "modes": self.modes}, indent=1, ensure_ascii=False),
-                        encoding="utf-8")
+        temp = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")  # (the farm and the window both save)
+        temp.write_text(json.dumps({"active": self.active, "modes": self.modes, "given": self.given}, indent=1,
+                                   ensure_ascii=False), encoding="utf-8")
         os.replace(temp, self.path)
 
 
@@ -104,10 +112,13 @@ def load(path: Path) -> Store:
         return Store(Path(path))
     if not isinstance(data, dict):
         return Store(Path(path))
-    modes = data.get("modes")
-    modes = {str(k): v for k, v in modes.items() if isinstance(v, dict)} if isinstance(modes, dict) else {}
+    saved = data.get("modes")
+    modes = {str(k): v for k, v in saved.items() if isinstance(v, dict)} if isinstance(saved, dict) else {}
     active = str(data.get("active") or "")
-    return Store(Path(path), active if active in modes else "", modes)
+    given = data.get("given")
+    given = [name for name in given if isinstance(name, str)] if isinstance(given, list) else []
+    whole = isinstance(saved, dict) and len(modes) == len(saved) and (not active or active in modes)
+    return Store(Path(path), active if active in modes else "", modes, given, whole)
 
 
 def _get(config: Config, path: str):
@@ -159,6 +170,12 @@ def starting(config: Config) -> dict[str, dict]:
 
     modes = {
         FARM: made(search__maintain_only=False, bot__mode="home"),
+        # (Nothing may let a base with less dark elixir through: no other minimum, none lowered on a
+        # long search, and no battle for the Star Bonus or the league bonus, which take any base.)
+        DARK: made(search__maintain_only=False, bot__mode="home", attack__dark_run=True, attack__star_bonus=False,
+                   attack__league_bonus=False, search__min_gold=0, search__min_elixir=0,
+                   search__min_dark=max(MIN_DARK, config.search.min_dark), search__minimums_by_hand=True,
+                   search__match_any=False, search__min_loot_reach=0.0, search__lower_after=0),
         WAR: made(search__maintain_only=True, bot__mode="home", war__enabled=True, war__strategy="auto",
                   ranked__enabled=False),
         RANKED: made(search__maintain_only=True, bot__mode="home", ranked__enabled=True, ranked__strategy="auto",
@@ -174,16 +191,38 @@ def starting(config: Config) -> dict[str, dict]:
 
 def ensure(path: Path, config: Config) -> Store:
     """The account's modes, the starting ones made (Farm in use) if it has
-    none yet."""
+    none yet. An account with modes from before ``DARK`` is given that one,
+    once: the mode in use and the others stay as they are."""
     store = load(path)
     if store.modes:
-        return store
+        return _give_new(store, config)
     store.modes = starting(config)
-    store.active = FARM
+    store.active, store.given = FARM, [DARK]
     try:
         store.save()
     except OSError as exc:
         log.warning("Modes not saved to %s: %s", path, exc)
+    return store
+
+
+def _give_new(store: Store, config: Config) -> Store:
+    """``store`` with ``DARK`` added, unless it was given already (deleted
+    since, maybe). A mode of the account's own by that name counts as it.
+    It's made from the Farm mode: the one in use may be War, with its army."""
+    if DARK in store.given or not store.whole:
+        return store  # (not whole: saving would lose for good what couldn't be read)
+    if DARK not in store.modes:
+        try:
+            made = starting(apply(config, store.modes[FARM]))
+        except (KeyError, ValueError, TypeError, AttributeError):  # (no Farm mode, or one that can't be used)
+            made = starting(config)
+        store.modes[DARK] = made[DARK]
+    store.given.append(DARK)
+    try:
+        store.save()
+    except OSError as exc:
+        log.warning("The \"%s\" mode not added to %s: %s", DARK, store.path, exc)
+        return load(store.path)  # (not offered: picked, it wouldn't be in the file; tried again next time)
     return store
 
 

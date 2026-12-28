@@ -53,7 +53,8 @@ jobs:
       - name: A release needs its What's new notes
         if: steps.release.outputs.tag != ''
         run: python packaging/check_whatsnew.py ${{ steps.release.outputs.tag }}
-      - run: python packaging/build.py
+      # A release needs every text translated (--release); other builds only name those still waiting.
+      - run: python packaging/build.py ${{ steps.release.outputs.tag != '' && '--release' || '' }}
       - name: Self-test the built exe
         shell: pwsh
         run: |

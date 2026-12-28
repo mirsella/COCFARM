@@ -116,6 +116,30 @@ def test_no_server_yet_falls_back_to_adb_exe():
     assert ran and ran[0][-3:] == ["shell", "getprop", "sys.boot_completed"]
 
 
+def test_a_connection_held_back_isnt_waited_for_every_time(monkeypatch):
+    """(Live, 25 Dec: every command waited 30 s, and a battle lasted 15 minutes.)"""
+    from farmbot import adb_server
+
+    server = FakeServer(lambda s: v2(b"direct\n"))
+    tried, ran, now, real = [], [], [1000.0], socket.create_connection
+
+    def held(at, timeout):
+        tried.append(timeout)
+        raise socket.timeout("timed out")
+
+    monkeypatch.setattr(adb_server, "_held_back", {})
+    monkeypatch.setattr(adb_server.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(adb_server.socket, "create_connection", held)
+    d = make(server)
+    d._run = lambda cmd: ran.append(cmd) or b"adb.exe\n"
+    assert [d.shell("echo") for _ in range(5)] == ["adb.exe\n"] * 5
+    assert len(ran) == 5 and tried == [adb_server.CONNECT_WAIT]  # one short wait, not five
+    monkeypatch.setattr(adb_server.socket, "create_connection", real)
+    now[0] += adb_server.HELD_BACK + 1
+    assert d.shell("echo") == "direct\n" and len(ran) == 5  # let through again
+    assert not adb_server._held_back
+
+
 def test_a_stand_in_runner_is_always_used():
     d = AdbDevice("127.0.0.1:5555", "adb", runner=lambda cmd: b"x", server_port=1)
     assert not d._direct and d.shell("echo") == "x"
@@ -197,3 +221,132 @@ def test_an_answer_claiming_more_than_any_adb_answer_is_refused_unread():
 
     with pytest.raises(DeviceError, match="claimed"):
         adb_server._read_exact(Silent(), adb_server.MAX_READ + 1)
+
+
+# A frozen adb server (live, 27 Dec: it held its port and answered nobody, Windows couldn't end it, and BlueStacks
+# was restarted over and over for nothing).
+
+FROZEN = "adb timed out: adb -P {port} connect 127.0.0.1:5705"
+CANT_BIND = ("adb failed (1): error: could not install *smartsocket* listener: cannot bind to 127.0.0.1:{port}: "
+             "Only one usage of each socket address\n* failed to start daemon *\nerror: cannot connect to daemon")
+
+
+@pytest.fixture
+def silent(monkeypatch):
+    """A server that takes connections and never answers, as COCFARM's own for "adb"."""
+    from farmbot import adb_server
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    port = sock.getsockname()[1]
+    monkeypatch.setattr(adb_server, "PROBE_WAIT", 1.5)  # (a busy PC takes over 0.2 s to connect)
+    monkeypatch.setattr(adb_server, "_held_back", {})
+    monkeypatch.setattr(device, "SERVER_PORT", port)
+    monkeypatch.setattr(device, "_ports", {})
+    monkeypatch.setattr(device, "_left", set())
+    yield port
+    sock.close()
+
+
+@pytest.mark.parametrize("said", [FROZEN, CANT_BIND])
+def test_a_frozen_server_is_left_for_one_on_another_port(silent, said):
+    ran = []
+
+    def runner(cmd):
+        ran.append(cmd)
+        if cmd[2] == str(silent):
+            raise DeviceError(said.format(port=silent))
+        return b"connected to 127.0.0.1:5705"
+
+    d = AdbDevice("127.0.0.1:5705", "adb", runner)
+    with pytest.raises(DeviceError):
+        d.connect()
+    d.connect()  # the emulator's loop tries again: on the new server
+    moved = int(ran[-1][2])
+    assert moved != silent and d._port == moved
+    assert AdbDevice("127.0.0.1:5705", "adb", runner)._port == moved  # every new device too
+    assert device.server_port_for("C:/other/adb.exe") not in (silent, moved)  # another adb keeps its own
+
+
+def test_two_devices_on_a_frozen_server_move_to_the_same_one(silent):
+    def runner(cmd):
+        raise DeviceError(FROZEN.format(port=cmd[2]))
+
+    devices = [AdbDevice(f"127.0.0.1:{n}", "adb", runner) for n in (5705, 5715)]
+    for d in devices:
+        with pytest.raises(DeviceError):
+            d.shell("echo")
+    assert devices[0]._port == devices[1]._port != silent
+
+
+def test_a_server_that_answers_is_kept_when_the_emulator_doesnt(monkeypatch):
+    server = FakeServer(lambda s: b"")
+    monkeypatch.setattr(device, "SERVER_PORT", server.port)
+    monkeypatch.setattr(device, "_ports", {})
+
+    def runner(cmd):
+        raise DeviceError(FROZEN.format(port=cmd[2]))
+
+    d = AdbDevice("127.0.0.1:5705", "adb", runner)
+    with pytest.raises(DeviceError):
+        d.connect()
+    assert d._port == server.port == device.server_port_for("adb")
+
+
+def test_a_silent_server_is_kept_while_adb_exe_gets_through(silent):
+    """(A firewall holding back COCFARM's own connections, 25 Dec: adb.exe's still worked.)"""
+    def refused(cmd):
+        raise DeviceError("adb failed (1): error: device offline")
+
+    d = AdbDevice("127.0.0.1:5705", "adb", refused)
+    with pytest.raises(DeviceError):
+        d.connect()
+    assert d._port == silent
+
+
+def test_a_server_is_kept_while_the_pc_holds_back_every_local_connection(silent, monkeypatch):
+    from farmbot import adb_server
+
+    def held(at, timeout):
+        raise socket.timeout("timed out")
+
+    monkeypatch.setattr(adb_server.socket, "create_connection", held)
+
+    def runner(cmd):
+        raise DeviceError(FROZEN.format(port=cmd[2]))
+
+    d = AdbDevice("127.0.0.1:5705", "adb", runner)
+    with pytest.raises(DeviceError):
+        d.connect()
+    assert d._port == silent
+
+
+def test_a_port_with_no_server_on_it_isnt_a_frozen_one(monkeypatch):
+    """(Live, 27 Dec: a PC whose closed ports say nothing at all, instead of refusing.)"""
+    free = socket.socket()
+    free.bind(("127.0.0.1", 0))
+    port = free.getsockname()[1]
+    free.close()
+    monkeypatch.setattr(device, "SERVER_PORT", port)
+    monkeypatch.setattr(device, "_ports", {})
+    monkeypatch.setattr(device, "_left", set())
+    monkeypatch.setattr(device, "frozen", lambda port: True)
+
+    def runner(cmd):
+        raise DeviceError(FROZEN.format(port=cmd[2]))
+
+    d = AdbDevice("127.0.0.1:5705", "adb", runner)
+    with pytest.raises(DeviceError):
+        d.connect()
+    assert d._port == port
+
+
+def test_the_usual_shared_server_is_never_left(silent):
+    def runner(cmd):
+        raise DeviceError(FROZEN.format(port=5037))
+
+    d = AdbDevice("127.0.0.1:5705", "adb", runner, server_port=0)
+    with pytest.raises(DeviceError):
+        d.connect()
+    assert d._server == [] and d._port == 5037

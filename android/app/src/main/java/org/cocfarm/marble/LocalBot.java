@@ -83,7 +83,7 @@ final class LocalBot {
         }
     }
 
-    /** COCFARM's folder, with this version's files. Settings and what the bot has learned stay. */
+    /** TwinHalls's folder, with this version's files. Settings and what the bot has learned stay. */
     private Path unpack() throws IOException {
         Path home = new File(context.getFilesDir(), "cocfarm").toPath();
         Path mark = home.resolve(UNPACKED);
@@ -94,7 +94,7 @@ final class LocalBot {
         try (InputStream in = context.getAssets().open("bot.zip"); ZipInputStream zip = new ZipInputStream(in)) {
             for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
                 Path to = home.resolve(entry.getName()).normalize();
-                if (!to.startsWith(home)) throw new IOException("Outside COCFARM's folder: " + entry.getName());
+                if (!to.startsWith(home)) throw new IOException("Outside TwinHalls's folder: " + entry.getName());
                 if (entry.isDirectory()) continue;
                 if (entry.getName().equals(SETTINGS) && Files.exists(to)) to = home.resolve(SHIPPED);
                 Files.createDirectories(to.getParent());

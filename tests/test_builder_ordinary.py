@@ -196,7 +196,7 @@ class OrdinaryCards(unittest.TestCase):
                 return
             if uncertain:
                 with patch.object(builder, 'start_battle'), \
-                     patch.object(builder, '_finish', side_effect=lambda *args: game.events.append('returned_home')), \
+                     patch.object(builder, '_finish', side_effect=lambda g, stages: game.events.append('returned_home') or builder.BattleResult(stages)), \
                      patch.object(builder, '_fire_abilities', side_effect=AssertionError('ability after uncertainty')):
                     call = lambda: builder.attack(game, cfg, on_deployment_error=lambda: game.events.append('original_frame'))
                     if run_bot:
@@ -267,6 +267,57 @@ class OrdinaryCards(unittest.TestCase):
             screen[cfg.card_y - 34:cfg.card_y - 18, left:end] = cv2.cvtColor(np.uint8([[colour]]), cv2.COLOR_HSV2BGR)[0, 0]
             self.assertAlmostEqual(builder.troop_health(screen, slot, cfg), share, delta=0.02)
         self.assertIsNone(builder.troop_health(np.full((920, 1177, 3), 40, np.uint8), slot, cfg))
+
+    def deploy_refused(self, refuses, troops=5):
+        """A second base: the hero lands, then the troops' taps on the map go through unless ``refuses(point, pass)``.
+        Returns the troops left in the bar, the passes made and what was logged."""
+        cfg = BuilderConfig(switch_hero=False)
+        ready, passes, slow = list(range(1, troops + 1)), [], []
+        corner = (200, 468)
+
+        def state(screen, x, cfg):
+            return "ready" if x in [builder.slot_x(i, cfg) for i in ready] else "out"
+
+        def send(point):
+            if ready and not refuses(point, len(passes)):
+                ready.pop(0)
+
+        def tap(x, y, **kw):
+            if y != cfg.card_y and (x, y) != corner:  # (the corner: the hero's own tap)
+                send((x, y))
+        game = SimpleNamespace(rng=random.Random(0), vision=object(), screen=None, clock=lambda: 0, tap=tap,
+                               refresh=lambda: np.zeros((920, 1177, 3), np.uint8), wait=lambda *a, **k: None,
+                               uses=lambda name: False, note=lambda *a: None, zoom_out=lambda **k: None,
+                               stop_fast_taps=lambda: slow.append(1),
+                               tap_many=lambda points, **k: (passes.append(points[0]), [send(p) for p in points]))
+        with patch.object(builder, 'pick_corner', return_value=('left', corner)), \
+             patch.object(builder, 'base_centre', return_value=(590, 450)), \
+             patch.object(builder, 'hero_out', side_effect=[False, True]), \
+             patch.object(builder, 'card_state', side_effect=state), \
+             patch('farmbot.builderparts.cards.card_state', side_effect=state), \
+             patch.object(builder, 'troop_count', return_value=1), \
+             self.assertLogs(builder.log, level='INFO') as logs:
+            builder.deploy_stage(game, cfg)
+        return ready, passes, slow, "\n".join(logs.output)
+
+    def test_troops_still_in_the_bar_after_two_passes_are_sent(self):
+        # (A Clan Games run: 3 cards left after the first pass, 1 after the second, never sent.)
+        dropped = iter([False, False, True, True, True, True, True, False, False, True])
+        left, passes, slow, logs = self.deploy_refused(lambda point, n: next(dropped, False))
+        self.assertEqual((left, slow), ([], []))
+        self.assertGreater(len(passes), 2)
+        self.assertNotIn("couldn't be placed", logs)
+
+    def test_a_point_that_takes_no_troop_is_moved(self):
+        # (The same run: all 5 refused twice, by the fast taps and the plain ones.) The corner is rock.
+        left, passes, slow, logs = self.deploy_refused(lambda point, n: point[0] < 250)
+        self.assertEqual((left, slow), ([], [1]))
+        self.assertGreater(passes[-1][0], 250)
+
+    def test_troops_the_game_never_takes_are_named_once_and_given_up(self):
+        left, passes, slow, logs = self.deploy_refused(lambda point, n: True)
+        self.assertEqual((len(left), len(passes)), (5, 2))
+        self.assertEqual(logs.count("5 troop card(s) couldn't be placed"), 1)
 
     def test_blue_card_is_ready(self):
         screen, _ = synthetic_cards()

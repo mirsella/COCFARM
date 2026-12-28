@@ -106,7 +106,7 @@ def visiting(real_vision, monkeypatch):
         done.append(("request", clock[0]))
         return True, 600.0
 
-    def donate(game, cfg, close=True):
+    def donate(game, cfg, close=True, further=True):
         done.append(("donate", clock[0]))
         raise RuntimeError("the game crashed while donating")
 
@@ -265,6 +265,87 @@ def test_a_request_filled_by_others_meanwhile_is_left_after_one_more_try(real_vi
     assert given == 2 and window.given == ["Wizard", "Wizard"]
     assert window.taps == 4  # turned down, tried once more (a missed tap?), then no more
     assert "No more troops for this request" in caplog.text
+
+
+def _turned_down(window, clock, left, seconds=0.0):
+    """From now on others have filled ``window`` to ``left`` spaces: the next
+    tap gives nothing, and only then do the cards that don't fit go grey. For
+    ``seconds`` the window's title is hidden (the game's message over it)."""
+    plain_tap, plain_screen, state = window.tap, window.screen, {"down": False, "until": 0.0}
+
+    def tap(x, y):
+        if window.given and not state["down"]:
+            window.taps += 1
+            state.update(down=True, until=clock.now + seconds)
+            window.space = left
+            for screen in window.pages:
+                window._grey_out(screen)
+            return
+        plain_tap(x, y)
+
+    def screen(device):
+        shown = plain_screen(device)
+        if clock.now < state["until"]:
+            shown[150:225, 440:1140] = 60
+        return shown
+
+    return screen, tap
+
+
+def _open_with(real_vision, window, left, seconds):
+    clock = FakeClock()
+    screen, tap = _turned_down(window, clock, left, seconds)
+    device = FakeDevice(screen, tap)
+    device.swipe = window.swipe
+    return Game(device, real_vision, sleep=clock.sleep, clock=clock, reference_height=920)
+
+
+def test_a_request_others_filled_in_part_still_gets_what_fits(real_vision):
+    # Issue 25: a tap is turned down as others' donations came in, and the
+    # card goes grey: what still fits is given, not the request left.
+    window = _Window(space=40)
+    game = _open_with(real_vision, window, left=1, seconds=0)
+    cfg = ClanConfig(donate=True, donate_main=["Wizard", "Archer"], donate_fill=False)
+    assert D.donate_open_window(game, cfg) == 2
+    assert window.given == ["Wizard", "Archer"]
+
+
+def test_a_message_over_the_windows_title_isnt_the_window_closed(real_vision):
+    # The chat behind is still dimmed: the window is open under it.
+    window = _Window(space=40)
+    game = _open_with(real_vision, window, left=1, seconds=2.0)
+    cfg = ClanConfig(donate=True, donate_main=["Wizard", "Archer"], donate_fill=False)
+    D.donate_open_window(game, cfg)
+    assert window.given == ["Wizard", "Archer"]
+
+
+def test_a_window_that_moved_is_read_again_where_it_is_now(real_vision):
+    # A message in the chat can move the request, and its window with it.
+    window = _Window(space=8)
+    moved = [0]
+
+    def screen(device):
+        return np.roll(window.screen(device), moved[0], axis=0)
+
+    def tap(x, y):
+        window.tap(x, y - moved[0])
+        moved[0] = 40
+
+    game, device, _ = _game(real_vision, screen, tap)
+    device.swipe = window.swipe
+    cfg = ClanConfig(donate=True, donate_main=["Wizard"], donate_fill=False)
+    assert D.donate_open_window(game, cfg) == 2 and window.given == ["Wizard", "Wizard"]
+
+
+def test_a_picked_troop_further_along_is_paged_to_when_the_spells_are_full(real_vision):
+    # Issue 29: every troop in colour, every spell grey. Taken for a request
+    # naming its units, the rows weren't paged and the Bowler never given.
+    window = _Window(space=6)
+    window._colour("Super Archer")  # (the one grey card where the window opens)
+    window._grey_out = lambda screen: None
+    cfg = ClanConfig(donate=True, donate_main=["Bowler"], donate_fill=False)
+    assert D.donate_open_window(_open(real_vision, window), cfg) == 1
+    assert window.given == ["Bowler"]
 
 
 def test_the_rows_are_paged_through_to_a_main_troop_further_along(real_vision):
@@ -463,3 +544,162 @@ def test_a_request_with_nothing_to_give_is_opened_once(real_vision):
     # Only a unit that isn't in the window: nothing to give, the window closed again.
     clan.donate(game, ClanConfig(donate=True, donate_main=["Golem"], donate_fill=False), close=False)
     assert chat.opened == [0] and chat.open is None
+
+
+class _LongChat(_Chat):
+    """A chat longer than the screen, at its newest message: a drag down
+    shows what's further up. ``tops``: the requests' places in it. ``shuts``:
+    a stray tap on the village shuts the chat as the first window closes."""
+
+    PANE = (65, 835)
+
+    def __init__(self, tops, length=2000, shuts=False):
+        self.base = fixture("clan_chat.webp")
+        self.chat = np.full((length, self.base.shape[1], 3), 48, np.uint8)
+        self.requests, self.late, self.open, self.opened, self.shuts = [], None, None, [], shuts
+        for i, top in enumerate(tops):
+            self._add(top, i)
+        for y in range(40, length, 90):  # (a message here and there: a scroll shows)
+            cv2.putText(self.chat, f"{y}", (70 + y % 200, y), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (220, 220, 220), 3)
+        self.end = self.at = length - (self.PANE[1] - self.PANE[0])
+        self.drags, self.shut = 0, False
+
+    def screen(self, device):
+        if self.open is not None:
+            return super().screen(device)
+        if self.shut:
+            return fixture("home_nov2026.webp")
+        shown, (y0, y1) = self.base.copy(), self.PANE
+        shown[y0:y1, :495] = self.chat[self.at:self.at + y1 - y0, :495]
+        return shown
+
+    def swipe(self, x1, y1, x2, y2, *rest):
+        if self.open is None and not self.shut:
+            self.drags += 1
+            self.at = min(max(self.at - (y2 - y1), 0), self.end)
+
+    def tap(self, x, y):
+        if self.shut:
+            assert abs(x - 71) < 45 and abs(y - 459) < 41  # the chat's tab, nothing else
+            self.shut = False
+        else:
+            super().tap(x, y if self.open is not None else y - self.PANE[0] + self.at)
+
+    def _close(self):
+        super()._close()
+        self.shut, self.shuts = self.shuts, False
+
+
+def _long(real_vision, chat):
+    game, device, clock = _game(real_vision, chat.screen, chat.tap)
+    device.swipe = chat.swipe
+    return game, clock
+
+
+def test_requests_further_up_the_chat_are_filled_too(real_vision):
+    # Issue 25: only what the chat shows as it opens was looked at.
+    chat = _LongChat(tops=[300, 900, 1700])
+    game, clock = _long(real_vision, chat)
+    clan.donate(game, ClanConfig(donate=True, donate_main=["Wizard"], donate_fill=True), close=False)
+    assert [r[1] for r in chat.requests] == [0, 0, 0]
+    assert chat.opened == [2, 1, 0]  # the newest first
+    assert chat.at == chat.end  # back at the newest message
+    assert clock.now < 40
+
+
+def test_only_whats_on_show_is_looked_at_when_told_so(real_vision):
+    chat = _LongChat(tops=[300, 1700])
+    game, clock = _long(real_vision, chat)
+    clan.donate(game, ClanConfig(donate=True, donate_main=["Wizard"], donate_fill=True), close=False, further=False)
+    assert chat.opened == [1] and chat.at == chat.end
+
+
+def test_further_up_the_chat_is_looked_at_now_and_then_not_every_round(visiting, monkeypatch):
+    # 13 s a visit, and by default the chat is visited every round.
+    bot, clock, _ = visiting
+    looked = []
+    monkeypatch.setattr(clan, "donate", lambda game, cfg, close=True, further=True: looked.append(further) or 0)
+    for minutes in (0, 3, 6, 9, 12, 15, 24):
+        clock[0] = 1000.0 + minutes * 60
+        bot._donate()
+    assert looked == [True, False, False, False, True, False, True]
+
+
+def test_a_request_cut_by_the_chats_top_edge_is_opened_once_its_all_on_show(real_vision):
+    # The units it names are read off its bubble, hidden then.
+    chat = _LongChat(tops=[1130])  # its Donate button 55 px under the edge
+    game, _ = _long(real_vision, chat)
+    places = []
+
+    def tap(x, y):
+        if chat.open is None:
+            places.append(chat.at)
+        chat.tap(x, y)
+
+    game.device.on_tap = tap
+    clan.donate(game, ClanConfig(donate=True, donate_main=["Wizard"], donate_fill=True), close=False)
+    assert chat.opened == [0] and chat.requests[0][1] == 0
+    assert places and places[0] < chat.end  # scrolled up first
+
+
+def test_the_chat_is_looked_up_only_so_far(real_vision):
+    chat = _LongChat(tops=[100], length=9000)
+    game, clock = _long(real_vision, chat)
+    clan.donate(game, ClanConfig(donate=True, donate_fill=True), close=False)
+    assert chat.opened == [] and chat.at == chat.end
+    assert chat.drags <= 2 * clan.CHAT_PAGES + 2 and clock.now < 15
+
+
+def test_the_chat_shut_by_a_stray_tap_is_opened_again_for_the_next_request(real_vision):
+    # The window closes (others filled the request) as a tap is on its way:
+    # it lands on the village behind.
+    chat = _LongChat(tops=[1300, 1700], shuts=True)
+    game, clock = _long(real_vision, chat)
+    clan.donate(game, ClanConfig(donate=True, donate_main=["Wizard"], donate_fill=True), close=False)
+    assert [r[1] for r in chat.requests] == [0, 0]
+    assert clock.now < 9  # the village isn't taken for a window hidden by a message
+
+
+def test_a_chat_still_loading_is_waited_for(real_vision):
+    # As it opens the chat can be blank for a moment (seen live, Nov 2026):
+    # read then, it had no requests and was closed.
+    chat = _Chat(tops=[365])
+    blank = fixture("clan_chat_nov2026.webp")
+    game, _, clock = _game(real_vision, lambda d: blank.copy() if clock.now < 1.5 else chat.screen(d), chat.tap)
+    clan.donate(game, ClanConfig(donate=True, donate_main=["Wizard"], donate_fill=True), close=False)
+    assert chat.requests[0][1] == 0
+
+
+# -- a request that couldn't be tried ------------------------------------------
+
+def test_a_request_the_chat_didnt_open_for_is_tried_the_next_round(real_vision):
+    # Issue 25: it waited the whole interval (10 minutes) more.
+    game, _, _ = _game(real_vision, lambda d: np.zeros((920, 1177, 3), np.uint8))
+    assert clan.request_troops(game, ClanConfig(request_troops=True), close=False) == (False, 0.0)
+
+
+def test_a_failed_request_isnt_put_off_by_the_interval(visiting, monkeypatch):
+    bot, clock, done = visiting
+    monkeypatch.setattr(clan, "request_troops",
+                        lambda game, cfg, close=True: done.append(("request", clock[0])) or (False, 0.0))
+    bot._request_troops()
+    clock[0] += 60
+    bot._request_troops()
+    assert len(done) == 2
+    # A timer that couldn't be read: the interval, as before.
+    monkeypatch.setattr(clan, "request_troops",
+                        lambda game, cfg, close=True: done.append(("request", clock[0])) or (False, None))
+    bot._request_troops()
+    clock[0] += 60
+    bot._request_troops()
+    assert len(done) == 3
+
+
+def test_the_army_windows_request_that_failed_is_tried_the_next_round(visiting, monkeypatch):
+    bot, clock, done = visiting
+    bot.config.clan.empty_castle = True
+    monkeypatch.setattr(clan, "request_from_army", lambda game, cfg: done.append(("army", clock[0])))
+    bot._request_troops()
+    clock[0] += 60
+    bot._request_troops()
+    assert len(done) == 2

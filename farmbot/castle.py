@@ -69,6 +69,13 @@ PRESETS: dict[str, list[str]] = {
 }
 
 
+# War Clan Castles hold troops only, and a war base shows its room, not its
+# level: the troop spaces there are, and the army war bases start with.
+CASTLE_ROOMS = sorted({castle.troops for castle in CASTLES})
+# (in order, a unit more than once: a mix, and Archers in the room left).
+WAR_ARMY = ["1 Ice Golem", "1 Furnace", "1 Ice Golem", "Archer"]
+
+
 def parse_entry(entry: str) -> tuple[str, int | None] | None:
     """``"3 Valkyrie"`` → ``("Valkyrie", 3)``, ``"Valkyrie"`` → ``("Valkyrie",
     None)`` (as many as fit); ``None`` for an unknown unit."""

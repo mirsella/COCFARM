@@ -64,7 +64,7 @@ EXE = "COCFARM.exe"
 CHUNK = 1 << 20
 # Never moved or replaced by an update, whatever a release contains.
 KEEP = {"farmbot.toml", "attacks.csv", "screens", "logs", "farmbot.log", "update.json", "onboarding.json",
-        "_update", "templates", "settings-backup", "settings-broken"}
+        "clan_games_learned.jsonl", "clan_games_unknown", "_update", "templates", "settings-backup", "settings-broken"}
 REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")  # "owner/name": interpolated into api.github.com URLs
 SHA256_RE = re.compile(r"[0-9a-f]{64}")  # a release's checksum, or the download is not trusted
 WATCH = 120  # seconds a new version has to show its window before the installer stops watching it
@@ -87,6 +87,8 @@ def _github_url(url: str) -> bool:
     except ValueError:
         return False
     host = (parsed.hostname or "").lower()
+    if host == "github.com" and parsed.path.casefold().startswith("/bilinp/cocfarm/"):
+        return False
     return parsed.scheme == "https" and (host == "github.com" or host.endswith(".githubusercontent.com"))
 
 
@@ -223,6 +225,10 @@ def _at(when: float) -> str:
     return time.strftime("%H:%M", time.localtime(when))
 
 
+def source_allowed(repo: str) -> bool:
+    return bool(REPO_RE.fullmatch(repo)) and repo.casefold() != "bilinp/cocfarm"
+
+
 def check(repo: str, current: str = __version__, *, force: bool = False, state_path: Path | None = None,
           now: Callable[[], float] = time.time, get: Callable[[str, dict], Response] | None = None,
           asset: str | tuple[str, ...] = ASSET) -> Check:
@@ -234,7 +240,7 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
     every :data:`MIN_GAP`), never while it says the limit is used up, and
     never fails: offline or any other trouble just leaves the last answer.
     """
-    if not repo:
+    if not repo or repo.casefold() == "bilinp/cocfarm":
         return Check(None, "Update checks are off.")
     if not REPO_RE.fullmatch(repo):
         return Check(None, 'Update checks are off: the repository in settings must look like "owner/name".')
@@ -246,7 +252,7 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
     t = now()
     gap = MIN_GAP if force else CHECK_EVERY
     if t < state.get("wait_until", 0):
-        note = f"GitHub asked COCFARM to wait: it checks again after {_at(state['wait_until'])}."
+        note = f"GitHub asked TwinHalls to wait: it checks again after {_at(state['wait_until'])}."
     elif t - state.get("checked", 0) < gap and "checked" in state:
         note = ""
     else:
@@ -281,7 +287,7 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
             state["checked"] = t
         elif status in (403, 429):
             state["wait_until"] = _wait_until(answer, t)
-            note = f"GitHub asked COCFARM to wait: it checks again after {_at(state['wait_until'])}."
+            note = f"GitHub asked TwinHalls to wait: it checks again after {_at(state['wait_until'])}."
             log.info("GitHub rate limit: next update check after %s", _at(state["wait_until"]))
         elif status == 404:  # no releases yet (or the repository is private)
             state.pop("latest", None)
@@ -304,16 +310,16 @@ def _answer(state: dict, current: str, note: str) -> Check:
         # The remembered answer was tampered with, or written before these
         # checks: fail closed rather than offer an untrusted download.
         log.warning("Update ignoring a remembered release whose download isn't trusted")
-        return Check(None, note or f"You have the newest COCFARM ({current}).")
+        return Check(None, note or f"You have the newest TwinHalls ({current}).")
     if release and not _parts_trusted(release):  # the same for its parts: only the whole zip then
         log.warning("Update ignoring a remembered release's parts: they aren't trusted")
         release.files, release.files_size, release.files_sha256, release.parts = "", 0, "", {}
     if release and release.version == state.get("skip"):  # gone back from (farmbot/recovery.py)
-        return Check(None, note or f"COCFARM {release.version} didn't start on this PC, so it isn't offered. "
+        return Check(None, note or f"TwinHalls {release.version} didn't start on this PC, so it isn't offered. "
                                "The next version will be.")
     if release and parse_version(release.version) > parse_version(current):
-        return Check(release, note or f"COCFARM {release.version} is out.")
-    return Check(None, note or f"You have the newest COCFARM ({current}).")
+        return Check(release, note or f"TwinHalls {release.version} is out.")
+    return Check(None, note or f"You have the newest TwinHalls ({current}).")
 
 
 def download(release: Release, folder: Path | None = None, progress: Callable[[int, int], None] | None = None,
@@ -395,6 +401,9 @@ def _fetch(url: str, size: int, part: Path, progress, cancel, open_, limit: int 
                     raise UpdateError("The download is bigger than the release says it is; stopping there.")
                 if progress:
                     progress(done, total)
+    # Python's read(n) ends quietly when the other side closes early: a dropped connection too, to carry on from.
+    if size and done < size and not (cancel and cancel.is_set()):
+        raise ConnectionError(f"the connection closed at {done:,} of {size:,} bytes")
 
 
 def _matches(path: Path, size: int, sha256: str) -> bool:
@@ -737,8 +746,8 @@ def finished_install(state_path: Path | None = None, folder: Path | None = None,
     for zip_path in folder.glob("COCFARM-*.zip"):
         zip_path.unlink(missing_ok=True)
     if rolled_back:
-        return (f"COCFARM {rolled_back} couldn't start on this PC, so COCFARM {current} was put back. "
+        return (f"TwinHalls {rolled_back} couldn't start on this PC, so TwinHalls {current} was put back. "
                 f"{rolled_back} won't be offered again; the next version will be.")
     if installing.get("to") and parse_version(current) >= parse_version(installing["to"]):
-        return f"Updated to COCFARM {current}."
-    return f"The update didn't install, so you still have COCFARM {current}. Details: {folder / 'install.log'}"
+        return f"Updated to TwinHalls {current}."
+    return f"The update didn't install, so you still have TwinHalls {current}. Details: {folder / 'install.log'}"

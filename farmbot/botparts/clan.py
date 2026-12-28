@@ -10,6 +10,8 @@ from farmbot.tasks import browse, clan, village
 
 log = logging.getLogger("farmbot.bot")  # (its lines keep the name they had in bot.py)
 
+CHAT_UP_EVERY = 600.0  # s between two looks further up the clan chat for requests
+
 
 class ClanMixin:
     """The clan round (a part of :class:`farmbot.bot.Bot`)."""
@@ -53,7 +55,8 @@ class ClanMixin:
         clan.close_chat(self.game)
 
     def _request_troops(self) -> None:
-        army = self.config.clan.empty_castle
+        # (Not emptied while a war attack waits for it to be filled.)
+        army = self.config.clan.empty_castle and not self._castle_awaited()
         # A little early through the chat: a cooldown that short is waited out there.
         early = 0 if army else clan.WAIT_OUT
         if self._next_request is not None and self.game.clock() < self._next_request - early:
@@ -62,15 +65,16 @@ class ClanMixin:
         if army:
             # From the army window: the Clan Castle emptied and the request sent in one
             # trip, the chat not opened for it (its timer isn't read there).
-            if clan.request_from_army(self.game, self.config.clan) is False:
-                self._next_request = None  # still on cooldown: looked at again next round
+            if not clan.request_from_army(self.game, self.config.clan):
+                self._next_request = None  # still on cooldown, or it couldn't be done: again next round
                 return
             wait = None
         else:
             _, wait = clan.request_troops(self.game, self.config.clan, close=False)
         # Back when the game's cooldown (read off the button) may be over, or
-        # after the configured interval when it couldn't be read.
-        self._next_request = self.game.clock() + (clan.soonest(wait) if wait
+        # after the configured interval when it couldn't be read. (0: it couldn't
+        # be tried, the chat didn't open: due again the next round.)
+        self._next_request = self.game.clock() + (clan.soonest(wait) if wait is not None
                                                   else self.config.clan.request_every_minutes * 60)
 
     def _donate_due(self) -> bool:
@@ -90,7 +94,13 @@ class ClanMixin:
         if cfg.donate_every_max:  # (set before: a failed look waits its turn too)
             self._donate_at = self.game.clock() + self.game.rng.randint(
                 max(1, cfg.donate_every_min), max(1, cfg.donate_every_max)) * 60.0
-        clan.donate(self.game, cfg, close=False)
+        # (Looking further up takes 13 s, live 25 Dec, and the chat is visited
+        # every round: new requests come in at its end, so now and then does.)
+        now = self.game.clock()
+        further = self._chat_up_at is None or now >= self._chat_up_at
+        if further:
+            self._chat_up_at = now + CHAT_UP_EVERY
+        clan.donate(self.game, cfg, close=False, further=further)
 
     def _browse(self) -> None:
         """"Look around the game": every few rounds, something besides farming."""

@@ -253,7 +253,10 @@ def _panel(screen: np.ndarray, below: int) -> Rect | None:
 
 def _picker_cards(screen: np.ndarray, panel: Rect, row: str, pictures) -> list[_Card]:
     """The picker's cards that show whole, left to right: each one's unit
-    (by its picture, among the row's kind) and whether it's grey."""
+    (by its picture, among the row's kind) and whether it's grey (or has an
+    Activate, a super troop's that isn't active: it costs dark elixir)."""
+    from farmbot.tasks import recipes
+
     area = screen[panel.y:panel.y + panel.h, panel.x:panel.x + panel.w]
     count, _, stats, _ = cv2.connectedComponentsWithStats((area.max(axis=2) >= CARD_BRIGHT).astype(np.uint8))
     boxes = [tuple(int(v) for v in stats[i, :4]) for i in range(1, count)
@@ -267,7 +270,8 @@ def _picker_cards(screen: np.ndarray, panel: Rect, row: str, pictures) -> list[_
             continue
         rect = Rect(panel.x + x, panel.y + y, w, h)
         card = screen[rect.y:rect.y + rect.h, rect.x:rect.x + rect.w]
-        out.append(_Card(rect, A._best(A._art(screen, rect), pictures, (row,)), A._grey(card)))
+        out.append(_Card(rect, A._best(A._art(screen, rect), pictures, (row,)),
+                         A._grey(card) or recipes._activate(screen, rect)))
     return out
 
 
@@ -410,8 +414,9 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
 
 def _build_rows(game: Game, have: dict[str, dict[int, int] | None] | None, want: dict[str, dict[int, int]],
                 skipped: set[int] | None = None) -> None:
-    """Each row that isn't what's wanted emptied and filled (``have`` None,
-    or None for a row: what it holds isn't known; it's emptied and filled).
+    """Each row that isn't what's wanted emptied and filled, or only filled
+    up when what it has is part of what's wanted (``have`` None:
+    what the rows hold isn't known; every row is emptied and filled).
     ``skipped``: as ``_fill_row``'s."""
     pictures = A._library_pictures(game)
     for row in A.ROWS:
@@ -424,11 +429,14 @@ def _build_rows(game: Game, have: dict[str, dict[int, int] | None] | None, want:
             continue
         label, band = read[row][0], bands[row]
         below = max(b.y + b.h for b in bands.values())
-        holds = None if have is None else have[row]
-        if holds is None or holds:
-            _empty_row(game, row, label, band, holds is not None)
-        if want[row]:
-            _fill_row(game, row, want[row], label, band, below, pictures, skipped)
+        add = want[row]
+        if have is not None and have[row] and all(add.get(unit, 0) >= n for unit, n in have[row].items()):
+            # (part of it there already, a build cut short by a lost connection say: only the rest is added)
+            add = {unit: n - have[row].get(unit, 0) for unit, n in add.items() if n > have[row].get(unit, 0)}
+        elif have is None or have[row] is None or have[row]:
+            _empty_row(game, row, label, band, have is not None and have[row] is not None)
+        if add:
+            _fill_row(game, row, add, label, band, below, pictures, skipped)
             log.info("Army: the %s row filled", row)
 
 
@@ -517,16 +525,23 @@ def _set_heroes(game: Game, columns: list[int], wanted: list[int], changes: list
     """Each wanted hero not in a column put in the column of a hero not
     wanted (``columns``: each column's hero, updated); every change noted
     in ``changes`` (column, hero before, hero after) to undo it, as soon as
-    its hero is tapped. A hero that can't be picked: as ``_pick_hero``'s."""
+    its hero is tapped. A hero that can't be picked, or has no column left:
+    as ``_pick_hero``'s."""
     missing = [hero for hero in wanted if hero not in columns]
     spare = [n for n, hero in enumerate(columns) if hero not in wanted]
-    if len(missing) > len(spare):
+    if len(missing) > len(spare) and skipped is None:
         raise BuildError(f"{len(wanted)} heroes wanted, My Army has {len(columns)} hero columns")
     pictures = A._library_pictures(game)
-    for hero, n in zip(missing, spare):
+    for hero in missing:
+        if not spare:  # (fewer columns than heroes wanted, or one of theirs held by a hero being upgraded)
+            log.warning("Army: %s left out: no hero column left for it", A._name(hero))
+            skipped.add(hero)
+            continue
+        n = spare[0]
         if _pick_hero(game, n, hero, pictures, skipped,
                       picked=lambda n=n, hero=hero: changes.append((n, columns[n], hero))):
             columns[n] = hero
+            spare.pop(0)
 
 
 # ---------------------------------------------------------------------------
@@ -595,14 +610,18 @@ def _put_back(game: Game, old: list[Entry], changes: list[tuple[int, int, int]],
     return _matches(now, old, heroes)
 
 
-def build_army(game: Game, wanted: list[Entry], fit=None,
-               force: bool = False) -> tuple[bool | None, dict[str, int] | None]:
+def build_army(game: Game, wanted: list[Entry], fit=None, keep_rest: bool = False,
+               changing=None, changed=None, force: bool = False) -> tuple[bool | None, dict[str, int] | None]:
     """My Army made ``wanted`` (an army that fits: ``army.fit``'s), the
     army window opened and closed again after. ``fit``: given each row's
     room as My Army shows it, the army that fits it (called once My Army
     is read, so an army is fitted to the space even when none was seen
-    before). A unit or hero the game won't give (its card grey or not
-    there) is left out and logged; the rest is built. Returns the result
+    before). ``keep_rest``: a row ``wanted`` has nothing for is left as it
+    is (otherwise it's emptied). ``changing``: called with My Army as it
+    was before the first tap that changes it; ``changed``: with My Army as
+    it then is, and whether it's the one wanted (else the old one, put
+    back); not called when it was left half built. A unit or hero the game won't give (its
+    card grey or not there) is left out and logged; the rest is built. Returns the result
     and each row's room as My Army shows it (None if it was never read):
     True: My Army is ``wanted`` less what was left out (the same units and
     counts in each row, every wanted hero in a column; with no heroes
@@ -639,6 +658,9 @@ def build_army(game: Game, wanted: list[Entry], fit=None,
             wanted = fitted
             rows = _wants_rows(wanted)
             heroes = heroes and bool(_heroes_of(wanted))
+        if keep_rest and rows:
+            named = _rows_of(wanted)
+            wanted = wanted + [e for e in old if army.kind_of(e["id"]) in named and not named[army.kind_of(e["id"])]]
         if not wanted or (not unread and _matches(old, wanted, heroes, rows)):
             return True, space
 
@@ -647,6 +669,8 @@ def build_army(game: Game, wanted: list[Entry], fit=None,
         changes: list[tuple[int, int, int]] = []
         skipped: set[int] = set()
         gone = _game_gone()
+        if changing is not None:
+            changing(old)
         try:
             have = {row: None if row in unread else units for row, units in _rows_of(old).items()}
             _build(game, have, wanted, columns, changes, skipped)
@@ -662,6 +686,8 @@ def build_army(game: Game, wanted: list[Entry], fit=None,
                 if skipped:
                     log.warning("Army: built without %s (the game didn't offer them)",
                                 ", ".join(A._name(unit) for unit in skipped))
+                if changed is not None:
+                    changed(now, True)
                 return True, space
             problem = f"My Army reads {army.describe(now)}"
         except (BuildError, A.ArmyReadError) as exc:
@@ -680,6 +706,8 @@ def build_army(game: Game, wanted: list[Entry], fit=None,
         try:
             if _put_back(game, old, changes, heroes, rows):
                 log.warning("Army: the old army is put back (%s)", army.describe(old))
+                if changed is not None:
+                    changed(old, False)
                 return False, space
             log.warning("Army: the old army couldn't be put back either: My Army isn't %s", army.describe(old))
         except gone:

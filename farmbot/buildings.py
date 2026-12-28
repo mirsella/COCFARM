@@ -3,8 +3,8 @@
 Buildings change with every level and skin: each is a folder of pictures
 (``buildings/air_defense/<level>.png``), cut in the Pictures tool from a
 base kept in ``screens/bases`` (every war and ranked battle keeps its base
-there). The Air Defense's ship with the bot (10, each finding some the
-others miss on 267 kept bases); a user adds more, or others, the same way.
+there). The Air Defense's ship with the bot; a user adds more, or others,
+the same way.
 With no picture of a building, it's simply never found, and the attack
 plays as it would without it.
 """
@@ -28,10 +28,24 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 LIKENESS = 0.8  # a building's picture against the base: lower, and other buildings pass for it
-# An Air Defense's launcher turns, so no picture fits it closely: 10 pictures
-# at different turns, at 0.65, find more of them than 40 did at 0.7, with no
-# other building passing (250 kept bases); at 0.6 wall corners pass.
-AIR_DEFENSE_LIKENESS = 0.65
+# An Air Defense's launcher turns and its level changes its colours, so no one
+# cut of it fits the next closely. The pictures that ship (m1-m24) are each the
+# average of many Air Defenses that look alike: what is the building's stays,
+# what stood behind it fades. On 60 bases kept aside, marked by eye: 213 of 222
+# found and nothing else (21 single cuts at 0.65: 156). m13-m21 (24 Dec) are kinds
+# only the bases fought live had (dark green, blue-striped, grey, red): on 45 of
+# those none came from, 169 found, not 76. m22-m24 (25 Dec): yellow
+# and black on red, and the blue ones with open tubes; on 50 newer bases 191 of
+# 202 found, not 179 (66 of 72, not 62, on the 18 that no search began from), and nothing else. Walls and trees reach 0.6.
+AIR_DEFENSE_LIKENESS = 0.62
+# An Air Sweeper (m1-m8, averages too): its barrel turns, its drum stays the same. On 100 bases kept aside, marked by
+# eye: 157 of 172 found and nothing else; most of the rest stand partly behind something. The lowest levels'
+# (a dark drum, a blue barrel) are often missed. The likest other thing, a Dark Spell Factory, reached 0.66 once.
+AIR_SWEEPER_LIKENESS = 0.65
+# A Wizard Tower (m1-m17, averages, one or more per level): it doesn't turn, so they fit closely. On 50 bases kept
+# aside, marked by eye: 212 of 227 found and nothing else, nor on the 651 they were cut from. Off the base a snowy
+# tree or a rock passed for one 12 times there: ``zapspot`` takes only what stands on it.
+WIZARD_TOWER_LIKENESS = 0.72
 APART = 0.6  # matches nearer than this share of the picture's size are the same building
 # How large a base is drawn, zoomed all the way out, against the PC's window the pictures
 # were cut from: 1.38x on a 2400 x 1080 phone. A picture fits within about 0.07 of its size.

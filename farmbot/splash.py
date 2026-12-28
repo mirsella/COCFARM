@@ -6,24 +6,26 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QEvent, QEventLoop, QObject, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QEvent, QEventLoop, QObject, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from farmbot import __version__
+from farmbot import __version__, look, motion
 
 log = logging.getLogger(__name__)
 
 LOGO = Path(__file__).parent / "assets" / "cocfarm.png"
 WIDTH, HEIGHT = 420, 300
+SMALLEST = (980, 640)  # COCFARM's window at its smallest: what a screen has to have room for
 RADIUS, WINDOW_RADIUS = 12, 8  # the card's corners, and a Windows 11 window's
-BACKGROUND = QColor("#202020")  # the window's dark theme
+BACKGROUND = look.WINDOW.of(dark=True)
 BORDER = QColor("#3a3a3a")
-ACCENT = QColor("#4c9aff")
+ACCENT = look.ACCENT.of(dark=True)
 TEXT = QColor("#ffffff")
 FAINT = QColor("#a0a0a0")
 
@@ -31,20 +33,66 @@ FAINT = QColor("#a0a0a0")
 # what's on it fades and the logo grows to GROW times its size; then the
 # window is shown under it and the card fades away.
 GROW = 1.5
-GROW_MS = 380
 PAINT_MS = 80  # the window's first paint, under the card, before it fades
-FADE_MS = 180
 LOGO_SIZE = 130
 # Where things sit, from the card's middle (it was laid out 420x300).
 LOGO_MIDDLE, TITLE_TOP, VERSION_TOP, BAR_TOP, MESSAGE_TOP = -55, 18, 52, 84, 96
 
-_running: list[QVariantAnimation] = []  # kept until they finish
 _leaving: QWidget | None = None  # the card, while it grows into the window and fades
 _waiting: list = []  # what waits for it to go (``after``)
 
 
+def _work_area() -> tuple[int, int, int] | None:
+    """The main screen without its taskbar, in its own pixels, and its DPI
+    (144: Windows' scale at 150%). Asked before Qt starts: only it can tell
+    Windows how this program is scaled, and only once, so this asks for
+    itself alone (this thread, for a moment)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        user32 = ctypes.WinDLL("user32")  # (its own copy: ctypes.windll's is everyone's)
+        aware = user32.SetThreadDpiAwarenessContext
+        aware.restype, aware.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+        user32.MonitorFromPoint.restype = wintypes.HMONITOR
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        before = aware(ctypes.c_void_p(-4))  # each screen's own scale
+        try:
+            area, x, y = wintypes.RECT(), wintypes.UINT(), wintypes.UINT()
+            if not user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0):  # SPI_GETWORKAREA
+                return None
+            screen = user32.MonitorFromPoint(wintypes.POINT(0, 0), 1)  # the main one
+            if ctypes.WinDLL("shcore").GetDpiForMonitor(wintypes.HMONITOR(screen), 0, ctypes.byref(x),
+                                                        ctypes.byref(y)):
+                return None
+        finally:
+            aware(ctypes.c_void_p(before))
+    except (AttributeError, OSError) as exc:  # (Windows before 10's 2017 updates)
+        log.debug("Couldn't ask Windows how big the screen is: %s", exc)
+        return None
+    return area.right - area.left, area.bottom - area.top, x.value
+
+
+def fit_scale(width: int, height: int, dpi: int) -> float:
+    """How much smaller than Windows' scale COCFARM is drawn, so its
+    smallest window fits a screen of ``width`` x ``height`` pixels (without
+    the taskbar): 1366 x 768 at 125% has room for 1093 x 566, and the tour's
+    Next button was below its edge. 1: it fits as it is. Never smaller than
+    Windows' 100%."""
+    scale = dpi / 96
+    room = min(width / scale / SMALLEST[0], height / scale / SMALLEST[1])
+    if room >= 1 or scale <= 1:
+        return 1.0
+    return max(math.floor(room * 100) / 100, 1 / scale)
+
+
 def application() -> QApplication:
     """The one QApplication (made here if the loading screen comes first)."""
+    app = QApplication.instance()
+    if app is not None:
+        return app
     if sys.platform == "win32":
         # Own taskbar entry and icon, rather than grouping under python.exe.
         import ctypes
@@ -53,7 +101,17 @@ def application() -> QApplication:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("COCFARM.App")
         except (AttributeError, OSError) as exc:  # (only the taskbar's grouping is lost)
             log.debug("Taskbar: couldn't set COCFARM's own app id: %s", exc)
-    return QApplication.instance() or QApplication(sys.argv[:1])
+    area = _work_area() if "QT_SCALE_FACTOR" not in os.environ else None
+    factor = fit_scale(*area) if area else 1.0
+    if factor == 1:
+        return QApplication(sys.argv[:1])
+    log.info("The screen has room for %d x %d at Windows' scale of %d%%: COCFARM is drawn smaller, to fit", *area[:2],
+             round(area[2] / 0.96))
+    os.environ["QT_SCALE_FACTOR"] = f"{factor:.4f}"
+    try:
+        return QApplication(sys.argv[:1])
+    finally:
+        del os.environ["QT_SCALE_FACTOR"]  # (not for the programs COCFARM opens: the emulators are Qt's too)
 
 
 class _Splash(QWidget):
@@ -108,7 +166,7 @@ class _Splash(QWidget):
                              self.logo, QRectF(self.logo.rect()))
             p.setPen(TEXT)
             p.setFont(QFont("Segoe UI", 18, QFont.Weight.Bold))
-            p.drawText(QRectF(x, top + ASK_TITLE_TOP, width, 34), Qt.AlignmentFlag.AlignCenter, "COCFARM")
+            p.drawText(QRectF(x, top + ASK_TITLE_TOP, width, 34), Qt.AlignmentFlag.AlignCenter, "TwinHalls")
             p.setPen(FAINT)
             p.setFont(QFont("Segoe UI", 9))
             p.drawText(QRectF(x, top + ASK_VERSION_TOP, width, 20), Qt.AlignmentFlag.AlignCenter,
@@ -121,7 +179,7 @@ class _Splash(QWidget):
                          self.logo, QRectF(self.logo.rect()))
         p.setPen(TEXT)
         p.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
-        p.drawText(QRectF(x, middle + TITLE_TOP, width, 36), Qt.AlignmentFlag.AlignCenter, "COCFARM")
+        p.drawText(QRectF(x, middle + TITLE_TOP, width, 36), Qt.AlignmentFlag.AlignCenter, "TwinHalls")
         p.setPen(FAINT)
         p.setFont(QFont("Segoe UI", 9))
         p.drawText(QRectF(x, middle + VERSION_TOP, width, 20), Qt.AlignmentFlag.AlignCenter, f"Version {__version__}")
@@ -315,33 +373,17 @@ def ask(text: str, buttons: list, detail: str = "") -> int | None:
     return chosen[0] if chosen else None
 
 
-def _animate(duration: int, curve: QEasingCurve.Type, step, done=None) -> None:
-    anim = QVariantAnimation()
-    anim.setStartValue(0.0)
-    anim.setEndValue(1.0)
-    anim.setDuration(duration)
-    anim.setEasingCurve(curve)
-    anim.valueChanged.connect(step)
-
-    def finished() -> None:
-        if done:
-            done()
-        _running.remove(anim)
-
-    anim.finished.connect(finished)
-    _running.append(anim)
-    anim.start()
-
-
 def _centre(window, screen) -> None:
     """Put ``window`` in the middle of ``screen`` (where the loading screen
-    was), not wherever Windows would open it; shrunk to fit a small screen."""
+    was), not wherever Windows would open it; shrunk to fit a small screen.
+    Still too big for it, its top left shows (its title bar and buttons)."""
     if screen is None:
         return
     area = screen.availableGeometry()
     window.resize(min(window.width(), area.width()), min(window.height(), area.height()))
     shown = window.geometry()  # what's on screen: the window has no frame (Qt's frameGeometry() is off for it)
     shown.moveCenter(area.center())
+    shown.moveTo(max(shown.left(), area.left()), max(shown.top(), area.top()))
     window.setGeometry(shown)
 
 
@@ -353,14 +395,13 @@ def close() -> None:
         splash.close()
 
 
-LIGHT_BACKGROUND = QColor("#f3f3f3")  # the window's light theme
+LIGHT_BACKGROUND = look.WINDOW.of(dark=False)
 LIGHT_FAINT = QColor("#606060")
 PULSE = 0.09  # the logo grows and shrinks by this much while it loads
 PULSE_S = 1.2  # one breath, in seconds
 FRAME_S = 1 / 40
 EVENTS_S = 0.5  # while it loads, Windows' messages are handled this often
 REVEAL_GROW = 5.0  # loaded: the logo grows to this many times its size as the window shows through
-REVEAL_MS = 450
 
 
 class Overlay(QWidget):
@@ -425,7 +466,7 @@ class Overlay(QWidget):
             self.hide()
             self.deleteLater()
 
-        _animate(REVEAL_MS, QEasingCurve.Type.InOutCubic, step, done)
+        motion.run(step, motion.MOVE, done)
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt's name)
         t = self.revealing
@@ -475,9 +516,9 @@ def finish(window) -> None:
             splash.deleteLater()
             _gone()
 
-        QTimer.singleShot(PAINT_MS, lambda: _animate(FADE_MS, QEasingCurve.Type.OutQuad, splash.set_fade, gone))
+        QTimer.singleShot(PAINT_MS, lambda: motion.run(splash.set_fade, motion.SWAP, gone))
 
-    _animate(GROW_MS, QEasingCurve.Type.OutCubic, splash.set_grow, grown)
+    motion.run(splash.set_grow, motion.MOVE, grown)
 
 
 def leaving() -> bool:

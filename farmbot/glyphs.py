@@ -15,7 +15,9 @@ from enum import Enum
 
 from PySide6.QtGui import QColor, QIcon
 from qfluentwidgets import FluentIconBase, Theme
-from qfluentwidgets.common.icon import SvgIconEngine, drawSvgIcon, getIconColor
+from qfluentwidgets.common.icon import SvgIconEngine, getIconColor
+
+from farmbot.fluent import draw_svg
 
 
 def _star(cx: float, cy: float, r: float) -> str:
@@ -111,4 +113,4 @@ class Glyph(FluentIconBase, Enum):
 
     def render(self, painter, rect, theme=Theme.AUTO, indexes=None, **attributes) -> None:
         fill = attributes.get("fill")
-        drawSvgIcon(self.svg(theme, QColor(fill).name() if fill else None).encode(), painter, rect)
+        draw_svg(self.svg(theme, QColor(fill).name() if fill else None).encode(), painter, rect)

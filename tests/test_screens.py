@@ -142,20 +142,58 @@ def test_a_free_confirm_notice_is_closed_but_never_one_showing_gems(real_vision)
     assert press(priced) == []
 
 
-def test_settle_closes_a_battle_menu_left_open_with_back(make_game):
-    state = {"menu": True}
+def _menu(screen, edge=700):
+    """The battle menu: its wood up to ``edge``, the dimmed village right of it."""
+    screen[:, :edge] = (66, 91, 139)
+    draw_button(screen, "buttons/find_match", 300, 600)
+
+
+def test_settle_closes_a_battle_menu_left_open_by_a_tap_beside_it_never_back(make_game):
+    state, taps, pressed = {"menu": True}, [], []
 
     def screens(device):
         screen = blank_screen()
         if state["menu"]:
-            draw_button(screen, "buttons/find_match", 300, 600)
+            _menu(screen)
         else:
             draw_button(screen, "buttons/battle", 200, 400)
         return screen
 
-    game, device = make_game(screens)
-    device.back = lambda: state.update(menu=False) or True
+    def on_tap(x, y):
+        taps.append((x, y))
+        if x > 700:
+            state["menu"] = False
+
+    game, device = make_game(screens, on_tap=on_tap)
+    device.back = lambda: pressed.append(1) or True
     assert settle(game) is Screen.HOME and not state["menu"]
+    assert not pressed and len(taps) == 1 and 700 < taps[0][0] < 760 and taps[0][1] < 130
+
+
+def test_a_battle_menu_that_stays_open_is_given_up_on_without_back(make_game):
+    def screens(device):
+        screen = blank_screen()
+        _menu(screen, edge)
+        return screen
+
+    for edge, tapped in ((700, True), (blank_screen().shape[1], False)):  # (the second: no edge, so nothing is tapped)
+        pressed, taps = [], []
+        game, device = make_game(screens, on_tap=lambda x, y: taps.append(x))
+        device.back = lambda: pressed.append(1) or True
+        with pytest.raises(StuckError):
+            settle(game, steps=2)
+        assert not pressed and bool(taps) == tapped
+
+
+@pytest.mark.parametrize("name, edge", [("battle_menu.webp", 967), ("battle_menu_small.png", 805), ("castle_empty/menu.png", 782)])
+def test_the_spot_beside_the_real_battle_menu_is_on_the_village(real_vision, name, edge):
+    """Right of the menu's wood, over the event's card and left of the storages."""
+    from farmbot.screens import _beside_menu
+
+    game = Game(_Still(fixture(name)), real_vision, reference_height=920)
+    game.refresh()
+    x, y = _beside_menu(game)
+    assert edge + 20 <= x <= edge + 45 and y <= 100
 
 
 def test_settle_closes_the_clan_chat_left_open(make_game):

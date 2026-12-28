@@ -477,6 +477,7 @@ class PhoneDevice(AdbDevice):
         self._touched = 0.0  # when the last touch was sent (monotonic)
         self._written = 0.0  # until when the touchscreen may say what the bot wrote there
         self._finger = 0.0  # when somebody last touched the screen
+        self._frame_input: tuple[float, float] | None = None
         self._asked = 0.0  # when a quiet phone last answered
         super().__init__(self._find(), server_port=0)  # the usual adb server: it holds the phone's pairing
         # A string here is how the bot knows it plays on a phone (farmbot.hud.on_phone).
@@ -544,7 +545,9 @@ class PhoneDevice(AdbDevice):
 
     def _screencap(self) -> np.ndarray:
         self._stand_by()
+        observed = self._finger, self._away
         image = self._picture()
+        self._frame_input = observed
         self._look = _small(image)
         return image
 
@@ -590,9 +593,22 @@ class PhoneDevice(AdbDevice):
         line = " ".join(args[1:])
         if args[0] != "shell" or not TOUCHES.search(line):
             return self._send(command, args)
-        command = command[: len(command) - len(args)]
-        for attempt in (1, 2):
-            self._stand_by()
+        return self._guarded_touch(command[: -len(args)], line)
+
+    def tap_once(self, x: int, y: int) -> None:
+        """A payment cannot wait for the player and then use the old coordinates."""
+        self._guarded_touch(
+            [self.adb_path, *self._server, "-s", self.serial],
+            f"input tap {int(x)} {int(y)}",
+            once=True,
+        )
+
+    def _guarded_touch(
+        self, command: list[str], line: str, *, once: bool = False
+    ) -> bytes:
+        for attempt in (1,) if once else (1, 2):
+            if not once:
+                self._stand_by()
             controls = self.panel
             where = panel.points(line)
             under = controls is not None and controls.bounds is not None and (where is None or controls.covers(where))
@@ -601,6 +617,12 @@ class PhoneDevice(AdbDevice):
                 self._written = math.inf
             try:
                 with controls.aside() if controls is not None and under else contextlib.nullcontext():
+                    if once:
+                        if self.stop.is_set():
+                            raise Stopped
+                        if self._held() or self._left.is_set() or self._frame_input != (self._finger, self._away):
+                            raise GameLeft("Payment cancelled: the phone was used since the last picture")
+                        self._frame_input = None
                     answer = self._send([*command, *guarded], guarded)
                 self._touched = time.monotonic()
                 return answer
@@ -900,10 +922,25 @@ class Sizes:
         except ValueError as exc:
             log.warning("%s doesn't read (%s): measuring the screen afresh", path, exc)
             self._saved = {}
+        if not isinstance(self._saved, dict):
+            log.warning("Invalid phone calibration; measuring the screen afresh")
+            self._saved = {}
         mine = self._saved.get(self._screen, {})
-        game.ui_scale = game.ui_scale or mine.get("ui_scale", 0.0)
-        for name in mine.get("own_size", ()):
-            game.vision.scales.setdefault(name, 1.0)
+        if not isinstance(mine, dict) or not isinstance(mine.get("ui_scale", 0), (float, int)):
+            log.warning("Invalid calibration for %s; measuring the screen afresh", self._screen)
+            mine = {}
+        if 0.5 <= mine.get("ui_scale", 0) <= 1.6:
+            game.ui_scale = game.ui_scale or mine["ui_scale"]
+        from farmbot.mobile.screens import restore_inset
+        value = restore_inset(game, mine)
+        if value is not None:
+            h = round(REFERENCE_HEIGHT / game.ui_scale)
+            w = round(h * max(screen) / min(screen))
+            game.__dict__.setdefault("_hud_insets", {})[w, h] = value
+        if isinstance(mine.get("own_size"), list) and game.ui_scale == mine.get("ui_scale"):
+            for name in mine["own_size"]:
+                if isinstance(name, str):
+                    game.vision.scales.setdefault(name, 1.0)
 
     def save(self) -> None:
         """Save what was learned since the last time, if anything."""
@@ -912,6 +949,10 @@ class Sizes:
             return
         own = sorted(n for n, v in game.vision.scales.items() if v == 1.0 and n not in game.picture_scales)
         now = {"ui_scale": game.ui_scale, "own_size": own}
+        if getattr(game, "screen", None) is not None:
+            inset = getattr(game, "_hud_insets", {}).get(game.size)
+            if inset is not None:
+                now["inset"] = inset
         if self._saved.get(self._screen) != now:
             self._saved[self._screen] = now
             _write(self.path, json.dumps(self._saved, indent=1).encode())
@@ -1011,26 +1052,42 @@ class Tally:
         self.home: list[AttackRecord] = []
         self.builder: list[Loot | None] = []  # what each battle there gained (None: not read)
         self.builder_interrupted = 0
+        self.details = []
 
     def builder_done(self, battle: dict) -> None:
         interrupted = battle.get("interrupted", False)
         self.builder_interrupted += int(interrupted)
         self.builder.append(None if interrupted else battle["gained"])
+        row = {k: battle.get(k) for k in ("player", "stages", "seconds", "stars", "damage", "strategy")}
+        self.details.append(row)
 
-    def did(self, bot: Bot) -> dict[str, Any]:
-        """The run so far, as ``run`` in ``farmbot/panel.py`` has it."""
+    def did(self, bot: Bot, progress: dict | None = None) -> dict[str, Any]:
+        """One result per attack, including interrupted attacks with incomplete details."""
         villages = []
         home = [None if r.interrupted else history.credited(r.gained, r.search_cost) for r in self.home]
         builder = [history.credited(g) for g in self.builder]
-        for name, gains in (("Home village", home), ("Builder Base", builder)):
-            if gains:
-                won = history.sum_loot(gains)
-                villages.append({"name": name, "battles": len(gains),
-                                 "gold": won.gold, "elixir": won.elixir, "dark": won.dark})
-        read = [(r.stars, r.damage) for r in self.home if r.stars is not None and r.damage is not None]
-        if read:
-            stars, damage = (sum(each) / len(read) for each in zip(*read))
-            villages[0].update(stars=round(stars, 1), damage=round(damage))
+        home_rows = [dict(r.detail, stars=r.stars, damage=r.damage) for r in self.home]
+        for name, gains, rows, detailed in (
+            ("Home village", home, home_rows, any(r.detail for r in self.home)),
+            ("Builder Base", builder, self.details, any(d.get("stages") for d in self.details)),
+        ):
+            if not gains:
+                continue
+            won = history.sum_loot(gains)
+            summary = dict(name=name, battles=len(gains), gold=won.gold, elixir=won.elixir, dark=won.dark)
+            villages.append(summary)
+            for metric in ("stars", "damage"):
+                known = [r[metric] for r in rows if r.get(metric) is not None]
+                if known:
+                    average = sum(known) / len(known)
+                    summary[metric] = round(average, 1) if metric == "stars" else round(average)
+            if detailed or progress is not None:
+                results = summary["results"] = []
+                for i, g in enumerate(gains):
+                    row = rows[i].copy() if i < len(rows) else {}
+                    row.setdefault("player", None)
+                    row["credited"] = [g.gold, g.elixir, g.dark] if g is not None else None
+                    results.append(row)
         score, first = bot.games_score()
         games = None if score is None else {"score": score, "gained": None if first is None else score - first}
         # (Its labels begin with an emoji. How long it ran is in its start and end.)
@@ -1041,21 +1098,43 @@ class Tally:
         interrupted = sum(r.interrupted for r in self.home) + self.builder_interrupted
         if interrupted:
             other.append(f"Loot excluded after player input: {interrupted}")
-        return {"villages": villages, "games": games, "other": other}
+        result = {"villages": villages, "games": games, "other": other}
+        if progress is not None:
+            from farmbot.mobile.totals import summarize
+            result["totals"] = summarize(villages, progress["transfers"])
+            players = {r["player"] for v in villages for r in v["results"]}
+            players.update(r.get("player") for k in ("started", "transfers") for r in progress[k])
+            if len(players) > 1 or players - {progress.get("player")}:
+                other.append("Run totals include all accounts. Overview uses identified results only.")
+            for name in progress.get("unverified", []):
+                other.append(f"{name}: payment unverified. Further spending paused.")
+        return result
 
 
 def _in_words(run: dict[str, Any]) -> list[str]:
     """What ``run`` did, a line for each thing."""
     lines = [f"Played for {(run['end'] - run['start']) // 60_000} min"]
+    for total in run.get("totals", []):
+        amounts = [f"{total[k]:+,} {k}" for k in ("gold", "elixir", "dark") if total[k]]
+        if total["excluded"]:
+            amounts.append(f"{total['excluded']} unverified")
+        lines.append(total["name"] + " total: " + (", ".join(amounts) or "0"))
     for village in run["villages"]:
         battles = village["battles"]
         loot = [f"{village[k]:+,} {k}" for k in ("gold", "elixir", "dark") if village[k]]
         lines.append(f"{village['name']}: " + ", ".join([f"{battles} battle{'' if battles == 1 else 's'}", *loot]))
+        averages = []
         if "stars" in village:
-            lines.append(f"On average {village['stars']} stars, {village['damage']}% damage")
+            averages.append(f"{village['stars']} stars")
+        if "damage" in village:
+            averages.append(f"{village['damage']}% damage")
+        if averages:
+            lines.append("On average " + ", ".join(averages))
     if run["games"] is not None:
         gained = run["games"]["gained"]
         lines.append(f"Clan Games: {run['games']['score']:,} points" + ("" if gained is None else f" ({gained:+,})"))
+    for job in run.get("progress", {}).get("started", []):
+        lines.append(f"{job['name']}: spent {job['cost']:,} {job['resource']}")
     return lines + run["other"]
 
 
@@ -1063,12 +1142,16 @@ def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str
     """One run of the bot, until it's done or stopped. Its last words. ``run`` is kept up to date (see
     ``farmbot/panel.py``). ``past_full``: full storages don't stop it."""
     done = threading.Event()
+    from farmbot.mobile.session import Session, protect
+
+    protect(cfg)
     _, game = make_game(cfg, stop, device)
     sizes = Sizes(Path(cfg.home) / SIZES_FILE, game, device.screen_size())
     last, tally = "", Tally()
 
     def note() -> None:
-        run.update(tally.did(bot), end=_now_ms(), full=bot.storage_full)
+        progress = game.mobile.snapshot()
+        run.update(tally.did(bot, progress), end=_now_ms(), full=bot.storage_full, progress=progress)
 
     def status(text: str) -> None:
         nonlocal last
@@ -1081,6 +1164,7 @@ def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str
 
     threading.Thread(target=_watch_battery, args=(device, cfg.battery, done), name="battery", daemon=True).start()
     bot = Bot(game, cfg, on_status=status, on_attack=tally.home.append, on_builder=tally.builder_done)
+    game.mobile = Session(bot)
     bot.past_full = past_full
     bot.hold = lambda: device.hold
     try:

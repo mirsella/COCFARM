@@ -1,6 +1,9 @@
 """A "Connection lost" over the battle's end (1 Dec): Try Again is tapped,
 and a battle still on once the game is back is ended again, instead of
 waiting out the result screen and failing the round."""
+import random
+
+from farmbot.config import Config
 from farmbot.game import T
 from farmbot.tasks import attack
 
@@ -98,3 +101,74 @@ def test_try_again_that_stays_is_tapped_a_few_times_not_for_ever(monkeypatch):
     game = _Game([{T.TRY_AGAIN}])
     assert attack._wait_for_result(game, timeout=5) is False
     assert game.clicked.count(T.TRY_AGAIN) == attack.TRY_AGAIN_TAPS
+
+
+def test_a_connection_lost_in_a_war_battle_is_mended_and_the_attack_made_again(monkeypatch):
+    """Live (24 Dec): the box over the battle just before the army went in. End Battle still shows behind it, so
+    the battle would have been waited out with nobody sent."""
+    box, battle = {T.TRY_AGAIN, T.END_BATTLE}, {T.END_BATTLE}
+    game, tries = _Game([]), []
+    game.shown = box
+
+    def fight(g, cfg, **how):
+        tries.append(set(g.shown))
+        if T.TRY_AGAIN in g.shown:
+            game.screens = [box, battle]
+            raise RuntimeError("no cards found in the troop bar")
+        return 0.5
+
+    monkeypatch.setattr(attack, "attack", fight)
+    monkeypatch.setattr(attack, "finish_battle", lambda *a, **k: tries.append("waited out"))
+    assert attack.attack_for_keeps(game, Config()) == 0.5
+    assert tries == [box, battle] and game.clicked == [T.TRY_AGAIN]
+
+
+def test_connections_lost_dont_use_up_the_goes_at_sending_the_army(monkeypatch):
+    box, battle = {T.TRY_AGAIN, T.END_BATTLE}, {T.END_BATTLE}
+    game, tries = _Game([]), []
+
+    def fight(g, cfg, **how):
+        tries.append(1)
+        if len(tries) <= attack.KEPT_TRIES:
+            game.screens = [box, battle]
+            raise RuntimeError("no cards found in the troop bar")
+        return 0.5
+
+    monkeypatch.setattr(attack, "attack", fight)
+    monkeypatch.setattr(attack, "finish_battle", lambda *a, **k: tries.append("waited out"))
+    assert attack.attack_for_keeps(game, Config()) == 0.5 and "waited out" not in tries
+
+
+def _watched(monkeypatch, screens, cfg=None, **how):
+    """A battle watched to its end over ``screens``; the game after."""
+    for name, value in {"took_reward": False, "cast_due": None, "ability_again": None, "speed_up": False,
+                        "loot_left": None, "read_result": None, "look_at_result": None, "return_home": True,
+                        "open_event_chests": None, "pick_reward": False}.items():
+        monkeypatch.setattr(attack, name, lambda *a, value=value, **k: value)
+    game = _Game(screens)
+    game.star_plan, game.rng = {}, random.Random(1)
+    game.uses = lambda habit: False
+    game.note = lambda *a: None
+    cfg = cfg or Config()
+    cfg.human.enabled = False
+    attack.finish_battle(game, cfg, **how)
+    return game
+
+
+def test_a_connection_lost_while_the_battle_is_watched_gets_its_try_again(monkeypatch):
+    battle = {T.END_BATTLE}
+    game = _watched(monkeypatch, [battle, {T.TRY_AGAIN, T.END_BATTLE}, battle, battle, {T.RETURN_HOME}], for_stars=True)
+    assert game.clicked == [T.TRY_AGAIN] and game.now < 30
+
+
+def test_a_battle_reloaded_into_the_village_isnt_watched_to_its_time_limit(monkeypatch):
+    battle = {T.END_BATTLE}
+    game = _watched(monkeypatch, [battle, {T.TRY_AGAIN, T.END_BATTLE}, set(), set(), {T.BATTLE, T.BUILD}], for_stars=True)
+    assert game.clicked == [T.TRY_AGAIN] and game.now < 30
+
+
+def test_a_network_that_stays_down_doesnt_hold_a_watched_battle_past_its_time(monkeypatch):
+    cfg = Config()
+    monkeypatch.setattr(attack, "_wait_for_result", lambda game, timeout: attack.HOME)
+    game = _watched(monkeypatch, [{T.TRY_AGAIN, T.END_BATTLE}], cfg, for_stars=True)
+    assert game.now < max(cfg.attack.battle_timeout, attack.STAR_BATTLE) + 60

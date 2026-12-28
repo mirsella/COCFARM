@@ -65,7 +65,7 @@ TITLE = Rect(385, 646, 408, 46)  # the selected obstacle's name, over its panel 
 ACTION = Rect(460, 750, 175, 50)  # Remove: in the middle, or on the left beside a Move button
 CURRENCY = Rect(480, 703, 136, 66)
 PANEL = Rect(380, 636, 420, 175)  # the selected obstacle's name and buttons, over the map
-# What each costs (seen on BOB, Dec 2026). A price not here isn't paid:
+# What each costs (seen on Max, Dec 2026). A price not here isn't paid:
 # the obstacle is left, its name and price logged.
 NAMES = ("Small Tree", "Tree", "Big Tree", "Grove", "Trunk", "Tree Stump",
          "Small Root", "Root", "Large Root", "Large Pond", "Overgrown Pond")
@@ -285,6 +285,7 @@ def remove_obstacles(game: Game, read_bank: Callable[[], Loot | None], keep: dic
     removed += _clear(game, SECOND_BASE, read_bank, keep, checkpoint, second)
     removed += _clear(game, SECOND_BASE, read_bank, keep, checkpoint, look)
     builder._to_first_base(game)
+    builder.memory(game).on_second = False
     if removed:
         log.info("Builder base: %d obstacle%s removed", removed, "" if removed == 1 else "s")
     return removed

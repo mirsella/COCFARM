@@ -838,6 +838,26 @@ def test_heroes_are_told_apart_by_their_card_pictures_lit_and_fallen(real_vision
             assert attack.hero_likeness(screen, card, pictures[hero]) - others >= attack.HERO_MARGIN, (name, hero)
 
 
+def test_heroes_out_are_known_again_by_their_cards_hurt_or_fallen_and_no_one_else():
+    # The bar scrolled on, and the heroes out from its first screenful still show: lit, greyed or fallen.
+    lit = fixture("revive_heroes_lit_bob.webp")
+    heroes = [c for c in armybar.find_cards(lit, _bar()) if c.kind == "single"]
+    game = SimpleNamespace()
+    attack.keep_hero_art(game, lit, heroes)
+    assert len(game.hero_art) == 4
+    for name in ("revive_king_down_bob.webp", "revive_king_back_bob.webp", "revive_refused_bob.webp"):
+        screen = fixture(name)
+        assert all(attack.nothing_to_send(game, screen, c) for c in heroes), name
+        [siege] = [c for c in armybar.find_cards(screen, _bar()) if c.kind == "siege"]
+        assert not attack.nothing_to_send(game, screen, siege), name  # (not out yet)
+    for name in ("walk_champion_before_bob.webp", "walk_champion_before2_bob.webp", "bar_queen_bob.webp"):
+        waiting = [c for c in armybar.find_cards(fixture(name), _bar()) if c.kind != "spell"]
+        assert waiting and not any(attack.nothing_to_send(game, fixture(name), c) for c in waiting), name
+    # (a grey card is known without a picture: no lit one is that pale)
+    grey = armybar.Card(641, 730, 790, 900, "single", 10.0)
+    assert attack.nothing_to_send(SimpleNamespace(), fixture("revive_king_down_bob.webp"), grey)
+
+
 @pytest.mark.parametrize("name, selected", [
     ("revive_selected_bob.webp", True),  # tapped with the King down: raised, in a white frame
     ("revive_king_down_bob.webp", False),  # not tapped yet
@@ -846,6 +866,17 @@ def test_heroes_are_told_apart_by_their_card_pictures_lit_and_fallen(real_vision
 def test_a_selected_revive_card_shows_its_white_frame(name, selected):
     revive = armybar.Card(950, 1039, 790, 900, "spell", 150.0)  # (as found on that bar)
     assert armybar.is_selected(fixture(name), revive) == selected
+
+
+def test_the_fallen_are_told_while_a_revive_is_selected(real_vision):
+    # Max, 12 Dec: a selected Revive lights the cards of the heroes it can bring back (the King's 71 to 112), and
+    # they weren't told as fallen till another card was selected: the second Revive waited (a ticket, 24 Dec).
+    named = attack.name_heroes(fixture("revive_heroes_lit_bob.webp"),
+                               armybar.find_cards(fixture("revive_heroes_lit_bob.webp"), _bar()),
+                               attack.hero_pictures(SimpleNamespace(vision=real_vision)))
+    screen = fixture("revive_selected_bob.webp")
+    assert {h for h, c in named.items() if armybar.hero_down(screen, c, _bar(), lit=True)} == {"champion", "king"}
+    assert not armybar.hero_down(screen, named["king"], _bar())  # (as a card is without one selected)
 
 
 @pytest.mark.parametrize("name, revived", [
@@ -864,7 +895,7 @@ def test_a_revive_brings_back_a_fallen_hero_by_her_card(monkeypatch, real_vision
     taps = []
     monkeypatch.setattr(attack, "cast_at", lambda *a: pytest.fail("a Revive is never cast onto the field"))
     monkeypatch.setattr(attack, "_wait", lambda *a, **k: None)
-    monkeypatch.setattr(armybar, "is_selected", lambda screen, card: True)
+    monkeypatch.setattr(armybar, "is_selected", lambda screen, card: revive.center in taps)
     cfg = Config()
     cfg.bar = _bar()
     cfg.attack.revive_heroes = picked
@@ -878,3 +909,94 @@ def test_a_revive_brings_back_a_fallen_hero_by_her_card(monkeypatch, real_vision
     wanted = revived and (not picked or "champion" in picked)
     assert (taps == [revive.center, game.hero_cards[0]["champion"].center]) == wanted
     assert (game.later_spells == []) == wanted  # (her card lit again after it: the one Revive spent)
+
+
+# -- a walk whose hero isn't there ---------------------------------------------
+class _Bar:
+    """A bar told by names: ``ready`` looks at nothing else."""
+
+    def __init__(self, monkeypatch, *names):
+        kinds = {"healer": "troop"}
+        self.cards = {n: armybar.Card(100 * i, 100 * i + 90, 790, 900, kinds.get(n, "single"), 130.0)
+                      for i, n in enumerate(names)}
+        named = {walk.PICTURES["queen"]: "queen", walk.PICTURES["champion"]: "champion",
+                 attack.T.HEALER_CARD: "healer"}
+        monkeypatch.setattr(walk, "_pictures", lambda game, name: [None])
+        monkeypatch.setattr(walk, "_like", lambda game, cards, name: [c for c in cards
+                                                                      if c is self.cards.get(named.get(name))])
+        monkeypatch.setattr(attack, "_bar_cards", lambda game, cfg: list(self.cards.values()))
+
+
+@pytest.mark.parametrize("wanted, names, goes", [
+    ("queen", ["queen", "champion", "healer"], "queen"),
+    ("queen", ["king", "champion", "healer"], "champion"),  # (25 Dec: the Champion was there, the Queen wasn't)
+    ("champion", ["king", "queen", "healer"], "queen"),
+    ("champion", ["king", "queen"], None),  # (no Healers: the Queen alone doesn't last)
+    ("queen", ["king", "healer"], None),
+    ("off", ["queen", "champion", "healer"], None),
+])
+def test_the_other_walking_hero_takes_the_walk_when_hers_is_missing(monkeypatch, caplog, wanted, names, goes):
+    _Bar(monkeypatch, *names)
+    cfg = Config()
+    cfg.attack.hero_walk = wanted
+    caplog.set_level("INFO")
+    assert walk.ready(SimpleNamespace(), cfg) == goes
+    assert len(caplog.records) == (0 if wanted in (goes, "off") else 1)  # said once, plainly
+    if goes and goes != wanted:
+        assert f"the {walk.NAMES[goes]} walks instead" in caplog.text
+
+
+def test_the_champion_walks_in_the_missing_queens_place(make_game, monkeypatch):
+    _champion_walk(monkeypatch, lambda t: 1.0 if t < 4 else 0.5)
+    original = Config.__init__
+
+    def walking(self, *a, **k):
+        original(self, *a, **k)
+        if not k:  # (a copy keeps its own)
+            self.attack.hero_walk, self.attack.walk_time, self.attack.hero_abilities = "queen", 12.0, False
+
+    monkeypatch.setattr(Config, "__init__", walking)
+    battle, times, _ = run(make_game, [("troop", 8), ("troop", 12), ("single", 1), ("spell", 2)], for_stars=True,
+                           spells="bat")
+    assert [k for k, _ in battle.deployed][0] == "single"
+    assert min(t for k, t in times if k == "troop") - times[0][1] >= 11  # the army waits for her
+    assert any(k == "spell" for k, _ in battle.deployed)  # the walk's Invisibility isn't left in the bar
+
+
+def test_healers_go_down_where_the_queen_did(monkeypatch):
+    # Refused on the army's line, she goes in further out: Healers tapped on the refused spot would stay in the bar.
+    bar = _Bar(monkeypatch, "queen", "healer")
+    cfg, taps = Config(), []
+    cfg.attack.hero_walk = "queen"
+    game = SimpleNamespace(refresh=lambda: None, clock=lambda: 0.0)
+
+    def place(game, cards, points, cfg, fallback=None, tapped=None, home=None, spots=None):
+        spots[id(cards[0])] = (350, 150)
+        return cards
+
+    monkeypatch.setattr(attack, "place_singles", place)
+    monkeypatch.setattr(attack, "deploy_taps", lambda game, card, points, taps_, cfg: taps.append(next(points)))
+    monkeypatch.setattr(walk, "_watch", lambda *a: None)
+    done = walk.walk(game, cfg, [bar.cards["queen"]], [bar.cards["healer"]], [], {}, {"nw": [(400, 200)]}, ["nw"])
+    assert taps == [(350, 150)] and done.start == done.seen == (350, 150)
+
+
+def test_the_walker_isnt_sent_out_with_the_heroes_who_lead(make_game, monkeypatch):
+    # Behind Earthquakes with push_lead "heroes" she went out beside the others: the walk's tap set off her ability.
+    _champion_walk(monkeypatch, lambda t: 1.0)
+    monkeypatch.setattr(attack, "quake_cards", lambda game, spells: list(spells))
+    monkeypatch.setattr(attack, "_cards_like", lambda game, spells, name: [])
+    original = Config.__init__
+
+    def leading(self, *a, **k):
+        original(self, *a, **k)
+        self.attack.hero_walk, self.attack.walk_time, self.attack.hero_abilities = "champion", 12.0, False
+        self.attack.push_lead = "heroes"
+
+    monkeypatch.setattr(Config, "__init__", leading)
+    battle, times, _ = run(make_game, [("troop", 16), ("single", 1), ("spell", 8)], for_stars=True,
+                           spells="earthquake", delay=0)
+    kinds = [k for k, _ in battle.deployed]
+    assert kinds.index("single") > max(i for i, k in enumerate(kinds) if k == "spell")  # the walls open first
+    out = next(t for k, t in times if k == "single")
+    assert min(t for k, t in times if k == "troop") - out >= 11  # and the army waits for her walk

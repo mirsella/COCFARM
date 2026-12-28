@@ -159,11 +159,36 @@ def test_game_installed_is_read_from_the_package_list():
             self.out = out
 
         def shell(self, *args):
-            return self.out
+            return "1" if args == ("getprop", "sys.boot_completed") else self.out
 
     assert gamecheck.installed(Shell("package:com.supercell.clashofclans\n"), "com.supercell.clashofclans")
     assert not gamecheck.installed(Shell(""), "com.supercell.clashofclans")
     assert not gamecheck.installed(Shell("package:com.supercell.clashofclans.beta\n"), "com.supercell.clashofclans")
+
+
+def test_an_emulator_still_starting_isnt_without_the_game():
+    """It answers adb before it knows its apps: waited for, and never called "not installed" meanwhile."""
+    from conftest import FakeClock
+    from farmbot import gamecheck
+    from farmbot.device import DeviceError
+
+    package, clock = "com.supercell.clashofclans", FakeClock()
+
+    class Starting:
+        ready = 20
+
+        def shell(self, *args):
+            if clock() >= self.ready:
+                return "1" if args[0] == "getprop" else f"package:{package}\n"
+            if args[0] == "getprop":
+                return ""
+            if clock() < 10:
+                raise DeviceError("cmd: Can't find service: package")
+            return ""
+
+    assert gamecheck.installed(Starting(), package, sleep=clock.sleep, clock=clock) is True
+    Starting.ready = 10_000
+    assert gamecheck.installed(Starting(), package, sleep=clock.sleep, clock=clock) is None  # can't say
 
 
 def test_a_dropped_connection_is_reconnected_once():
@@ -359,3 +384,26 @@ def test_a_touchscreen_that_isnt_an_input_event_node_is_never_written_to():
     # (the path comes from the device and lands in shell commands)
     odd = GETEVENT.replace("/dev/input/event4", "/dev/input/event4;reboot")
     assert parse_touchscreen(odd) is None
+
+
+def test_an_adb_server_two_farms_start_at_once_is_waited_for(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from farmbot import device
+
+    raced = SimpleNamespace(returncode=1, stdout=b"", stderr=b"could not read ok from ADB Server\n"
+                            b"* failed to start daemon\nerror: cannot connect to daemon")
+    fine = SimpleNamespace(returncode=0, stdout=b"connected to 127.0.0.1:16416", stderr=b"")
+    gone = SimpleNamespace(returncode=1, stdout=b"", stderr=b"error: device offline")
+    waits, answers = [], []
+    monkeypatch.setattr(device.subprocess, "run", lambda *a, **k: answers.pop(0))
+    monkeypatch.setattr(device.time, "sleep", waits.append)
+    answers[:] = [raced, raced, fine]
+    assert b"connected" in device._run(["adb", "connect"]) and len(waits) == 2
+    for given, tries in (([raced] * device.SERVER_TRIES, device.SERVER_TRIES), ([gone], 1)):
+        answers[:], waits[:] = given, []
+        with pytest.raises(device.DeviceError):
+            device._run(["adb", "connect"])
+        assert not answers and len(waits) == tries - 1

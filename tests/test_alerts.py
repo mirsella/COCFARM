@@ -272,3 +272,34 @@ def test_raid_messages_can_be_turned_off(make_game, monkeypatch):
     monkeypatch.setattr(game, "zoom_out", lambda *a, **k: None)
     bot.raid_capital()
     assert not [p for p in sent if "Clan Capital" in p["embeds"][0]["title"]]
+
+
+def test_raids_that_cant_be_made_are_told_once_a_weekend(make_game, monkeypatch):
+    from farmbot.tasks import capital
+
+    what = [capital.ARMY_NOT_FULL]
+    ends = ["this weekend"]
+
+    def raid(game, cfg, history=None):
+        monkeypatch.setattr(capital, "problem", what[0])
+        return 0
+    monkeypatch.setattr(capital, "raid_weekend", lambda now: True)
+    monkeypatch.setattr(capital, "weekend_end", lambda now: ends[0])
+    monkeypatch.setattr(capital, "raid_capital", raid)
+    bot, game, sent = _bot(make_game, monkeypatch, [])
+    monkeypatch.setattr(game, "zoom_out", lambda *a, **k: None)
+
+    def told():
+        bot._capital_after = None  # (an hour later)
+        before = len(sent)
+        bot.raid_capital()
+        return [p["embeds"][0]["description"] for p in sent[before:]]
+    (first,) = told()
+    assert "army isn't full" in first
+    assert told() == []
+    what[0] = capital.MAP_NOT_OPEN
+    assert len(told()) == 1
+    what[0] = ""
+    assert told() == []
+    what[0], ends[0] = capital.ARMY_NOT_FULL, "the next one"
+    assert len(told()) == 1

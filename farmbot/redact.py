@@ -14,7 +14,7 @@ Blocked by itself:
   OCR isn't there to find the text);
 - the Clan Castle, which flies the clan's badge and name, when there's a
   picture of it to find it by: the pictures taught for war and ranked attacks
-  (Advanced → Pictures → Clan Castle, one per level), and any kept in
+  (Settings → Pictures → Clan Castle, one per level), and any kept in
   redact/clan_castle. Without one it can't be found reliably (it changes with
   every level, and its badge with every clan), so the user is told to block
   it by hand.

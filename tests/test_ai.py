@@ -138,6 +138,51 @@ def test_an_address_that_isnt_ollama_says_so(reply):
 def test_only_web_addresses_are_asked():
     from farmbot import ai
 
-    assert ai._url("localhost:11434", "/api/tags") == "http://localhost:11434/api/tags"
+    assert ai._url("127.0.0.1:11434", "/api/tags") == "http://127.0.0.1:11434/api/tags"
     with pytest.raises(ai.AIError, match="http"):
         ai._url("file:///C:/Windows/win.ini", "/api/tags")
+
+
+def test_localhost_is_asked_at_the_address_ollama_listens_on():
+    """Live (24 Dec): Windows tried ::1 first and gave up on it after 21 s, at every question."""
+    assert ai._url("http://localhost:11434", "/api/tags") == "http://127.0.0.1:11434/api/tags"
+    assert ai._url("LocalHost:11434/", "/x") == "http://127.0.0.1:11434/x"
+    assert ai._url("", "/x") == "http://127.0.0.1:11434/x"
+    assert ai._url("http://192.0.2.7:11434", "/x") == "http://192.0.2.7:11434/x"
+    assert ai._url("http://localhost.example:80", "/x") == "http://localhost.example:80/x"
+
+
+def test_a_model_that_crashed_is_asked_once_more(monkeypatch):
+    """Seen live: "model runner has unexpectedly stopped" lost the player's request."""
+    asked = []
+
+    def call(base, path, body=None, timeout=0):
+        asked.append(timeout)
+        if len(asked) == 1:
+            raise ai.AIError("Ollama said: model runner has unexpectedly stopped")
+        return {"message": {"content": "fine"}}
+
+    monkeypatch.setattr(ai, "thinks", lambda *a: False)
+    monkeypatch.setattr(ai, "_call", call)
+    assert ai.chat("", "m", [], 60) == "fine"
+    assert len(asked) == 2 and asked[1] <= 60  # (no longer in all than it was given)
+
+    def other(*a, **k):
+        asked.append(0)
+        raise ai.AIError("Ollama said: model not found")
+
+    asked.clear()
+    monkeypatch.setattr(ai, "_call", other)
+    with pytest.raises(ai.AIError):
+        ai.chat("", "m", [], 60)
+    assert len(asked) == 1
+
+
+def test_the_best_tested_model_is_picked_when_none_is_set(monkeypatch):
+    have = ["gemma3:4b", "llama9:70b", "qwen3-vl:2b", "qwen3.5:4b-q4_K_M"]
+    monkeypatch.setattr(ai, "models", lambda base: have)
+    assert ai.pick_model("", "") == "qwen3.5:4b-q4_K_M"
+    assert ai.pick_model("", "llama9:70b") == "llama9:70b"  # (the player's own choice)
+    assert ai.pick_model("", "", in_battle=True) == "gemma3:4b"
+    have[:] = ["alpha:1b", "qwen3-vl:2b"]  # (a smaller one of the same family isn't the tested one)
+    assert ai.pick_model("", "") == "alpha:1b"

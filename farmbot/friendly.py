@@ -10,7 +10,7 @@ Kept free of Qt so it can be tested.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 # state -> (word shown in the big status, symbol: colour is never the only signal)
@@ -30,6 +30,8 @@ class Status:
     state: str  # a key of STATES
     headline: str  # what it's doing, in a few words
     detail: str = ""  # why, or what happens next
+    facts: tuple[tuple[str, str], ...] = ()  # before Start, what it will do: (heading, text) (form.plan_facts)
+    warning: str = ""  # what's wrong with that
 
     @property
     def word(self) -> str:
@@ -79,7 +81,10 @@ def describe_status(text: str, now: datetime | None = None) -> Status:
                       "Press Resume when you're done, and it takes the account back.")
     if m := re.match(r"You're playing on another device: farming again at (\d\d:\d\d)", text):
         return Status("waiting", f"Farming again at {m.group(1)}", "This account was opened on another device, "
-                      "so it's left to you till then (When to play).")
+                      "so it's left to you till then (How it plays).")
+    if m := re.match(r"You're playing in the emulator: farming again (\d+) min", text):
+        return Status("paused", "Paused: you're playing", f"It carries on once you've left the emulator alone for "
+                      f"{m.group(1)} min. To carry on sooner, press Pause, then Resume.")
     if text.startswith("Paused by you"):
         return Status("paused", "Paused by you", "Press Resume to carry on, or Stop now to end.")
     if text.startswith("Pausing"):
@@ -92,7 +97,7 @@ def describe_status(text: str, now: datetime | None = None) -> Status:
     if m := re.match(r"Paused: outside active hours(?: \(resumes (\d\d:\d\d)\))?", text):
         until = m.group(1)
         return Status("waiting", f"Waiting until {until}" if until else "Outside your playing hours",
-                      "Outside the hours you picked on When to play.")
+                      "Outside the hours you picked under How it plays.")
     if m := re.match(r"Paused: battery (\d+)% \(resumes at (\d+)%\)", text):
         return Status("paused", "Paused: battery low",
                       f"The battery is at {m.group(1)}%. It carries on at {m.group(2)}%, or press Resume.")
@@ -103,7 +108,7 @@ def describe_status(text: str, now: datetime | None = None) -> Status:
                       f"The battery is at {m.group(1)}°C. It carries on below {m.group(2)}°C, or press Resume.")
     if m := re.match(r"Paused: daily limit of (\d+) attacks reached", text):
         return Status("waiting", "Waiting until midnight",
-                      f"Today's limit of {m.group(1)} attacks is reached (When to play).")
+                      f"Today's limit of {m.group(1)} attacks is reached (How it plays).")
     if m := re.match(r"Taking a break: (\d+) min", text):
         back = now + timedelta(minutes=int(m.group(1)))
         return Status("waiting", f"On a break until {back:%H:%M}", "Resting now and then, like a person would.")
@@ -155,7 +160,7 @@ RULES = [
     (r"reached BlueStacks instead",
      "BlueStacks is in LDPlayer's way",
      "Both emulators use the same connection (port 5555), so with BlueStacks open COCFARM reaches it instead of "
-     "LDPlayer. Close BlueStacks, or pick BlueStacks in Advanced → Emulator.", "setup", "Emulator settings"),
+     "LDPlayer. Close BlueStacks, or pick BlueStacks in Settings → Emulator.", "setup", "Emulator settings"),
     (r"is using port|still holds port",
      "Another program is using {emulator}'s connection",
      "COCFARM closes other emulators in the way by itself, but couldn't close this one. Close it, then try again.",
@@ -163,6 +168,19 @@ RULES = [
     (r"instance .* not found|has no instance",
      "The emulator instance picked doesn't exist",
      "COCFARM doesn't know which emulator window to play in.", "setup", "Emulator settings"),
+    (r"can't tell which account's village",
+     "COCFARM can't tell whose village this is",
+     "It never farms an account with another one's settings, so it stopped. Try again. If this account has no profile "
+     "yet, press New profile on the Farms page and type the account's exact name first.", "retry", "Try again"),
+    (r"WinError 740",
+     "{emulator} is set to run as administrator",
+     "Windows lets COCFARM open and control it only if COCFARM runs as administrator too. Close COCFARM, right-click "
+     "it and pick Run as administrator.", "retry", "Try again"),
+    (r"settings couldn't be changed",
+     "COCFARM can't change {emulator}'s settings",
+     "COCFARM sets the emulator's screen up once, and Windows didn't let it. Close the emulator and its "
+     "multi-instance manager, then try again. If that doesn't help, run COCFARM as administrator.",
+     "retry", "Try again"),
     (r"isn't installed on this emulator instance",
      "Clash of Clans isn't on this emulator instance",
      "This farm's instance has no game to play, so it stopped. Install Clash of Clans in it and sign in "
@@ -196,13 +214,19 @@ RULES = [
     (r"is not running|no BlueStacks window called",
      "{emulator} isn't open",
      "The bot plays the game inside it.", "autostart", "Open it automatically"),
-    (r"ldconsole failed|MuMuManager",
+    (r"ldconsole failed|MuMuManager|couldn't be started",
      "{emulator} didn't respond to COCFARM",
      "COCFARM controls the emulator with the emulator's own tool, and that tool failed. Restart the emulator, "
      "then try again.", "retry", "Try again"),
     (r"adb not found",
      "A part COCFARM needs to talk to the emulator is missing",
-     "Without it the bot can't control the game.", "setup", "Emulator settings"),
+     "It's a small program called adb.exe, which most emulators bring along: look for it in your emulator's folder. "
+     "Then put its full path in Settings → Emulator → More emulator options → ADB program.",
+     "setup", "Emulator settings"),
+    (r"unauthorized",
+     "Android didn't let COCFARM in",
+     "Android asks before a PC may control it. Tap Allow where it asks about USB debugging, in the emulator or on "
+     "the phone, then try again.", "retry", "Try again"),
     (r"timed out",
      "{emulator} took too long to answer",
      "It may be restarting after COCFARM set it up, or your PC is busy. Wait a moment, then try again.",
@@ -255,7 +279,8 @@ RULES = [
      "retry", "Try again"),
     (r"couldn't get back to a village",
      "The game is stuck on a screen COCFARM doesn't recognise",
-     "It needs the village showing to carry on. Close whatever is open in the game, then try again.",
+     "It needs the village showing to carry on. Close whatever is open in the game, and on a new account play the "
+     "tutorial to its end, then try again.",
      "retry", "Try again"),
     (r"battle button|find-a-match|next button|next tap|search screen|could not read available loot|"
      r"result screen not detected|boat to the builder base|builder base didn't load|Find Now|no opponent found|"
@@ -268,6 +293,7 @@ RULES = [
 ]
 
 
+UNKNOWN = "Something went wrong"  # the title of what no rule knows
 PLAIN_STARTS = ("The ", "A ", "An ", "No ", "Another ", "Can't ", "Something ", "This ")  # not a name
 
 
@@ -277,11 +303,18 @@ def in_sentence(title: str) -> str:
     return title[0].lower() + title[1:] if title.startswith(PLAIN_STARTS) else title
 
 
+ROUNDS_FAILED = re.compile(r"\d+ rounds in a row failed[^:]*: (.+)", re.DOTALL)  # (bot.RoundsFailed, and its last cause)
+
+
 def explain(message: str, emulator: str = "the emulator") -> Problem:
     """What went wrong, in plain words, with a next step."""
+    if m := ROUNDS_FAILED.match(message):  # what made them fail says more than that they did
+        cause = explain(m.group(1), emulator)
+        if cause.title != UNKNOWN:
+            return replace(cause, details=message)
     for pattern, title, why, action, button in RULES:
         if re.search(pattern, message, re.IGNORECASE):
             return Problem(title.format(emulator=emulator), why, action, button, message)
-    return Problem("Something went wrong", "The bot stopped so it doesn't do anything unexpected. "
+    return Problem(UNKNOWN, "The bot stopped so it doesn't do anything unexpected. "
                    "The technical details below can help if it keeps happening.", "logs", "Open the log folder",
                    message)

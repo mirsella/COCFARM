@@ -15,7 +15,7 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import gamedata
+from . import gamedata, identity
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +111,7 @@ class Village:
     town_hall_until: int = 0  # when the Town Hall's upgrade under way ends (seconds since 1970; 0: none)
     builder_base: bool = False  # the builder base is in use (it has troops or a hero): the boat is repaired
     read_on: str = ""  # the day the bot read it (YYYY-MM-DD)
+    tag: str = ""  # the account's player tag ("": not in the export)
     # What was being upgraded or researched when the export was made: the
     # game's id -> when each one under way ends (seconds since 1970).
     finishing: dict[int, tuple[int, ...]] = field(default_factory=dict)
@@ -185,7 +186,7 @@ def parse(text: str | None) -> Village | None:
     finishing, helping, counts, by_level, rising = _under_way(data, when, helpers)
     levels = _levels(data)
     builder_finishing = _builder_finishing(data, when)
-    return Village(hall, buildings, heroes=count("heroes"), pets=count("pets"),
+    return Village(hall, buildings, heroes=count("heroes"), pets=count("pets"), tag=identity.player_tag(data.get("tag")),
                    finishing={k: tuple(sorted(v)) for k, v in finishing.items()}, counts=counts, levels=levels,
                    copies={k: tuple(sorted(v.items(), reverse=True)) for k, v in by_level.items()}, rising=rising,
                    builder_finishing={k: tuple(sorted(v)) for k, v in builder_finishing.items()},

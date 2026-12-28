@@ -1,4 +1,4 @@
-"""Shows the window in the language chosen (Advanced -> Appearance ->
+"""Shows the window in the language chosen (Settings -> App -> Appearance ->
 Language): the text the window's code writes in English goes through
 :func:`farmbot.i18n.tr` on its way to the screen.
 
@@ -76,13 +76,6 @@ def _qt_setters() -> None:
     _wrap(QComboBox, "addItems", 0)
     _wrap(QComboBox, "setItemText", 1)
     _wrap(QTableWidget, "setHorizontalHeaderLabels", 0)
-    try:
-        from PySide6.QtCharts import QAbstractAxis, QAbstractSeries, QChart
-    except ImportError:  # pragma: no cover
-        return
-    _wrap(QChart, "setTitle", 0)
-    _wrap(QAbstractAxis, "setTitleText", 0)
-    _wrap(QAbstractSeries, "setName", 0)
 
 
 def _fluent_setters() -> None:
@@ -294,6 +287,8 @@ def uninstall(app: QApplication | None = None) -> None:
         cls, name, original = _installed.pop()
         setattr(cls, name, original)
     if _filter is not None:
-        (app or QApplication.instance()).removeEventFilter(_filter)
+        app = app or QApplication.instance()
+        app.removeEventFilter(_filter)
+        app.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # (Arabic and Persian mirrored it)
         _filter = None
     i18n.use(i18n.ENGLISH)

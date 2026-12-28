@@ -169,6 +169,7 @@ class Catalog:
                 shapes.append((len(PLACEHOLDER.sub("", text)), shape[0], done))
         # What's already translated (the window shows it, and hands it back when a widget shows again).
         self.done = set(self.texts.values())
+        self.done.update(t.replace("COCFARM", "TwinHalls") for t in self.texts.values() if "COCFARM" in t)
         self.upper = {text.upper(): done.upper() for text, done in self.texts.items()}
         # The longest first: "Town Hall {level} plans" before "Town Hall {level}".
         self.shapes = [(pattern, re.compile(pattern.pattern, re.I | re.S), done)
@@ -238,4 +239,8 @@ def current() -> str:
 
 def tr(text: str) -> str:
     """``text`` (English) in the language in use."""
-    return text if text in _as_is else _catalog.tr(text)
+    if text in _as_is:
+        return text
+    # Keep upstream translation keys, file names and shared settings codes intact.
+    translated = _catalog.tr(text)
+    return re.sub(r"\bCOCFARM\b(?![.-])", "TwinHalls", translated) if "COCFARM" in translated else translated

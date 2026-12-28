@@ -158,3 +158,14 @@ def test_hog_raiders_are_healed_on_the_first_one_hurt_or_soon_after_the_drop():
 def test_the_golem_army_has_no_jump_and_its_wizards_wait_longer():
     assert "jump" not in dict(ca.PLANS["golem"].spells)
     assert capital.GOLEM_LEAD >= 2 * capital.TANK_LEAD
+
+
+def test_finishing_a_district_counts_as_a_success(tmp_path):
+    assert ca.share_of_left(0, 45) == 45
+    assert ca.share_of_left(85, 100) == 100
+    assert ca.share_of_left(50, 75) == 50
+    assert ca.share_of_left(60, 58) == 0  # (a misread)
+    assert ca.share_of_left(100, 100) is None  # nothing was left to destroy
+    path = tmp_path / "Ava.raids.json"
+    ca.note_result(path, "Skeleton Park", "hogs", ca.share_of_left(85, 100))
+    assert ca.choose("Skeleton Park", EVERY, ca.load_history(path)).name == "hogs"

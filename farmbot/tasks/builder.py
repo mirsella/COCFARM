@@ -27,63 +27,57 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from farmbot import diag, hud, human, redline, result, scout, text
+from farmbot.builderparts.view import BOTTOM_ROW
+from farmbot.builderparts.battle import SAFE_SIDES, SAFE_TOP, SAFE_ABOVE_BAR, banner
+from farmbot import hud
+from farmbot.mobile.cart import (_collect_by_the_dock, _dock_cart, _phone_cart_button, cart_world,
+                                 CART_SIZES, CART_THRESHOLD, CART_DRAGS, CART_SHORT_DRAG)
+from farmbot.game import looked_late
+from farmbot import diag, human, redline, result, scout, text
 from farmbot.config import BuilderConfig
 from farmbot.geometry import Rect
 from farmbot.tasks.search import Loot
-from farmbot.game import VIEW_NEAR, VIEW_STILL, Game, T, looked_late, view_area, view_change, view_shift
+from farmbot.game import view_area, VIEW_NEAR, VIEW_STILL, Game, T, view_change, view_shift
 from farmbot.tasks.build_list import asks_for_gems
 from farmbot.tasks import village
 from farmbot.vision import Match, Vision
+# (What farmbot/builderparts holds, and what's imported here only for it, stays farmbot.tasks.builder.<name>:
+# tests, the bot and other tasks reach it there)
+from farmbot.builderparts.battle import (_later, _opponent_found, _rhythm_wait, _settle_home, BANNER_THRESHOLD,
+                                         base_centre, BattleResult, end_battle, end_reached, HOME_SETTLE, MAP,
+                                         SEARCH_FOR, stage_reset, TIMING_SPREAD)
+from farmbot.builderparts.cards import _drop_points, PLACE_OUT
+from farmbot.builderparts.cards import (_fire_abilities, _tap_card, _toward, CARD_DETAIL, card_state, place_first,
+                                        PLACE_STEP, PLACE_STEPS, ready_troops, Slot, slot_x, troop_count)
+from farmbot.builderparts.collecting import (_area_rect, _around, _by_the_dock, _cart_frames, _cart_open, _cart_tags,
+                                             _close_window, _in_cart_area, _near, _tap_order, BUBBLE_NAMES,
+                                             BUBBLE_THRESHOLD, bubbles, CART_AREA, CART_FRAME_THRESHOLD, DOCK_AREA,
+                                             full_tags, OTHER_ICON_THRESHOLD, OTHER_ICONS, SAME_SPOT, TAG_FILL,
+                                             TAG_ICON, TAG_ICON_SHARE, TAG_RED, TAG_SIZE)
+from farmbot.builderparts.heroes import (_close_picker, _hero_art, _likeness, _open_picker, _picker_right_edge,
+                                         BAR_LEFT, BAR_LENGTH, CHARGE_BARS, CHARGE_FULL, CHARGE_ROW, CHARGE_THIRD,
+                                         CHARGES_TO_FIRE, HERO_HURT,
+                                         choose_hero, current_hero, hero_charges, hero_health, HERO_MATCH, HERO_NAMES,
+                                         hero_out, HEROES, PICKER_SLOTS, SWAP_BUTTON, switch_hero, without_hero)
+from farmbot.builderparts.timings import (BATTLE_BUTTON_TIMEOUT, BATTLE_POLL, BOOST_CONFIRM_WAIT, BUILD_LIST_WAIT,
+                                          BUTTONS_FADE_IN, CART_CLOSE_WAIT, CART_FLY_WAIT, COLLECT_TAP_WAIT,
+                                          COUNTERS_SETTLE, DRAG_SETTLE, FIND_NOW_TIMEOUT, GLIDE_SETTLE, HERO_TAP_WAIT,
+                                          PICKER_TIMEOUT, PLACE_WAIT, POLL, RESULT_GRACE, RESULT_POLL, RESULT_TIMEOUT,
+                                          SAIL_TIMEOUT, SEARCH_POLL, SETTLE_POLL, SHORT_DRAG_SETTLE, STAGE_POLL,
+                                          SURRENDER_TIMEOUT, SURRENDER_WAIT, WINDOW_CLOSE_WAIT, WINDOW_TIMEOUT)
+from farmbot.builderparts.view import (_behind_battle, _drag, _to_first_base, BATTLE_AREA, BATTLE_BUTTON,
+                                       FIRST_BASE_DRAG, FIRST_BASE_DRAGS, in_builder_base, VIEW_LEAST_DRAG, VIEW_MS)
+from farmbot.builderparts.walls import (_cheapest_wall, _confirm_walls, _drop, _green_button, _is_green, _upgrade_walls,
+                                        _wall_buttons, BB_ICON_OFFSET, BB_WALL_BUTTONS)
 
 log = logging.getLogger(__name__)
 
 # Map corners of the zoomed-out builder battle (bot coordinates). The bottom
 # corner is under the troop bar, so it isn't used.
 CORNERS = {"left": (200, 468), "top": (595, 165), "right": (995, 455)}
-MAP = np.array([(170, 468), (595, 140), (1020, 455), (600, 770)])
 ISO_RATIO = 0.75
 MAX_STAGES = 3  # two in practice; one more in case of a surprise
-# The elixir cart sits by the dock (zoomed-out builder base, bot coordinates);
-# its tag looks just like an elixir collector's bubble.
-CART_AREA = (690, 90, 830, 200)  # x0, y0, x1, y1
-BUBBLE_THRESHOLD = 0.8
 BUBBLE_STAYED = 12  # px: a bubble this close to the one just tapped is the same one
-CARD_DETAIL = 25.0  # grey-level spread of a card's picture (cards ~50, empty slots under 10)
-PLACE_OUT = 3  # steps a refused drop point is first moved out by, to the edge
-PLACE_STEPS = 6  # tries from the drop point in towards the base
-PLACE_STEP = 0.15  # share of the way to the base each move covers
-BATTLE_AREA = [0, -200, 220, 200]  # [x, y, w, h]: the Battle button, bottom left
-
-# Timings, in seconds.
-DRAG_SETTLE = 1  # after dragging the map, for the view to come to rest
-SHORT_DRAG_SETTLE = 0.8  # after a short drag
-GLIDE_SETTLE = 0.5  # a view still gliding from a drag: looked at again
-POLL = 0.5  # between looks while waiting for a screen
-WINDOW_TIMEOUT = 4  # for a window (the cart's, the Clock Tower's, the Build list) to open
-WINDOW_CLOSE_WAIT = 0.6  # after closing a window over the builder base
-COLLECT_TAP_WAIT = 1.0  # after tapping a bubble
-CART_FLY_WAIT = 3.0  # the elixir flies to the storage over the window's X
-CART_CLOSE_WAIT = 1.0  # after closing the cart's window
-BOOST_CONFIRM_WAIT = 2.0  # after confirming the Clock Tower's free boost
-COUNTERS_SETTLE = 1.5  # the resource counters run down to what's left
-BUILD_LIST_WAIT = 1.2  # the Build list scrolls into place
-BUTTONS_FADE_IN = 0.6  # a selected wall's buttons fade in
-PICKER_TIMEOUT = 3  # for the hero picker to open
-HERO_TAP_WAIT = 0.8  # after tapping in the hero picker
-SAIL_TIMEOUT = 20  # for the boat ride to the builder base
-FIND_NOW_TIMEOUT = 6  # for Find Now to show
-SEARCH_POLL = 1.0  # between looks while the opponent is searched for
-BATTLE_BUTTON_TIMEOUT = 10  # for Battle to show again after a cancelled search
-PLACE_WAIT = 0.6  # after dropping the first unit (part of the troop delay)
-STAGE_POLL = 0.5  # after a batch of troops, before the bar is read again
-SURRENDER_WAIT = 0.6  # after End Battle, for Surrender's question
-SURRENDER_TIMEOUT = 3  # for Surrender's Okay
-RESULT_TIMEOUT = 15  # for the result screen (or the village after it)
-SETTLE_POLL = 0.4  # between looks while the village loads after a battle
-BATTLE_POLL = 0.5  # between looks while a battle plays
-RESULT_GRACE = 90  # seconds past the battle's own time for its result to show
-RESULT_POLL = 2  # between looks for the result
 
 
 class BuilderError(RuntimeError):
@@ -95,39 +89,14 @@ class DeploymentCountError(BuilderError):
 
 
 # ------------------------------------------------------------------ getting there
-def in_builder_base(game: Game, refresh: bool = True) -> bool:
-    """Whether the screen shows the builder base (``refresh``: looks again first)."""
-    if not game.has(T.BB_BATTLE):
-        return False
-    if refresh:
-        game.refresh()
-    return game.find(T.BB_BATTLE, region=hud.from_left(game, game.region(BATTLE_AREA))) is not None
-
-
 BOAT_SIZES = (0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6)  # the village isn't always zoomed all the way out, and
-# on a tall wide screen (2560 x 1152) the boat home shows at 1.45. At 1.4-1.6 the boat pictures
-# matched nothing but boats on 300 screens (phones' and the PC's).
 MARKER_SIZES = BOAT_SIZES[:5]  # the marker's lower threshold let 1.6 match the maintenance screen
 BOAT_THRESHOLD = 0.85
 BOAT_DRAG = (500, 250, 400, 600, 600)  # x1, y1, x2, y2, ms: pulls the builder base's dock down into view
-HOME_BOAT_DRAG = (500, 560, 640, 220, 600)  # pulls the home village's dock (bottom left) up into view
-# The map holds two bases; the second lies up and left of the first (whose
-# dock the boat home is at). Upgrading something on the second leaves the
-# camera there: drag the map up and left (the view goes down and right)
-# until it stops moving, at the first base, then pull the dock into view.
-# Drags stay clear of the buttons a selected building shows at the bottom.
-FIRST_BASE_DRAG = (725, 580, 425, 280, 700)
 # The home village's view can settle low, the boat (bottom left) behind the
 # Battle button: drag the map up and right, the boat with it.
 HOME_BOAT_DRAG = (600, 450, 750, 250, 600)  # x1, y1, x2, y2, ms
 HOME_BOAT_DRAGS = 3
-BATTLE_BUTTON = (3.0, 12.0, 1.5)  # around the Battle label, in its heights (either side, above, below): the
-# button and the margin its touch reaches past it (a boat 45 px above it opened the battle menu)
-# The row of buttons along the bottom (event buttons, News, chests) starts this many Battle-label
-# heights above the label, all the way across: on a wide phone the boat can sit behind it far
-# right of the Battle button (2340 x 1080: a boat 16 px above the label opened the news).
-BOTTOM_ROW = 3.0
-FIRST_BASE_DRAGS = 8
 
 
 def _find_scaled(game: Game, name: str, threshold: float = BOAT_THRESHOLD,
@@ -187,6 +156,7 @@ def go_to_builder_base(game: Game) -> bool:
     """Sail from the home village to the builder base. True once there."""
     if in_builder_base(game):
         return True
+    memory(game).on_second = False  # the boat lands on the first base
     game.zoom_out()
     boat = _home_boat(game)
     if boat is None:
@@ -221,19 +191,6 @@ def _home_boat(game: Game) -> tuple[int, int] | None:
     return None
 
 
-def _behind_battle(game: Game, point: tuple[int, int]) -> bool:
-    if not game.has(T.BATTLE):
-        return False
-    label = game.find(T.BATTLE)  # the button's "Battle" label, at its bottom
-    if label is None:
-        return False
-    if point[1] >= label.y - BOTTOM_ROW * label.h:
-        return True  # behind the bottom row of buttons
-    side, above, below = (round(k * label.h) for k in BATTLE_BUTTON)
-    return (abs(point[0] - label.x) <= label.w // 2 + side
-            and label.y - above <= point[1] <= label.y + below)
-
-
 def _boat_at_first_base(game: Game) -> tuple[int, int] | None:
     """Drag the view to the first base (see FIRST_BASE_DRAG), looking for
     the boat home on the way, then pull its dock into view."""
@@ -252,18 +209,27 @@ def _boat_at_first_base(game: Game) -> tuple[int, int] | None:
     return _find_scaled(game, T.BB_BUILDER_BOAT)
 
 
+def _boat_uncovered(game: Game) -> tuple[int, int] | None:
+    """The boat home, looked for again once a popup over it is closed (the
+    Star Bonus comes a few seconds after the battle that earned it)."""
+    boat = _find_scaled(game, T.BB_BUILDER_BOAT)
+    if boat is None and village.clear_popups(game, rounds=2):
+        boat = _find_scaled(game, T.BB_BUILDER_BOAT)
+    return boat
+
+
 def go_to_home_village(game: Game) -> bool:
     """Sail back from the builder base. True if it did."""
     if not in_builder_base(game):
         return False
     game.zoom_out()
-    boat = _find_scaled(game, T.BB_BUILDER_BOAT)
+    boat = _boat_uncovered(game)
     if boat is None:
         # Fresh from loading, the dock sits under the resource bars (top
         # right): drag the map down to bring it into view.
         game.swipe(*BOAT_DRAG)
         game.wait(DRAG_SETTLE)
-        boat = _find_scaled(game, T.BB_BUILDER_BOAT)
+        boat = _boat_uncovered(game)
     if boat is None:
         log.info("Boat home not in view: looking for it at the first base")
         boat = _boat_at_first_base(game)
@@ -309,10 +275,6 @@ def _home_loaded(game: Game, timeout: float) -> bool:
 # middle to centre on as at home: the two pictures are matched instead,
 # by features (they only need to overlap in part).
 VIEW_STEP = 350  # px per drag at most
-# Shorter drags read as taps in the game: they select (and a drag starting on
-# a selected building moves it). A smaller move goes out and back.
-VIEW_LEAST_DRAG = 80
-VIEW_MS = 900
 VIEW_TRIES = 9
 # No overlap: drag the map one way and look again, then back past where it
 # started the other way (where it was 0, -300, 0, +300, 0, ... drags away).
@@ -332,17 +294,6 @@ def restore_view(game: Game, reference: np.ndarray) -> bool:
         return True
     log.info("Couldn't put the builder base view back")
     return False
-
-
-def _to_first_base(game: Game) -> None:
-    """Drag the view down and right until it stops: the first base."""
-    before = game.refresh().copy()
-    for _ in range(FIRST_BASE_DRAGS):
-        game.swipe(*FIRST_BASE_DRAG)
-        game.wait(DRAG_SETTLE)
-        if view_change(before, game.refresh()) < VIEW_STILL:
-            break
-        before = game.screen.copy()
 
 
 def _restore_view(game: Game, reference: np.ndarray) -> bool:
@@ -365,66 +316,49 @@ def _restore_view(game: Game, reference: np.ndarray) -> bool:
     return False
 
 
-def _drag(game: Game, cx: int, cy: int, dx: int, dy: int) -> None:
-    """Move the map by (dx, dy) with drags around (cx, cy), none short
-    enough to count as a tap."""
-    moves = [(dx, dy)]
-    if np.hypot(dx, dy) < VIEW_LEAST_DRAG:
-        moves = [(dx + VIEW_LEAST_DRAG, dy), (-VIEW_LEAST_DRAG, 0)]
-    for mx, my in moves:
-        game.swipe(cx - mx // 2, cy - my // 2, cx + mx // 2, cy + my // 2, VIEW_MS)
-        game.wait(SHORT_DRAG_SETTLE)
-
-
 # ------------------------------------------------------------------ collecting
-# A full collector (or the full elixir cart) wears a red tag with its
-# resource's icon on it, gold coin or elixir drop, rather than the usual
-# bubble: found by its colours, as gold collectors' coins vary.
-TAG_RED = ((3, 150, 120), (12, 255, 230))  # HSV
-TAG_SIZE = (18, 48)  # px, either side
-TAG_FILL = (0.25, 0.8)  # share of the tag's box that's red (the icon fills the rest)
-TAG_ICON = {"gold": ((18, 120, 150), (35, 255, 255)), "elixir": ((125, 100, 100), (155, 255, 255))}
-TAG_ICON_SHARE = 0.3  # of the middle of the tag
-
-
-def full_tags(screen: np.ndarray) -> list[tuple[str, int, int]]:
-    """``(kind, x, y)`` of each red "full" tag on the builder base, its
-    icon's resource as ``kind``."""
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
-    red = cv2.inRange(hsv, *TAG_RED)
-    count, _, stats, _ = cv2.connectedComponentsWithStats(red)
-    tags = []
-    for i in range(1, count):
-        x, y, w, h, area = (int(v) for v in stats[i])
-        if not (TAG_SIZE[0] <= w <= TAG_SIZE[1] and TAG_SIZE[0] <= h <= TAG_SIZE[1] and 0.7 <= w / h <= 1.5):
-            continue
-        if not TAG_FILL[0] <= area / (w * h) <= TAG_FILL[1]:
-            continue
-        middle = hsv[y + h // 4:y + 3 * h // 4, x + w // 4:x + 3 * w // 4]
-        for kind, (low, high) in TAG_ICON.items():
-            if np.count_nonzero(cv2.inRange(middle, low, high)) >= TAG_ICON_SHARE * middle.shape[0] * middle.shape[1]:
-                tags.append((kind, x + w // 2, y + h // 2))
-                break
-    return tags
-
-
-def _in_cart_area(x: int, y: int) -> bool:
-    x0, y0, x1, y1 = CART_AREA
-    return x0 <= x <= x1 and y0 <= y <= y1
-
-
-def collect_resources(game: Game, tries: int = 4,
-                      kinds: tuple[str, ...] = ("gold", "elixir", "gems")) -> list[str]:
-    """Empty the first base's full gold mines, elixir collectors and gem
+def collect_resources(game: Game, tries: int = 4, second_base: bool = True,
+                      kinds: tuple[str, ...] = ("gold", "elixir", "gems"), restore: bool = True) -> list[str]:
+    """Empty the builder base's full gold mines, elixir collectors and gem
     mine (of ``kinds``: leave out a full storage's, whose collectors can't
-    be emptied) by tapping their bubbles (never the elixir cart's tag).
-    Returns what was collected. The second base isn't visited: 15 of 17
-    trips there on a phone found nothing."""
+    be emptied) by tapping their bubbles (never the elixir cart's tag), on
+    the first base and then, with ``second_base``, the second one, after
+    which (with ``restore``) the view is put back. Returns what was collected."""
+    # The long trip to the second base found nothing on 15 of 17 phone visits.
+    if hud.on_phone(game):
+        second_base = False
     game.zoom_out()
-    collected = _collect_in_view(game, tries, kinds)
+    view = game.refresh().copy()
+    collected = _collect_in_view(game, tries, kinds, view)
+    mem = memory(game)
+    on_second = tuple(k for k in kinds if k != "gems")
+    if (second_base and on_second and game.clock() < mem.second_rest_until
+            and set(on_second) <= mem.second_rest_kinds):
+        log.debug("Builder base: the second base had nothing to collect lately; not going there yet")
+    elif second_base and {"gold", "elixir"} & set(kinds):  # the gem mine is on the first base
+        screen = _to_second_base(game)
+        there = _collect_in_view(game, tries, on_second, screen)
+        collected += [k for k in there if k not in collected]
+        # Nothing there: its collectors were emptied lately, so the trip
+        # (a few drags each way) waits a while.
+        mem.second_rest_until = 0.0 if there else game.clock() + SECOND_BASE_REST
+        mem.second_rest_kinds = set() if there else set(on_second)
+        if not there:
+            log.info("Builder base: nothing to collect on the second base; back in %d min",
+                     SECOND_BASE_REST // 60)
+        if restore:
+            restore_view(game, view)
+        else:
+            mem.on_second = True
+        # Otherwise left on the second base: what comes next goes by the
+        # Build list (a row tapped takes the camera to its building, wherever
+        # the view) or the Battle button, and the boat home is found from there.
     if collected:
         log.info("Collected builder base %s", ", ".join(collected))
     return collected
+
+
+SECOND_BASE_REST = 1800.0  # s the second base isn't visited after a visit that collected nothing
 
 
 @dataclass
@@ -441,6 +375,9 @@ class Memory:
     cart_view: np.ndarray | None = None
     cart: tuple[int, int] | None = None
     sizes: dict[str, float] = field(default_factory=dict)  # picture -> the size it last matched at (boat, clock)
+    second_rest_until: float = 0.0  # game clock: the second base had nothing to collect, not visited till then
+    second_rest_kinds: set[str] = field(default_factory=set)  # ...of these (more wanted than looked for: it's visited)
+    on_second: bool = False  # the view was left on the second base (a battle, or the boat, brings it back)
 
     def remember_cart(self, screen: np.ndarray, point: tuple[int, int]) -> None:
         """Keeps where the cart was seen, and the screen it was seen on."""
@@ -492,69 +429,38 @@ def _to_second_base(game: Game) -> np.ndarray:
     return game.screen
 
 
-BUBBLE_NAMES = (("gold", T.BB_COLLECT_GOLD), ("elixir", T.BB_COLLECT_ELIXIR), ("gems", T.BB_COLLECT_GEMS))
-# The elixir cart's tag can show outside CART_AREA (the view isn't always
-# where the boat left it): an elixir bubble up here, by the dock, may be the
-# cart, so it's tapped last, on its own (its window would catch other taps).
-DOCK_AREA = (600, 0, 1060, 420)  # x0, y0, x1, y1
-SAME_SPOT = 20  # px: two finds this close are one bubble (seen by two of its pictures)
+def back_to_first_base(game: Game) -> None:
+    """Where the round starts (the cart, the Clock Tower, the first base's
+    collectors are looked for there): back from the second base, if the
+    last round left the view there and no battle brought it back."""
+    mem = memory(game)
+    if mem.on_second:
+        log.debug("Builder base: left on the second base last round; back to the first")
+        _back_from_second_base(game)
+        mem.on_second = False
 
 
-def bubbles(game: Game, kinds: tuple[str, ...], screen: np.ndarray | None = None) -> list[tuple[str, int, int]]:
-    """``(kind, x, y)`` of every bubble or red "full" tag of ``kinds`` on
-    one screenshot (the current one, or a fresh one if there's none), one
-    per collector, clear of the elixir cart's usual spot."""
-    if screen is None:
-        screen = game.screen if game.screen is not None else game.refresh()
-    from farmbot.game import find_pool
-
-    # Each picture on its own thread (OpenCV lets go of Python's lock while
-    # matching), the red tags meanwhile.
-    pool = find_pool()
-    looks = [(kind, [pool.submit(game.vision.find_all, screen, tname, BUBBLE_THRESHOLD)
-                     for tname, _ in game.vision.library.get(name)])
-             for kind, name in BUBBLE_NAMES if kind in kinds and game.has(name)]
-    found: list[tuple[str, int, int]] = []
-    tags = full_tags(screen) if {"gold", "elixir"} & set(kinds) else []
-    for kind, futures in looks:
-        matches = sorted((m for f in futures for m in f.result()), key=lambda m: -m.score)
-        spots = [m.point for m in matches]
-        spots += [(x, y) for tag, x, y in tags if tag == kind]  # full: a red tag
-        for x, y in spots:
-            if _in_cart_area(x, y) or any(np.hypot(x - fx, y - fy) <= SAME_SPOT for _, fx, fy in found):
-                continue
-            found.append((kind, x, y))
-    return found
+def _back_from_second_base(game: Game) -> None:
+    """Undo :func:`_to_second_base`: as many drags the other way as it
+    took to get there (each moves the map the same distance), with no
+    look between them. Not known how many: drag until it stops."""
+    drags = memory(game).second_drags
+    if not drags:
+        _to_first_base(game)
+        return
+    for _ in range(drags):
+        game.swipe(*FIRST_BASE_DRAG)
+        game.wait(SHORT_DRAG_SETTLE)
+    game.refresh()
 
 
-def _by_the_dock(kind: str, x: int, y: int) -> bool:
-    x0, y0, x1, y1 = DOCK_AREA
-    return kind == "elixir" and x0 <= x <= x1 and y0 <= y <= y1
-
-
-def _near(point: tuple[int, int], points: list[tuple[int, int]], distance: float) -> bool:
-    return any(np.hypot(point[0] - x, point[1] - y) <= distance for x, y in points)
-
-
-def _tap_order(spots: list[tuple[str, int, int]]) -> list[tuple[str, int, int]]:
-    """The bubbles in an order that keeps the finger's path short (nearest
-    next, from the left), one that may be the elixir cart last, alone."""
-    plain = [s for s in spots if not _by_the_dock(*s)]
-    order: list[tuple[str, int, int]] = []
-    while plain:
-        last = order[-1][1:] if order else (0, 0)
-        nxt = min(plain, key=lambda s: np.hypot(s[1] - last[0], s[2] - last[1]))
-        plain.remove(nxt)
-        order.append(nxt)
-    return order or [s for s in spots if _by_the_dock(*s)][:1]
-
-
-def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "elixir", "gems")) -> list[str]:
+def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "elixir", "gems"),
+                     screen: np.ndarray | None = None) -> list[str]:
     """Tap every bubble in view, all kinds from one look, then look again:
     a bubble still there after its tap means its storage is full (or it
     isn't a bubble), and it isn't tapped again (that only selects the
-    building, and a drag starting on it would move it)."""
-    screen: np.ndarray | None = None
+    building, and a drag starting on it would move it). ``screen``: a
+    screenshot of the view just taken (else one is)."""
     collected: list[str] = []
     tapped: list[tuple[int, int]] = []
     cart: list[tuple[int, int]] = []  # bubbles that turned out to be the elixir cart's
@@ -600,27 +506,6 @@ def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "
     return collected
 
 
-def _cart_open(game: Game) -> bool:
-    """The elixir cart's window is open (its Collect button shows)."""
-    return game.has(T.BB_CART_COLLECT) and game.find(T.BB_CART_COLLECT, threshold=0.8) is not None
-
-
-def _close_window(game: Game, look: bool = True) -> bool:
-    """Close a window a tap opened over the map (the elixir cart's, when
-    the second base's view brings it out of its usual place): drags under
-    it would only scroll it. True if one was. ``look``: on a fresh
-    screenshot (else the one just taken)."""
-    if not game.has(T.CLOSE):
-        return False
-    if look or game.screen is None:
-        game.refresh()
-    if not game.click(T.CLOSE):
-        return False
-    log.info("Closed a window over the builder base")
-    game.wait(WINDOW_CLOSE_WAIT)
-    return True
-
-
 def collect_elixir_cart(game: Game, full_only: bool = False) -> bool | None:
     """Open the elixir cart by the dock and press Collect (only while it's
     green: grey means nothing to collect). True if collected, False if empty
@@ -635,89 +520,30 @@ def collect_elixir_cart(game: Game, full_only: bool = False) -> bool | None:
     if phone:
         return _collect_by_the_dock(game, game.refresh().copy())
     screen = game.screen if game.screen is not None else game.refresh()
-    # Its tag: an elixir drop (as on a collector's bubble), or, once it's full, the drop on red.
-    # Looked for around its usual spot only, and where it was last seen, if the view moved.
-    tags = _cart_tags(game, screen, CART_AREA, full_only)
-    known = memory(game).cart_on(screen) if not tags else None
-    if known is not None:
-        tags = [p for p in _cart_tags(game, screen, _around(known, CART_NEAR), full_only)
-                if _near(p, [known], BUBBLE_STAYED)]
-    if not tags:
+    spots = _cart_spots(game, screen, full_only)
+    if not spots:
         if not full_only:
-            log.info("Elixir cart: nothing to collect")
+            # (The score, for a bug report: a cart that's there but not known scores a little under 0.75.)
+            log.info("Elixir cart: nothing to collect (its drop scores %.2f by the dock)",
+                     game.best_score(T.BB_COLLECT_ELIXIR, _area_rect(DOCK_AREA)))
+        return False
+    for spot in spots[:CART_TRIES]:
+        game.tap(*spot, jitter=3)
+        button = game.wait_for(T.BB_CART_COLLECT, timeout=WINDOW_TIMEOUT)
+        if button is not None:
+            memory(game).remember_cart(screen, spot)
+            break
+        log.info("Elixir cart: the bubble at %s wasn't the cart's", spot)
+        _close_window(game)
+        game.deselect()  # (a collector with nothing in it is selected by the tap)
+    else:
         return False
     if full_only:
         log.info("Elixir cart: full; collecting it before its turn")
-    return _empty_cart(game, tags[0], screen)
-
-
-def _phone_cart_button(game: Game) -> Match | None:
-    """Only trust Collect inside the cart. The grey button scores about
-    0.82 on the POCO, and a size learned mid-animation can miss it entirely."""
-    if not game.has(T.BB_CART_TITLE) or not game.find(T.BB_CART_TITLE):
-        return None
-    button = game.find(T.BB_CART_COLLECT, threshold=0.8)
-    if button is None:
-        # The title confirms the window is open: remeasure at phone sizes
-        # even if adaptive matching is resting after an earlier miss.
-        matches = game.find_any_size(T.BB_CART_COLLECT, (1.1, 1.05, 1.0, 0.95), 0.8)
-        if matches:
-            button = matches[0]
-            log.debug("Elixir cart: found Collect after remeasuring (match %.2f)", button.score)
-    return button
-
-
-def _open_phone_cart(game: Game, point: tuple[int, int]) -> Match | None:
-    """Wait for the cart title before trusting a Collect button on a phone."""
-    if not game.has(T.BB_CART_TITLE):
-        log.warning("Elixir cart: missing title picture; leaving Collect alone")
-        return None
-    for attempt in range(2):  # (a tap gets lost now and then)
-        if attempt:
-            cart = _dock_cart(game)
-            if cart is None:
-                return None  # the view moved or another window opened
-            point = cart.point
-        game.tap(*point, jitter=3)
-        if game.wait_for(T.BB_CART_TITLE, timeout=WINDOW_TIMEOUT):
-            game.wait(GLIDE_SETTLE)  # let the window finish opening
-            game.refresh()
-            button = _phone_cart_button(game)
-            if not button:
-                log.warning("Elixir cart: couldn't confirm both the title and Collect; leaving it alone")
-            return button
-        log.warning("Elixir cart: its title didn't appear")
-        if game.find(T.BB_CART_COLLECT, threshold=0.8):
-            break  # a different Collect window
-    return None
-
-
-def _empty_cart(game: Game, point: tuple[int, int], screen: np.ndarray | None = None) -> bool | None:
-    """Open the cart and collect only when green. Remember the view on PC."""
-    phone = hud.on_phone(game)
-    if phone:
-        button = _open_phone_cart(game, point)
-        if button is None:
-            return None
-    else:
-        for _ in range(2):
-            game.tap(*point, jitter=3)
-            button = game.wait_for(T.BB_CART_COLLECT, timeout=WINDOW_TIMEOUT)
-            if button is not None or not game.has(T.BB_CART_TITLE) or game.find(T.BB_CART_TITLE):
-                break
-            log.warning("Elixir cart: its window didn't open")
-        if button is not None and screen is not None:
-            memory(game).remember_cart(screen, point)
     collected = False
-    if button is not None and _is_green(game.screen, button):
+    if _is_green(game.screen, button):
         game.tap_match(button)
         game.wait(CART_FLY_WAIT)
-        if phone:
-            game.refresh()
-            again = _phone_cart_button(game)
-            if not again or _is_green(game.screen, again):
-                log.warning("Elixir cart: couldn't confirm Collect turned grey; trying again next visit")
-                return None
         collected = True
         log.info("Collected the elixir cart")
     for _ in range(3):  # close the window, and make sure it's closed
@@ -729,118 +555,32 @@ def _empty_cart(game: Game, point: tuple[int, int], screen: np.ndarray | None = 
     return collected
 
 
-CART_SIZES = (1.0, 0.86, 0.94, 1.07)  # of its pictures, taken on a phone with the view zoomed out
-CART_THRESHOLD = 0.7  # (snow falling over it takes it down to 0.79; nothing else on 80 screens got past 0.4)
-CART_DRAGS = 3
-CART_SHORT_DRAG = (500, 250, 450, 425, 600)  # half the distance, so the glide can't skip the dock
-
-
-def cart_world(game: Game, sizes: tuple[float, ...] = CART_SIZES) -> Match | None:
-    """The elixir cart itself on the current screenshot, whatever its tag shows."""
-    w, h = game.size
-    region = game.region([w // 6, 0, w - 2 * (w // 6), h * 4 // 5])  # (down to the row of buttons)
-    matches = game.find_any_size(T.BB_CART_WORLD, sizes, CART_THRESHOLD, region)
-    return matches[0] if matches else None
-
-
-def _dock_cart(game: Game) -> Match | None:
-    """Look for a partly covered cart only where the boat puts the dock.
-    The offset scales with zoom: about 230 px left and 75 down at a boat
-    width of 86. Never tap a position inferred from the boat alone."""
-    cart = cart_world(game)
-    if cart or not game.has(T.BB_BUILDER_BOAT):
-        return cart
-    boat = _sized_match(game, T.BB_BUILDER_BOAT, BOAT_SIZES + (1.7, 1.8, 1.9, 2.0), BOAT_THRESHOLD)
-    if boat is None:
-        return None
-    x, y = boat.x - round(2.7 * boat.w), boat.y + round(0.85 * boat.w)
-    w, h = game.size
-    r = round(0.7 * boat.w)
-    if not (w // 6 < x < w * 5 // 6 and r < y < h * 4 // 5 - r):
-        return None
-    region = Rect(x - r, y - r, 2 * r, 2 * r)
-    for match in game.find_any_size(T.BB_CART_WORLD, CART_SIZES + (1.15, 1.25, 1.33), 0.60, region):
-        if abs(match.x - x) <= r // 2 and abs(match.y - y) <= r // 2:
-            log.info("Elixir cart: found by the boat (match %.2f)", match.score)
-            return match
-    return None
-
-
-def _drag_to_cart(game: Game, drag=BOAT_DRAG, limit: int = CART_DRAGS) -> tuple[Match | None, int]:
-    """Drag the dock down into view until the cart shows: the cart, and how many drags it took."""
-    for drags in range(limit + 1):
-        cart = _dock_cart(game)
-        if cart is not None:
-            # The map may still be gliding. Only use fresh coordinates.
-            game.wait(GLIDE_SETTLE)
-            game.refresh()
-            cart = _dock_cart(game)
-            if cart is not None:
-                return cart, drags
-        if drags == limit:
-            break
-        game.swipe(*drag)
-        game.wait(DRAG_SETTLE)
-        game.refresh()
-    return None, limit
-
-
-def _collect_by_the_dock(game: Game, view: np.ndarray) -> bool | None:
-    """On a phone's wide screen the zoomed-out view stops short of the dock: drag it down into view,
-    empty the cart there, and put the view back as it was in ``view``. True if it was collected."""
-    drag = BOAT_DRAG
-    cart, drags = _drag_to_cart(game)
-    if cart is None:
-        # The map was left with the dock below the screen, so those drags took it further away. One
-        # drag up from the first base's corner is about the view the builder base opens on.
-        log.info("Elixir cart: not in view; looking again in shorter steps from the first base")
-        game.zoom_out(force=True)  # a battle can leave the view closer than the remembered zoom
-        _to_first_base(game)
-        game.swipe(*BOAT_DRAG)
-        game.wait(DRAG_SETTLE)
-        view = game.refresh().copy()
-        drag = CART_SHORT_DRAG
-        cart, drags = _drag_to_cart(game, drag, 2 * CART_DRAGS)
-    collected = None
-    if cart is None:
-        log.warning("Elixir cart: not found by the dock")
-    else:
-        collected = _empty_cart(game, cart.point)
-        _close_window(game)  # (still open with its Collect button not seen: the drags back would scroll it)
-        if collected is False:
-            log.info("Elixir cart: nothing to collect")
-    x1, y1, x2, y2, ms = drag
-    for _ in range(drags):  # (the dock and the base share too little for restore_view alone)
-        game.swipe(x2, y2, x1, y1, ms)
-        game.wait(SHORT_DRAG_SETTLE)
-    restore_view(game, view)
-    return collected
-
-
 CART_NEAR = 40  # px around where the cart's tag was last seen, looked at when the view has moved
+CART_TRIES = 2  # bubbles by the dock tapped, at most, to find the cart's
+# Where the cart's bubble shows on a view nobody dragged (seen from (809, 38) to (794, 182)), with room to
+# spare: a bubble whose icon isn't known is taken for the cart's only here, clear of the boat's (it sails home).
+CART_VIEWS = (690, 20, 850, 230)  # x0, y0, x1, y1
 
 
-def _around(point: tuple[int, int], margin: int) -> tuple[int, int, int, int]:
-    return point[0] - margin, point[1] - margin, point[0] + margin, point[1] + margin
-
-
-def _cart_tags(game: Game, screen: np.ndarray, area: tuple[int, int, int, int],
-               full_only: bool = False) -> list[tuple[int, int]]:
-    """The cart's tag in ``area`` (x0, y0, x1, y1): an elixir drop, or the
-    drop on red once it's full (only that, ``full_only``). Only that area
-    (and a margin for the pictures' size) is looked at."""
-    from farmbot.geometry import Rect
-
-    x0, y0, x1, y1 = area
-    pad = 40
-    region = Rect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad)
-    inside = (lambda x, y: x0 <= x <= x1 and y0 <= y <= y1)
-    tags = [] if full_only else [m.point for m in game.find_all(T.BB_COLLECT_ELIXIR, threshold=0.75, region=region)
-                                 if inside(m.x, m.y)]
-    rx, ry = max(region.x, 0), max(region.y, 0)
-    part = screen[ry:region.y + region.h, rx:region.x + region.w]
-    tags += [(x + rx, y + ry) for kind, x, y in full_tags(part) if kind == "elixir" and inside(x + rx, y + ry)]
-    return tags
+def _cart_spots(game: Game, screen: np.ndarray, full_only: bool) -> list[tuple[int, int]]:
+    """Where the cart's tag may be, likeliest first: its usual spot; where it
+    was last seen, if the view moved; else, not seen yet, anywhere by the dock,
+    the highest first (the cart stands above the whole base). Only its window
+    opening says it was the cart: an elixir collector's bubble looks the same."""
+    tags = _cart_tags(game, screen, CART_AREA, full_only)
+    if tags:
+        return tags
+    known = memory(game).cart_on(screen)
+    if known is not None:
+        near = _around(known, CART_NEAR)
+        tags = _cart_tags(game, screen, near, full_only) + ([] if full_only else _cart_frames(game, near))
+        return [p for p in tags if _near(p, [known], BUBBLE_STAYED)]
+    tags = _cart_tags(game, screen, DOCK_AREA, full_only) + ([] if full_only else _cart_frames(game, CART_VIEWS))
+    spots: list[tuple[int, int]] = []
+    for p in sorted(tags, key=lambda p: p[1]):
+        if not _near(p, spots, SAME_SPOT):
+            spots.append(p)
+    return spots
 
 
 CLOCK_SIZES = (0.9, 1.0, 1.1)
@@ -887,43 +627,6 @@ def boost_clock_tower(game: Game) -> bool:
 
 
 # ------------------------------------------------------------------ walls
-BB_ICON_OFFSET = (39, -65)  # cost icon relative to the builder Upgrade button's text
-# A selected builder base wall's Upgrade button: the old builder base look,
-# and the home village look the game draws there since its November 2026 update.
-BB_WALL_BUTTONS = (T.BB_UPGRADE, T.UPGRADE)
-
-
-def _wall_buttons(game: Game) -> dict[str | None, Match]:
-    """The Upgrade buttons under a selected builder base wall, by what they
-    cost ("gold", "elixir"; None: no price, like Upgrade More), in either look."""
-    from farmbot.tasks.village import _icon_offset, cost_kind
-
-    buttons = {}
-    for name in BB_WALL_BUTTONS:
-        if not game.has(name):
-            continue
-        for m in game.find_all(name):
-            offset = BB_ICON_OFFSET if name == T.BB_UPGRADE else _icon_offset(m)
-            buttons.setdefault(cost_kind(game.screen, m.x, m.y, offset), m)
-    return buttons
-
-
-def _green_button(screen: np.ndarray, region: tuple[int, int, int, int]) -> tuple[int, int] | None:
-    """Centre of the biggest bright green area in ``region`` (x0, y0, x1, y1):
-    the price button of the builder base upgrade window."""
-    x0, y0, x1, y1 = region
-    hsv = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, (35, 150, 170), (50, 255, 255))
-    count, _, stats, centres = cv2.connectedComponentsWithStats(mask)
-    if count < 2:
-        return None
-    i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    if stats[i, cv2.CC_STAT_AREA] < 2000:
-        return None
-    cx, cy = centres[i]
-    return round(x0 + cx), round(y0 + cy)
-
-
 def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], Loot | None],
                   keep: dict[str, int], known: dict | None = None, last: bool = False) -> int:
     """Spend spare builder gold and elixir on builder base walls, all in one
@@ -979,189 +682,21 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
     return walls_done(start, read_resources(), upgraded, "builder base wall")
 
 
-def _drop(game: Game) -> None:
-    """Drop what's selected (see ``village.deselect``) and zoom out."""
-    from farmbot.tasks.village import deselect
-
-    deselect(game)
-    game.zoom_out()
-
-
-def _cheapest_wall(game: Game, kind: str):
-    """The cheapest "Wall x N" row that ``kind`` ("gold", "elixir") can pay
-    for: the list filtered to that resource and sorted Cost Min, its first
-    wall. (Unfiltered, the list's walls are spread through it by price, and
-    a low wall level takes gold only.) Without the filter's pictures, the
-    walls found by scrolling."""
-    from farmbot.tasks import build_list
-    from farmbot.tasks.village import find_wall_entry, first_wall
-
-    lst = build_list.BUILDER
-    if all(game.has(n) for n in (T.LIST_FILTER, T.SORT_COST_MIN, lst.resource_filter[kind])):
-        build_list.open_tab(game, "buildings", lst)
-        if build_list.set_filter(game, lst.resource_filter[kind], None, T.SORT_COST_MIN, lst):
-            return first_wall(game)
-        log.info("Builder walls: the list's %s filter didn't set; looking through it unfiltered", kind)
-    return find_wall_entry(game)
-
-
-def _upgrade_walls(game: Game, loot: Loot, budget: list[str], keep: dict[str, int],
-                   known: dict) -> tuple[int, int | None, Loot]:
-    """One resource's walls (see ``village._upgrade_walls``). Returns how
-    many walls were selected and paid for, at what price, and the
-    resources left after (as paid)."""
-    from farmbot.tasks.village import (MAX_WALLS, WALL_SCREENS, _keep_screen, select_more,
-                                       select_wall, wall_price, price_is_red)
-
-    # The list doesn't stay open after an upgrade, as it does at home.
-    village.close_all_windows(game)
-    game.refresh()
-    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=WINDOW_TIMEOUT):
-        log.info("Builder walls: the Build list didn't open")
-        return 0, None, loot
-    game.wait(BUILD_LIST_WAIT)
-    entry = _cheapest_wall(game, budget[0])
-    if entry is None:
-        log.info("No builder base wall to upgrade in the list")
-        return 0, None, loot
-    price = wall_price(game, entry)
-    red = not price and price_is_red(game, entry)
-    if price:
-        known["price"] = price
-        # The list is filtered to this resource: its price, so the wall
-        # needn't be selected only to find one can't be paid for.
-        spare = getattr(loot, budget[0]) - keep[budget[0]]
-        if spare < price:
-            log.info("Builder walls: %s %s spare, a wall costs %s", f"{spare:,}", budget[0], f"{price:,}")
-            return 0, None, loot
-    if not select_wall(game, entry, BB_WALL_BUTTONS):
-        alike = max(game.likeness(n) for n in BB_WALL_BUTTONS)
-        log.info("Builder walls: no Upgrade button under the wall (%.2f alike)", alike)
-        _keep_screen(WALL_SCREENS, game.screen)
-        return 0, None, loot
-    game.wait(BUTTONS_FADE_IN)
-    game.refresh()
-    buttons = _wall_buttons(game)
-    kind = next((k for k in budget if k in buttons), None)
-    if kind is None:
-        log.info("Builder walls: no upgrade payable with %s (buttons cost %s)", budget, list(buttons))
-        return 0, None, loot
-    spare = getattr(loot, kind) - keep[kind]
-    if not price:
-        # Unread: the price last seen. Never tap Upgrade without knowing it's
-        # paid for (short of loot, the game offers to make it up in gems).
-        price = known.get("price")
-        if not price:
-            log.info("Builder walls: %s", "not enough to pay for one (its price shows red)" if red
-                     else "couldn't read the price; trying again next round")
-            return 0, None, loot
-        log.info("Builder walls: couldn't read the price; it was %s", f"{price:,}")
-    count = min(MAX_WALLS, spare // price)
-    if count < 1:
-        log.info("Builder walls: %s %s spare, a wall costs %s", f"{spare:,}", kind, f"{price:,}")
-        return 0, None, loot
-    if count > 1 and not (game.has(T.UPGRADE_MORE) and game.has(T.ADD_WALL)):
-        count = 1
-    if count > 1:
-        count = select_more(game, count)
-    game.refresh()
-    buttons = _wall_buttons(game)
-    if kind not in buttons:
-        log.info("Builder walls: the %s Upgrade button went away", kind)
-        return 0, None, loot
-    game.tap_match(buttons[kind])
-    if not _confirm_walls(game):
-        log.info("Builder walls: the upgrade window didn't open")
-        return 0, None, loot
-    game.wait(COUNTERS_SETTLE)
-    left = getattr(loot, kind) - count * price
-    return count, price, replace(loot, **{kind: left})
-
-
-def _confirm_walls(game: Game, timeout: float = WINDOW_TIMEOUT) -> bool:
-    """Accept the window Upgrade opened: after Upgrade More, an "Upgrade
-    Walls" question with Okay; for one wall, the upgrade window's green
-    price button."""
-    deadline = game.clock() + timeout
-    while True:
-        started = game.clock()
-        game.refresh()
-        okay = game.find(T.OKAY) if game.has(T.OKAY) else None
-        button = (okay.x, okay.y) if okay else None
-        title = game.find(T.BB_UPGRADE_TITLE) if button is None else None
-        if title is not None:
-            button = _green_button(game.screen, (title.x - 360, title.y + 450, title.x + 600, title.y + 720))
-        if button is not None:
-            if asks_for_gems(game, button[1]):
-                log.warning("Builder walls: the upgrade asks for gems; leaving it alone")
-                return False
-            game.tap(*button)
-            return True
-        if game.clock() >= deadline and looked_late(started, deadline, timeout):
-            return False
-        game.wait(POLL)
-
-
-def _is_green(screen: np.ndarray, match) -> bool:
-    x0, y0 = match.x - match.w // 2, match.y - match.h // 2
-    patch = cv2.cvtColor(screen[y0:y0 + match.h, x0:x0 + match.w], cv2.COLOR_BGR2HSV)
-    return float(np.median(patch[:, :, 1])) > 60 and 30 <= float(np.median(patch[:, :, 0])) <= 70
-
-
-# ------------------------------------------------------------------ cards
-@dataclass
-class Slot:
-    index: int  # 0 = hero, 1.. = troops
-    x: int
-
-
-def slot_x(index: int, cfg: BuilderConfig) -> int:
-    """The x of army card ``index`` (0: the hero)."""
-    return cfg.hero_x if index == 0 else round(cfg.first_troop_x + (index - 1) * cfg.card_step)
-
-
-def card_state(screen: np.ndarray, x: int, cfg: BuilderConfig) -> str:
-    """"ready", "out", "dead" or "empty" for the card centred on ``x``, from
-    the band across its top: purple (fresh) or dark blue (carried over from
-    the first base) = ready, green = on the field, grey = dead, anything
-    else = no card."""
-    y = cfg.card_y
-    patch = screen[y - 34:y - 18, max(x - 30, 0):x + 30]
-    if patch.size == 0:
-        return "empty"
-    # A card shows a detailed troop picture; an empty slot is a dashed
-    # outline over the map (sometimes water, the same blue as some cards).
-    picture = cv2.cvtColor(screen[y - 10:y + 30, max(x - 30, 0):x + 30], cv2.COLOR_BGR2GRAY)
-    if float(picture.std()) < CARD_DETAIL:
-        return "empty"
-    h, s, v = (float(np.median(c)) for c in cv2.split(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)))
-    if s < 30 and v > 80:
-        return "dead"
-    if 38 <= h <= 60 and s > 150:
-        return "out"
-    if 130 <= h <= 155 and s > 100 and v > 200:
-        return "ready"  # fresh troop
-    if 100 <= h <= 125 and s > 120 and v >= 60:
-        return "ready"  # blue: counted ordinary troops, or carried-over troops
-    if _health_bar(screen[y - 34:y - 18, max(x - 44, 0):max(x - 24, 0)]) >= HURT_BAR:
-        return "out"  # hurt: a shorter yellow, orange or red bar on the dark track
-    return "empty"
-
-
-# The Power P.E.K.K.A.'s Overcharge blasts everything round her, and goes off by itself when she
-# dies: on a timer it's spent at the base's edge, so it waits until she's hurt, in among the
-# defences. She also goes in front of the hero, who then isn't the first one shot at. Both are
-# what Marble Runner did: 59 of its 92 battles got to the second base, against 13 of 46 with the
-# hero first and the timer (same phone and army; which of the two matters more isn't known).
 OVERCHARGE_AT = 0.5  # her health
+
+
 PEKKA_LIKENESS = 0.7  # her card: 0.77 before she's sent (dimmer, arrows over it), 0.92+ on the field; no card 0.64
+
+
 TROOP_BAR = (-43, 43)  # px from a card's centre its health bar goes from and to (at 860 x 672, bot coordinates)
+
+
 TROOP_BAR_ROWS = (-28, -22)  # rows of it, from the card's centre
 
 
 def is_pekka(game: Game, slot: Slot, cfg: BuilderConfig, scale: float = 1.0) -> bool:
     """``slot`` holds a Power P.E.K.K.A."""
-    if not game.has(T.BB_PEKKA) or game.screen is None:
+    if game.screen is None or not game.has(T.BB_PEKKA):
         return False
     x, y = slot.x, cfg.card_y
     card = game.screen[max(y - 40, 0):y + 70, max(x - 60, 0):x + 60]
@@ -1214,250 +749,21 @@ def troop_health(screen: np.ndarray, slot: Slot, cfg: BuilderConfig, scale: floa
     return float(6 + dark[0] if len(dark) else len(lit)) / len(lit)
 
 
-def without_hero(cfg: BuilderConfig) -> BuilderConfig:
-    """No unlocked hero: ordinary troops start one card further left."""
-    return replace(cfg, use_hero=False, hero_ability=False,
-                   first_troop_x=round(cfg.first_troop_x - cfg.card_step))
-
-
-def troop_count(screen: np.ndarray, slot: Slot, cfg: BuilderConfig, vision: Vision) -> int | None:
-    """Ordinary blue cards show Nx; purple/remaining single-unit cards hold one."""
-    patch = screen[cfg.card_y - 34:cfg.card_y - 18, slot.x - 30:slot.x + 30]
-    h, _, v = np.median(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV), axis=(0, 1))
-    if not (100 <= h <= 125 and v > 170):
-        return 1
-    # Selecting a card raises its header eight pixels; keep both positions in view.
-    pieces = text.segment(screen, Rect(slot.x + 5, cfg.card_y - 51, 43, 36))
-    if len(pieces) < 2:
-        return None
-    digits = [vision.font("fonts/count").classify(p) for p in pieces[:-1]]  # trailing x
-    if any(not char.isdigit() or score < 0.7 for char, score in digits):
-        return None
-    count = int("".join(char for char, _ in digits))
-    return count if 0 < count <= 400 else None
-
-
-HURT_BAR = 4  # px of health bar a hurt troop's card band shows at the least
-
-
-def _health_bar(patch: np.ndarray) -> int:
-    """Pixels of a health bar (green, yellow, orange or red) in ``patch``: the
-    left end of a card's band, where the bar starts however short it is."""
-    if patch.size == 0:
-        return 0
-    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).reshape(-1, 3)
-    return int(((hsv[:, 1] > 150) & (hsv[:, 2] > 110) & ((hsv[:, 0] <= 60) | (hsv[:, 0] >= 170))).sum())
-
-
-def hero_out(screen: np.ndarray, cfg: BuilderConfig) -> bool:
-    """The hero is on the field: its card pops up and the health bar
-    (green, or yellow/red when hurt) shows above it. A hero carried hurt to
-    the second base also has a bar, but inside the top of its card (lower
-    down), and still has to be placed."""
-    x, y = cfg.hero_x, cfg.card_y
-    band = cv2.cvtColor(screen[y - 66:y - 40, x - 38:x + 40], cv2.COLOR_BGR2HSV).reshape(-1, 3)
-    bar = (band[:, 1] > 160) & (band[:, 2] > 190) & ((band[:, 0] <= 60) | (band[:, 0] >= 170))
-    # Not out (or waiting at the second base): 0; out: 0.04 (badly hurt) to 0.26.
-    return float(bar.mean()) > 0.018
-
-
-# The hero's health bar over its card (bot coordinates at 860 x 672): it
-# starts this far left of the card's centre and is this long when full. It sits lower before the hero is
-# placed (between the two bases) than once it's on the field.
-BAR_INSET, BAR_LENGTH = 35, 72
-SWAP_BUTTON = (17, 58)  # the green swap button, relative to (hero_x, card_y)
-PICKER_SLOTS = ((-35, 83), (63, 83), (161, 83))  # hero portraits relative to the "Change Heroes" title
-
-
-def hero_health(screen: np.ndarray, cfg: BuilderConfig) -> float | None:
-    """The hero's health (0-1) from the bar over its card: 0 if the card is
-    greyed out (dead), ``None`` if there's no bar (not hurt yet)."""
-    x, y = cfg.hero_x, cfg.card_y
-    card = cv2.cvtColor(screen[y - 10:y + 40, x - 30:x + 30], cv2.COLOR_BGR2HSV)
-    if card.size and float(np.median(card[:, :, 1])) < 30:
-        return 0.0
-    left = x - BAR_INSET
-    band = cv2.cvtColor(screen[y - 70:y - 18, max(left - 6, 0):left + BAR_LENGTH + 6], cv2.COLOR_BGR2HSV)
-    h, s, v = band[:, :, 0].astype(int), band[:, :, 1], band[:, :, 2]
-    fill = (s > 150) & (v > 140) & (((h >= 35) & (h <= 65)) | ((h >= 18) & (h < 35)) | (h >= 170) | (h <= 6))
-    best = 0
-    for row in fill:
-        run, start = 0, None
-        for i, on in enumerate(row):
-            if on and start is None:
-                if i > 12:  # a bar fills from its left end
-                    break
-                start = i
-            if start is not None:
-                if not on:
-                    break
-                run = i - start + 1
-        best = max(best, run)
-    if best < 4:
-        return None
-    return min(best / BAR_LENGTH, 1.0)
-
-
-# The hero's ability charge: three bars over its card while it's on the
-# field (left to right, each taller), filling one after the other: purple
-# once full, blue while it fills. Bot coordinates, relative to (hero_x, card_y).
-CHARGE_ROW = -69  # a row across all three
-CHARGE_BARS = ((-34, -18), (-10, 4), (12, 33))  # x spans, inside each bar's border
-CHARGES_TO_FIRE = 3  # wait for maximum power while the hero can survive
-HERO_HURT = 0.30  # use a partial charge before the hero falls
-CHARGE_FULL = 0.6  # share of a bar's row that's purple when it's full
-
-
-def hero_charges(screen: np.ndarray, cfg: BuilderConfig, scale: float = 1.0) -> int:
-    """How many of the hero's three ability bars are full (0: none, or
-    the bars aren't showing). A full third bar flashes, so it reads as
-    full only now and then: often enough, as it's read twice a second.
-    ``scale``: the troop bar's size on this screen (:class:`Layout`); the
-    bars are that much bigger and further from the card."""
-    x, y = cfg.hero_x, cfg.card_y + round(CHARGE_ROW * scale)
-    full = 0
-    for x0, x1 in CHARGE_BARS:
-        patch = screen[y - 2:y + 3, x + round(x0 * scale):x + round(x1 * scale)]
-        if patch.size == 0:
-            break
-        h, s, v = cv2.split(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV))
-        if float(((h >= 135) & (h <= 165) & (s > 120) & (v > 150)).mean()) < CHARGE_FULL:
-            break  # they fill in order
-        full += 1
-    return full
-
-
-def _picker_right_edge(screen: np.ndarray, tx: int, ty: int) -> int:
-    """x of the hero picker's light right border (the screen's edge if none)."""
-    band = cv2.cvtColor(screen[ty + 10:ty + 150, tx:], cv2.COLOR_BGR2HSV)
-    light = ((band[:, :, 2] > 170) & (band[:, :, 1] < 60)).mean(axis=0)
-    columns = np.nonzero(light > 0.6)[0]
-    return tx + int(columns[0]) if len(columns) else screen.shape[1]
-
-
-def _likeness(image: np.ndarray, art: np.ndarray, sizes=np.arange(0.5, 1.25, 0.05)) -> float:
-    """How well ``art`` (grey) shows up somewhere in ``image`` (grey), at the
-    best of a few sizes."""
-    best = 0.0
-    for k in sizes:
-        t = cv2.resize(art, None, fx=k, fy=k)
-        if t.shape[0] < image.shape[0] and t.shape[1] < image.shape[1]:
-            best = max(best, float(cv2.matchTemplate(image, t, cv2.TM_CCOEFF_NORMED).max()))
-    return best
-
-
-def _open_picker(game: Game, cfg: BuilderConfig) -> list[tuple[np.ndarray, tuple[int, int]]] | None:
-    """Tap the swap button and return the picker's hero portraits (grey) with
-    where to tap each; ``None`` if it didn't open."""
-    if not game.has(T.BB_CHANGE_HEROES):
-        return None
-    dx, dy = SWAP_BUTTON
-    game.tap(cfg.hero_x + dx, cfg.card_y + dy)
-    title = game.wait_for(T.BB_CHANGE_HEROES, timeout=PICKER_TIMEOUT)
-    if title is None:
-        log.info("The hero picker didn't open")
-        return None
-    screen = game.screen
-    right = _picker_right_edge(screen, title.x, title.y)
-    options = []
-    for ox, oy in PICKER_SLOTS:
-        px, py = title.x + ox, title.y + oy
-        if px + 40 > right:
-            break  # past the picker: the battle screen behind it
-        portrait = cv2.cvtColor(screen[max(py - 50, 0):py + 55, max(px - 50, 0):px + 50], cv2.COLOR_BGR2GRAY)
-        if portrait.shape[0] < 100 or portrait.shape[1] < 100 or float(portrait[25:80, 20:80].std()) < 25:
-            continue  # no hero in this slot
-        options.append((portrait, (px, py)))
-    return options
-
-
-def _close_picker(game: Game, cfg: BuilderConfig) -> None:
-    dx, dy = SWAP_BUTTON
-    game.tap(cfg.hero_x + dx, cfg.card_y + dy)
-
-
-def switch_hero(game: Game, cfg: BuilderConfig) -> bool:
-    """Open the hero picker from the swap button and choose the hero that
-    looks least like the one on the card now. True if it switched."""
-    x, y = cfg.hero_x, cfg.card_y
-    # The card shows a close-up of the hero: matched at a few sizes against
-    # each picker portrait, it looks most like its own.
-    current = cv2.cvtColor(game.refresh()[y - 35:y + 40, x - 33:x + 33], cv2.COLOR_BGR2GRAY)
-    options = _open_picker(game, cfg)
-    if options is None:
-        return False
-    if len(options) < 2:
-        _close_picker(game, cfg)
-        return False
-    _, point = min((_likeness(portrait, current), point) for portrait, point in options)
-    game.tap(*point)
-    game.wait(HERO_TAP_WAIT)
-    log.info("Switched hero")
-    return True
-
-
-HEROES = {"machine": T.BB_HERO_MACHINE, "copter": T.BB_HERO_COPTER}
-HERO_NAMES = {"machine": "Battle Machine", "copter": "Battle Copter"}
-HERO_MATCH = 0.7  # its own card art scores 0.88+ (card or picker), the other hero's 0.45 or less
-
-
-def _hero_art(game: Game, key: str) -> list[np.ndarray]:
-    name = HEROES[key]
-    if not game.has(name):
-        return []
-    return [cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) for _, image in game.vision.library.get(name)]
-
-
-def current_hero(game: Game, screen: np.ndarray, cfg: BuilderConfig) -> str | None:
-    """Which hero is on the card ("machine" or "copter"), or ``None``."""
-    x, y = cfg.hero_x, cfg.card_y
-    area = cv2.cvtColor(screen[y - 35:y + 50, x - 43:x + 43], cv2.COLOR_BGR2GRAY)
-    sizes = np.arange(0.85, 1.16, 0.05)
-    scores = {key: max((_likeness(area, art, sizes) for art in _hero_art(game, key)), default=0.0) for key in HEROES}
-    key = max(scores, key=scores.get)
-    return key if scores[key] >= HERO_MATCH else None
-
-
-def choose_hero(game: Game, cfg: BuilderConfig, want: str) -> bool:
-    """Put ``want`` ("machine" or "copter") on the hero card, from the
-    picker, if another hero is there. True if it changed the hero."""
-    have = current_hero(game, game.refresh(), cfg)
-    if have is None or have == want:
-        return False
-    art = _hero_art(game, want)
-    options = _open_picker(game, cfg) if art else None
-    if not options:
-        return False
-    score, point = max((max(_likeness(portrait, a) for a in art), point) for portrait, point in options)
-    if score < HERO_MATCH:
-        log.info("The %s isn't in the hero picker", HERO_NAMES[want])
-        _close_picker(game, cfg)
-        return False
-    game.tap(*point)
-    game.wait(HERO_TAP_WAIT)
-    log.info("Chose the %s for the first base", HERO_NAMES[want])
-    return True
-
-
-def ready_troops(screen: np.ndarray, cfg: BuilderConfig) -> list[Slot]:
-    """The troop cards that can still be dropped."""
-    slots = [Slot(i, slot_x(i, cfg)) for i in range(1, cfg.max_troop_cards + 1)]
-    return [s for s in slots if card_state(screen, s.x, cfg) == "ready"]
-
-
-# ------------------------------------------------------------------ the screen
 PC_SIZE = (1177, 920)  # the 860 x 672 screen the positions here were measured on (bot coordinates)
+
+
 HERO_ART_DROP = 7.5  # the hero card's art sits this far below the card's centre (card_y)
+
+
 CARD_SIZES = np.arange(0.9, 1.21, 0.01)
 CENTRED_BAR = (1.0, 1.1)  # sizes phones and tablets draw the troop bar at, centred
 BAR_DOUBT = 0.03  # the art and the card's place this far apart: the art is drawn at another size
+
+
 CARD_MATCH = 0.8  # the hero's card art scores 0.96+ on phones and tablets
-# Phones and tablets: the map's corners, from the base's centre (bot
-# coordinates at 860 x 672, times the map's size), kept inside the part of
-# the screen that holds no buttons (Surrender bottom left, the damage
-# bottom right, the timer and names at the top).
+
+
 BASE_TO_CORNER = {"left": (-395, 13), "top": (0, -290), "right": (400, 0)}
-SAFE_SIDES, SAFE_TOP, SAFE_ABOVE_BAR = (200, 230), 100, 40
 
 
 @dataclass
@@ -1473,25 +779,33 @@ class Layout:
     bar_top: int = 780  # the troop bar's top edge
     bar_scale: float = 1.0  # the troop bar's size relative to the PC's
     plan: scout.PekkaPlan | None = None  # replaced on each stage
+    phone: bool = False
 
     @property
     def pc(self) -> bool:
         """The PC's screen: the map's corners are where they were measured."""
         w, h = self.size
-        return abs(w / h - PC_SIZE[0] / PC_SIZE[1]) < 0.05
+        return not self.phone and abs(w / h - PC_SIZE[0] / PC_SIZE[1]) < 0.05
 
 
 def battle_layout(game: Game, cfg: BuilderConfig) -> Layout:
     """This screen's layout, from the hero's card art in the troop bar."""
     screen = game.refresh()
     h, w = screen.shape[:2]
-    layout = Layout(cfg, (w, h))
+    layout = Layout(cfg, (w, h), phone=hud.on_phone(game))
     if layout.pc:
         return layout
+    sizes = CARD_SIZES
+    if layout.phone:
+        from farmbot.mobile.screens import align_bar
+        inset = hud.inset(game, measure_now=False)
+        fallback = align_bar(w, h, cfg.hero_x, cfg.card_step, PC_SIZE[0], inset)
+        if fallback < CARD_SIZES[0]:
+            sizes = np.arange(max(0.55, fallback - 0.09), 1.21, 0.01)
     best = (0.0, 1.0, (0.0, 0.0))
     for _, art in [i for key in HEROES if game.has(HEROES[key]) for i in game.vision.library.get(HEROES[key])]:
         area = screen[h // 2:, :w // 2]
-        for k in CARD_SIZES:
+        for k in sizes:
             t = cv2.resize(art, None, fx=k, fy=k)
             _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))
             if score > best[0]:
@@ -1508,7 +822,7 @@ def battle_layout(game: Game, cfg: BuilderConfig) -> Layout:
     elif score >= CARD_MATCH:
         hero_x, card_y = x, y - HERO_ART_DROP * k
     else:  # no hero card (none picked): as phones draw the bar, centred
-        k = 1.05
+        k = fallback if layout.phone else 1.05
         hero_x, card_y = w / 2 + k * (cfg.hero_x - PC_SIZE[0] / 2), h - k * (PC_SIZE[1] - cfg.card_y)
     log.info("Troop bar at %.2fx, the hero's card at (%d, %d)", k, hero_x, card_y)
     layout.cfg = replace(cfg, hero_x=round(hero_x), card_y=round(card_y), card_step=cfg.card_step * k,
@@ -1517,33 +831,6 @@ def battle_layout(game: Game, cfg: BuilderConfig) -> Layout:
     layout.bar_top = round(card_y - k * (cfg.card_y - 780))
     layout.bar_scale = k
     return layout
-
-
-# ------------------------------------------------------------------ placement
-def base_centre(screen: np.ndarray, layout: Layout | None = None) -> tuple[int, int]:
-    """Where the enemy buildings are thickest: bright or warm pixels on the
-    dull teal ground, inside the map."""
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
-    h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
-    mask = ((v > 150) | ((s > 120) & ((h < 35) | (h > 130)))).astype(np.uint8) * 255
-    inside = np.zeros_like(mask)
-    if layout is None or layout.pc:
-        cv2.fillPoly(inside, [MAP], 255)
-        boost = 650
-        window = (121, 91)
-    else:  # where the map is isn't known: all of it that holds no buttons
-        (left, right), top = SAFE_SIDES, SAFE_TOP
-        inside[top:layout.bar_top, left:screen.shape[1] - right] = 255
-        boost = layout.bar_top - round(140 * layout.map_scale)
-        # About the base's size: with the whole screen looked at, a small window settles on any
-        # bright corner of it (torches, a fire), and a corner from there can land on its walls.
-        window = (round(457 * layout.map_scale) | 1, round(343 * layout.map_scale) | 1)
-    mask &= inside
-    mask[boost:] = 0  # the Boost buttons
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    density = cv2.blur(mask.astype(np.float32), window)
-    y, x = np.unravel_index(int(np.argmax(density)), density.shape)
-    return int(x), int(y)
 
 
 def corners(screen: np.ndarray, layout: Layout | None = None,
@@ -1561,6 +848,7 @@ def corners(screen: np.ndarray, layout: Layout | None = None,
             for name, (dx, dy) in BASE_TO_CORNER.items()}
 
 
+# ------------------------------------------------------------------ placement
 def pick_corner(screen: np.ndarray, cfg: BuilderConfig, layout: Layout | None = None,
                 centre: tuple[int, int] | None = None) -> tuple[str, tuple[int, int]]:
     """The configured corner, or (``auto``) the one farthest from the base;
@@ -1686,7 +974,6 @@ def far_point(screen: np.ndarray, centre: tuple[int, int], point: tuple[int, int
 
 
 # ------------------------------------------------------------------ battle
-SEARCH_FOR = 60  # seconds the opponent search may take before it's cancelled and started again
 SEARCHES = 3  # searches before giving up
 LOADING_FOR = 20  # s more for an opponent found (no Cancel any more) to load
 COOLDOWN_MAX = 360  # s an attack cooldown is waited out at most
@@ -1763,80 +1050,19 @@ def _wait_out_cooldown(game: Game) -> None:
     raise BuilderError("attacks still on cooldown")
 
 
-def _opponent_found(game: Game, seconds: float | None = None) -> bool:
-    """Whether the battle screen shows within ``seconds`` (SEARCH_FOR)."""
-    from farmbot.tasks.village import attack_despite_obstructed_layout
+DEPLOY_PASSES = 5  # rounds of taps at most to empty the troop bar (a tap can be dropped, or its point refused)
 
-    deadline = game.clock() + (SEARCH_FOR if seconds is None else seconds)
-    while True:
-        game.refresh()
-        if banner(game, T.BB_BATTLE_STARTS) or banner(game, T.BB_BATTLE_ENDS):
+
+def _went_out(game: Game, slot: Slot, count: int, cfg: BuilderConfig) -> Callable[[np.ndarray], bool]:
+    """Whether one of the ``count`` troops on ``slot`` has gone down, told from a screen."""
+    def placed(screen: np.ndarray) -> bool:
+        if card_state(screen, slot.x, cfg) != "ready":
             return True
-        if attack_despite_obstructed_layout(game):
-            continue
-        if game.clock() >= deadline:
-            return False
-        game.wait(SEARCH_POLL)
-
-
-def _rhythm_wait(game: Game, seconds: float, shortest: float = 0.85) -> None:
-    """Wait about ``seconds``: exactly, or with "Battle rhythm varies" a
-    little longer or shorter (never under ``shortest`` of it)."""
-    varied = human.pause(game.rng, seconds, game.uses("battle_rhythm"), shortest=shortest)
-    game.note("battle_rhythm", human.pause_extra(seconds, shortest=shortest), varied - seconds)
-    if varied > 0:
-        game.wait(varied, exact=True)
-
-
-def _later(game: Game, seconds: float) -> float:
-    """A battle's timing, ``seconds``: each battle its own, around it, with
-    "Battle rhythm varies" (it adds no time: the battle plays on)."""
-    return seconds * game.rng.uniform(*TIMING_SPREAD) if game.uses("battle_rhythm") else seconds
-
-
-TIMING_SPREAD = (0.8, 1.25)
-
-
-def _tap_card(game: Game, slot: Slot, cfg: BuilderConfig) -> None:
-    game.tap(slot.x, cfg.card_y)
-    game.wait(cfg.tap_gap)
-
-
-def _toward(point: tuple[int, int], target: tuple[int, int], share: float) -> tuple[int, int]:
-    return (round(point[0] + (target[0] - point[0]) * share), round(point[1] + (target[1] - point[1]) * share))
-
-
-def _drop_points(start: tuple[int, int], centre: tuple[int, int],
-                 edge: tuple[int, int] | None) -> list[tuple[int, int]]:
-    """``start``, then on out to ``edge`` (a wide base's red line can go
-    round ``start``), then in towards the base (the edge is rock or water on
-    some maps)."""
-    points = [start]
-    if edge is not None and np.hypot(edge[0] - start[0], edge[1] - start[1]) > PLACE_OUT * 10:
-        points += [_toward(start, edge, k / PLACE_OUT) for k in range(1, PLACE_OUT + 1)]
-    point = start
-    for _ in range(PLACE_STEPS - 1):
-        point = _toward(point, centre, PLACE_STEP)
-        points.append(point)
-    return points
-
-
-def place_first(game: Game, slot: Slot, start: tuple[int, int], centre: tuple[int, int],
-                placed: Callable[[np.ndarray], bool], cfg: BuilderConfig,
-                edge: tuple[int, int] | None = None) -> tuple[int, int] | None:
-    """Drop the unit on ``slot`` at ``start``; where the game refuses, try
-    further out, up to ``edge``, then closer to the base. Returns the point
-    that worked, or ``None``."""
-    for attempt, point in enumerate(_drop_points(start, centre, edge)):
-        if attempt % 3 == 0:  # (re)select the card now and then; it normally stays selected
-            _tap_card(game, slot, cfg)
-        game.tap(*point, jitter=3)
-        game.wait(PLACE_WAIT)
-        if placed(game.refresh()):
-            if attempt:
-                log.info("The drop was refused at %s; it went in at %s", start, point)
-            return point
-    return None
+        left = troop_count(screen, slot, cfg, game.vision)
+        if left is None:
+            raise DeploymentCountError("Builder troop count unreadable after first deployment; effect uncertain")
+        return left < count
+    return placed
 
 
 def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
@@ -1875,10 +1101,19 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         pekka = troops[0] if troops and is_pekka(game, troops[0], cfg, scale) else None
     if pekka and pekka != troops[0]:
         log.info("Power P.E.K.K.A.: card %d leads the survivors", pekka.index)
+    mobile = getattr(game, "mobile", None)
+    if mobile:
+        start = game.clock()
+        if not first and mobile.stages:
+            prior = mobile.stages[-1]
+            prior["survivors"] = sum(s.index in prior["cards"] for s in troops)
+            prior["seconds"] = round(start - prior["start"], 2)
     fallback = None
+    preferred = None
     if drop is None:
         centre = base_centre(screen, layout)
         side, point = pick_corner(screen, cfg, layout, centre)
+        preferred = side
         if pekka and scouting:
             choice = pekka_corner(game, layout, first, side, centre)
             if choice and choice[1] != point:
@@ -1889,6 +1124,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         side = "phone's left edge"
         point, centre = drop
         edge = None
+    corner = point
     log.info("Stage: hero and %d troop card(s) from the %s corner", len(troops), side)
     hero = Slot(0, cfg.hero_x)
     if cfg.use_hero and cfg.switch_hero:
@@ -1901,12 +1137,14 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
             log.info("Hero health %d%%, below %d%% for this approach: switching hero", health * 100, threshold * 100)
             if switch_hero(game, cfg):
                 screen = observed(game.refresh())
+    if mobile:
+        hero_name = current_hero(game, screen, cfg) if cfg.use_hero else None
     landed = game.clock()
     sent: list[Slot] = []
 
     def first_troop() -> None:
         """Find the spot for the rest of the army with the lead troop."""
-        nonlocal point, troops, edge
+        nonlocal point, troops, edge, side, corner
         lead = pekka or troops[0]
         count = troop_count(screen, lead, cfg, game.vision)
         if count is None:
@@ -1922,7 +1160,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         if found is None and fallback is not None:
             log.info("Power P.E.K.K.A.: the %s entry was refused; retrying at %s", side, fallback)
             layout.plan = None
-            point = fallback
+            side, corner, point = preferred, fallback, fallback
             edge = far_point(screen, centre, point, layout)
             found = place_first(game, lead, point, centre, placed, cfg, edge)
         if found is not None:
@@ -1937,6 +1175,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         found = place_first(game, hero, point, centre, lambda s: hero_out(observed(s), cfg), cfg, edge)
         if found is None:
             log.warning("The hero couldn't be placed")
+            hero_name = None
         else:
             point = found
         landed = game.clock()
@@ -1947,9 +1186,12 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
     elif troops:
         first_troop()  # No hero to find a good spot with: the first troop does it.
     flank = None
+    refused_probe = False
     if (layout and layout.plan and sent and len(troops) >= 3
             and all(is_pekka(game, s, cfg, scale) for s in troops)):
         flank = _flank(screen, layout, side, point)
+        if flank and mobile and not mobile.split(1 if first else 2, hero_name, side):
+            flank = None
         if flank:
             # One fresh troop tests the second lane before sending a partner.
             # A refused probe is still ready and goes with the main group.
@@ -1966,8 +1208,11 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
             else:
                 log.info("Power P.E.K.K.A.: flank at %s unconfirmed; remaining cards follow the lead", flank)
                 flank = None
+                refused_probe = True
             troops = ready_troops(after, cfg)
-    for attempt in range(2):  # a second pass for cards whose tap was dropped
+    refused = 0  # passes in a row that sent nothing
+    for tried in range(1, DEPLOY_PASSES + 1):  # further passes for cards whose tap was dropped
+        attempt = tried - 1
         if not troops:
             break
         # Select the first card; each tap on the map sends the selected
@@ -1975,6 +1220,16 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         counts = [troop_count(game.screen, s, cfg, game.vision) for s in troops]
         if any(n is None for n in counts):
             raise DeploymentCountError("Builder troop count unreadable; remaining deployments stopped")
+        if refused > 1:
+            # Not the taps, then: the game takes nothing at this point. Another is found from the corner on.
+            found = place_first(game, troops[0], corner, centre, _went_out(game, troops[0], counts[0], cfg), cfg)
+            if found is None:
+                break
+            point = found
+            sent.append(troops[0])
+            troops = ready_troops(observed(game.refresh()), cfg)
+            refused = 0
+            continue
         _tap_card(game, troops[0], cfg)
         taps = sum(counts)
         pause = human.pauses(game.rng, taps, cfg.tap_delay, game.uses("battle_rhythm"))
@@ -1986,30 +1241,24 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
         game.tap_many(drops, jitter=6, pause=pause)
         sent += troops
         game.wait(STAGE_POLL)
-        tried = len(troops)
+        before = len(troops)
         troops = ready_troops(observed(game.refresh()), cfg)
         if not troops:
             break
-        log.info("%d troop card(s) didn't go out; trying again", len(troops))
-        if len(troops) == tried:  # none went out: the fast taps aren't getting through
+        refused = refused + 1 if len(troops) == before else 0
+        if tried < DEPLOY_PASSES:
+            log.info("%d troop card(s) didn't go out; trying again", len(troops))
+        if refused == 1:  # none went out: the fast taps aren't getting through
             game.stop_fast_taps()
+    if troops:
+        log.warning("%d troop card(s) couldn't be placed", len(troops))
+    if mobile:
+        mobile.stages.append(dict(start=start, entry=side, point=point, fallback=not (layout and layout.plan),
+                                  flank=flank, hero=hero_name, refused=refused_probe or bool(troops),
+                                  cards=sorted({s.index for s in sent})))
     return landed, sorted({s.index: s for s in sent}.values(), key=lambda s: s.index)
 
 
-def _fire_abilities(game: Game, batch: list[Slot], cfg: BuilderConfig) -> int:
-    """Tap each card's ability; a card whose troop is gone is skipped."""
-    screen = game.screen
-    fired = 0
-    for slot in batch:
-        if card_state(screen, slot.x, cfg) != "out":
-            continue
-        _tap_card(game, slot, cfg)
-        fired += 1
-    return fired
-
-
-# A troop's number sits on the same color above its head and on its card.
-# Use the badge only beside a purple ability strip and over a health bar.
 BADGE_HUES = (93, 106, 113, 130, 143, 155, 175, 14)
 
 
@@ -2029,8 +1278,11 @@ def _pekka_positions(screen: np.ndarray, layout: Layout) -> dict[int, tuple[int,
         hue, sat, value = np.median(badge[round(9 * k):, :round(6 * k)], axis=(0, 1))
         if sat < 100 or value < 100 or ((badge[:, :, 1] < 65) & (badge[:, :, 2] > 170)).sum() < 12 * k * k:
             continue
-        bar = screen[y + round(12 * k):y + round(18 * k), x - round(26 * k):x - round(17 * k)]
-        if _health_bar(bar) < HURT_BAR:
+        # Floating health bars are only a few pixels high. Unlike the
+        # troop card's band, they need not fill a whole column.
+        bar = hsv[y + round(12 * k):y + round(18 * k), x - round(26 * k):x - round(17 * k)]
+        lit = (bar[..., 1] > 150) & (bar[..., 2] > 110) & ((bar[..., 0] <= 60) | (bar[..., 0] >= 170))
+        if lit.sum() < 4:
             continue
         error, index = min((abs(hue - color), i) for i, color in enumerate(BADGE_HUES, 1))
         if error > 3:
@@ -2069,84 +1321,33 @@ def _overcharge(game: Game, layout: Layout, waiting: list[Slot], blasted: set[tu
 
 
 HERO_ABILITY_GAP = 2.0  # s after firing the hero's ability before the bars are read again (they drop)
-BANNER_THRESHOLD = 0.77  # on phones the right banner scores 0.81-0.90 (the base shows through it), the other under 0.70
-# The timer's caption, top middle: a long line of text, which only matches
-# within a hundredth or two of its size (0.97x on one phone scores 0.91,
-# 0.99x 0.58), so its sizes are tried closely, around the top middle only,
-# and (until it has shown once and its size is known) every few seconds.
-BANNER_AREA = (80, 260)  # px from the top; px either side of the middle
-BANNER_SIZES = np.arange(0.84, 1.33, 0.01)
-BANNER_SEARCH_EVERY = 4.0  # seconds (on the same screen: another screen is searched at once)
-BANNER_NEW_SCREEN = 0.2  # share of the screen check's thumbnail changed: another screen (see screens.SAME_VILLAGE)
 
 
-def _banner_memory(game: Game, screen) -> tuple[dict[str, float], dict[str, float]]:
-    """``(sizes, searched)`` for this game at this screen size: each banner picture's
-    size it showed at, and when each banner's sizes were last all tried (and on what
-    screen: its thumbnail). Kept per game
-    and screen size: a size learned on another screen (the game's bars changed, or
-    another game) mustn't stop the search here."""
-    memory = game.__dict__.setdefault("_banner_memory", {})
-    return memory.setdefault(screen.shape[:2], ({}, {}))
+CUT_OFF_LOOK = 10.0  # s between looks for a battle that was cut off
 
 
-def banner(game: Game, name: str, threshold: float | None = None) -> bool:
-    """``name`` ("Battle starts in" or "Battle ends in") is showing."""
-    from farmbot.vision import _resized, _score
-
-    if not game.has(name):
-        return False
-    threshold = BANNER_THRESHOLD if threshold is None else threshold
-    screen = game.screen if game.screen is not None else game.refresh()
-    middle = screen.shape[1] // 2
-    strip = screen[:BANNER_AREA[0], max(middle - BANNER_AREA[1], 0):middle + BANNER_AREA[1]]
-    pictures = game.vision.library.get(name)
-    _banner_sizes, _banner_searched = _banner_memory(game, screen)
-    for picture, image in pictures:
-        known = _banner_sizes.get(picture)
-        if known is not None and _score(strip, _resized(image, known)) >= threshold:
-            return True
-    if any(picture in _banner_sizes for picture, _ in pictures):
-        return False
-    # Every few seconds on the same screen; at once on another (a builder battle just
-    # started after the village was looked at: it isn't missed for those seconds).
-    from farmbot.screens import _thumb, changed_share
-
-    thumb = _thumb(screen)
-    last = _banner_searched.get(name)
-    if last and game.clock() - last[0] < BANNER_SEARCH_EVERY and changed_share(thumb, last[1]) < BANNER_NEW_SCREEN:
-        return False
-    _banner_searched[name] = (game.clock(), thumb)
-    for picture, image in pictures:
-        score, size = max((_score(strip, _resized(image, k)), float(k)) for k in BANNER_SIZES)
-        if score >= threshold:
-            _banner_sizes[picture] = size
-            return True
+def _cut_off(game: Game) -> bool:
+    """A battle that won't show its result. "Connection lost" gets its Try
+    Again (the game then loads the village again). True once the builder
+    base shows instead of the battle: it's over."""
+    game.check_in_front()  # (a closed game is that, not a battle still going)
+    for button in (T.TRY_AGAIN, T.RELOAD):
+        if game.has(button) and game.click(button):
+            log.info("Connection lost in the builder battle: tapping %s", button.rsplit("/", 1)[-1])
+            game.wait(2.0, exact=True)
+            return False
+    for look in range(2):  # (twice: a battle isn't given up on one look)
+        if look:
+            game.wait(1.0, exact=True)
+            game.refresh()
+        if not game.find(T.BB_BATTLE) or game.find(T.BB_RETURN_HOME):
+            break
+    else:
+        log.warning("Back in the builder base without a result screen (the game reloaded, a reconnect?); "
+                    "the battle counts as over")
+        memory(game).on_second = False
+        return True
     return False
-
-
-def stage_reset(game: Game) -> bool:
-    """The first base fell and the second began: its "Battle starts in"
-    countdown is up. (The cards alone can't tell: between the bases the
-    survivors' cards look much like ready ones.)"""
-    return banner(game, T.BB_BATTLE_STARTS, BANNER_THRESHOLD)
-
-
-@dataclass
-class BattleResult:
-    stages: int  # bases attacked (2 = the first fell and the second was played)
-    screen: np.ndarray | None = None  # the result screen (damage, stars, rewards)
-
-
-def end_battle(game: Game) -> bool:
-    """Press End Battle (and Okay, if it asks) and wait for the result.
-    True once the result's Return Home shows."""
-    if not game.has(T.END_BATTLE) or not game.click(T.END_BATTLE):
-        return False
-    game.wait(SURRENDER_WAIT)
-    if game.has(T.SURRENDER_OK):
-        game.click_when_visible(T.SURRENDER_OK, timeout=SURRENDER_TIMEOUT)
-    return game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_TIMEOUT) is not None
 
 
 def _finish(game: Game, stages: int, button: Match | None = None) -> BattleResult:
@@ -2165,47 +1366,19 @@ def _finish(game: Game, stages: int, button: Match | None = None) -> BattleResul
 
             game.games_note = clan_games.catch_note(game)
         _settle_home(game)
+    memory(game).on_second = False  # home from a battle: on the first base
     return result
 
 
-HOME_SETTLE = 5.0  # s at most for the clouds to clear off the village after a battle
-
-
-def _settle_home(game: Game) -> None:
-    """Back from a battle the Battle button shows through the clouds while
-    they still clear: wait until two looks agree. A pinch (the zoom-out
-    that follows) made while they move lands as a one-finger drag."""
-    before = game.refresh()
-    deadline = game.clock() + HOME_SETTLE
-    while game.clock() < deadline:
-        game.wait(SETTLE_POLL, exact=True)
-        after = game.refresh()
-        if view_change(before, after) < VIEW_STILL:
-            return
-        before = after
+def _hero_told(ability: bool, uses: int, most_charges: int) -> None:
+    """In the log, when a base is over and the hero's ability wasn't used on it: how far it had charged
+    (a hero that falls first, or bars that aren't read right, look the same otherwise)."""
+    if ability and not uses:
+        log.info("The hero's ability wasn't used on this base (at most %d of its %d bars seen full)",
+                 most_charges, CHARGES_TO_FIRE)
 
 
 END_READS = 2  # readings in a row at the damage or stars set before the battle is ended (one misread doesn't)
-
-
-def end_reached(screen: np.ndarray, cfg: BuilderConfig, font: text.Font | None, ui_scale: float = 0.0,
-                inset: int = 0) -> str | None:
-    """Why the battle should end now, by ``end_at_damage`` or ``end_at_stars``
-    (the Overall Damage, both bases together, and the stars so far, bottom
-    right); None while neither is reached or can be read."""
-    wanted = round(cfg.end_at_damage * 100)
-    if wanted and font is not None:
-        damage = result.overall_damage(screen, font, ui_scale, inset, most=200)
-        if damage is not None and damage >= wanted:
-            return "%d%% damage reached (Builder base → Attacking → Battle → End at this damage: %d%%; 0 turns it " \
-                   "off)" % (damage, wanted)
-    if cfg.end_at_stars:
-        lit = result.battle_stars(screen, ui_scale, inset)
-        stars = None if lit is None else result.stars_earned(lit, builder=True)
-        if stars is not None and stars >= cfg.end_at_stars:
-            return "%d star%s earned (Builder base → Attacking → Battle → End at this many stars: %d; 0 turns it " \
-                   "off)" % (stars, "" if stars == 1 else "s", cfg.end_at_stars)
-    return None
 
 
 def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None = None,
@@ -2225,9 +1398,6 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
     def result_button() -> Match | None:
         return game.find(T.BB_RETURN_HOME) if return_button is None else return_button(game)
 
-    def finish(button: Match | None, stages: int) -> BattleResult:
-        return _finish(game, stages) if return_button is None else _finish(game, stages, button)
-
     def await_result(timeout: float, stages: int) -> BattleResult | None:
         if return_button is None:
             button = game.wait_for(T.BB_RETURN_HOME, timeout=timeout, interval=RESULT_POLL)
@@ -2246,14 +1416,40 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
     cfg = layout.cfg
     stages = 0
     started = game.clock()
-    font = None
-    if cfg.end_at_damage:
-        from farmbot.tasks.attack import DAMAGE_FONT, damage_font
+    from farmbot.tasks.attack import DAMAGE_FONT, damage_font
 
-        font = damage_font(game)
-        if font is None:
-            log.warning("End at this damage: the Overall Damage can't be read (no %s font)", DAMAGE_FONT,
-                        extra=diag.links(("End at this damage", "builder.end_at_damage")))
+    font = damage_font(game)
+    if font is None and cfg.end_at_damage:
+        log.warning("End at this damage: the Overall Damage can't be read (no %s font)", DAMAGE_FONT,
+                    extra=diag.links(("End at this damage", "builder.end_at_damage")))
+    stars = damage = None  # as last seen
+
+    def finish(button: Match | None = None, count: int | None = None) -> BattleResult:
+        """Home from the result, with what the battle came to (nothing else says which way of attacking wins more)."""
+        count = stages if count is None else count
+        mobile = getattr(game, "mobile", None)
+        if mobile and mobile.stages:
+            last = mobile.stages[-1]
+            last["seconds"] = round(game.clock() - last["start"], 2)
+            for stage in mobile.stages:
+                stage.pop("start", None)
+        final = stars, damage
+        if mobile and return_button is None:
+            from farmbot.mobile.screens import builder_score
+            final = builder_score(game.screen, button, font, count, stars, damage)
+            for index, stage in enumerate(mobile.stages):
+                if index + 1 < count:  # a second map means the first was cleared
+                    stage.update(stars=3, damage=100)
+                else:
+                    stage.update(stars=None if final[0] is None else final[0] - 3 * index,
+                                 damage=None if final[1] is None else final[1] - 100 * index)
+        done = _finish(game, count) if return_button is None else _finish(game, count, button)
+        done.stars, done.damage = final
+        log.info("Builder battle: %s star(s), %s%% damage, %d s", "?" if done.stars is None else done.stars,
+                 "?" if done.damage is None else done.damage, game.clock() - started)
+        return done
+
+    last_patch = None
     at_end = 0  # readings in a row at the damage or stars set
     while stages < MAX_STAGES:
         if on_stage:
@@ -2280,8 +1476,11 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
         hero_after = _later(game, cfg.hero_ability_after)
         ability = cfg.use_hero and cfg.hero_ability
         charges_seen = False  # the charge bars showed: fire by them, not the timer
+        two_since = None  # when two bars were first seen full (None: they aren't)
+        most_charges = 0
         hero_next, hero_uses = landed, 0
         new_stage = False
+        next_look = game.clock() + CUT_OFF_LOOK
         # The countdown is this base's own until it goes (nothing went out: it runs on until
         # the battle starts by itself); one seen after that is the next base's.
         counting = stage_started is None and stage_reset(game)
@@ -2292,27 +1491,66 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
             # button occupies card 6. Check this frame before any combat tap.
             if button := result_button():
                 log.info("Builder battle over after %d stage(s)", stages)
+                _hero_told(ability, hero_uses, most_charges)
                 return finish(button, stages)
+            if now >= next_look:
+                next_look = now + CUT_OFF_LOOK
+                if _cut_off(game):
+                    return BattleResult(stages)
             if cfg.troop_abilities and batches and now >= next_batch:
                 batch = batches.pop(0)
                 fired = _fire_abilities(game, batch, cfg)
                 log.info("Troop abilities: %d of cards %s", fired, [s.index for s in batch])
                 next_batch = now + _later(game, cfg.ability_delay)
+            # Stars and damage share the same HUD. Re-read only on a
+            # change there; deployment, health and results still run every poll.
+            metrics = ()
+            changed = True
+            if getattr(game, "mobile", None):
+                metrics = (game.ui_scale or 1.0, hud.inset(game, measure_now=False))
+                right = screen.shape[1] - metrics[1]
+                # Compare the bright digits and stars, ignoring moving terrain.
+                # Sample the same scaled HUD corner used by battle_stars.
+                unit = screen.shape[0] * metrics[0] / result.STANDARD_HEIGHT
+                top, bottom = round(182 * unit), round(112 * unit)
+                patch = screen[-top:-bottom, max(0, right - round(205 * unit)):right]
+                # Bronze and silver can be equally bright. Keep colour
+                # changes in the star bodies even at unchanged damage.
+                ink = np.where(patch[:, :, 2] > result.BATTLE_STAR_LIT, patch[:, :, 0] // 64 + 1, 0)
+                changed = not np.array_equal(last_patch, ink)
+                last_patch = ink
+            lit = result.battle_stars(screen, *metrics) if changed else None
+            if lit is not None:
+                stars = result.stars_earned(lit, builder=True)
+                read = result.overall_damage(screen, font, *metrics, most=200) if font is not None else None
+                damage = damage if read is None else read
             if hurt_first:
                 _overcharge(game, layout, hurt_first, blasted)
             if ability and now >= hero_next:
                 charges = hero_charges(screen, cfg, layout.bar_scale)
                 charges_seen = charges_seen or charges > 0
                 timer = not charges_seen and not hero_uses and now - landed >= hero_after
+                most_charges = max(most_charges, charges)
+                if charges < CHARGES_TO_FIRE - 1:
+                    two_since = None
+                elif two_since is None:
+                    two_since = now
+                # In 6 of 32 first bases won, by the logs, the hero was alive after a minute and its ability never
+                # fired: some bar was read, never three. Why isn't known; a full third bar whose flashes are missed
+                # is one way. Too early, the tap only shows a "wait" message.
+                missed = two_since is not None and now - two_since >= CHARGE_THIRD
                 health = hero_health(screen, cfg) if 0 < charges < CHARGES_TO_FIRE else None
                 hurt = health is not None and 0 < health <= HERO_HURT
-                if charges >= CHARGES_TO_FIRE or hurt or timer:
+                if charges >= CHARGES_TO_FIRE or hurt or timer or missed:
                     game.tap(cfg.hero_x, cfg.card_y)
                     hero_uses += 1
                     hero_next = now + HERO_ABILITY_GAP
+                    two_since = None
                     why = "after the time set" if timer else f"{charges} bars charged"
                     if hurt:
                         why += f", {health:.0%} health"
+                    elif missed and charges < CHARGES_TO_FIRE:
+                        why = f"two bars charged for {CHARGE_THIRD:.0f} s, the third not seen"
                     log.info("Hero ability (%s)", why, extra=diag.links(("Hero ability", "builder.hero_ability")))
             if cfg.speed_up and game.has(T.BB_SPEED) and game.click(T.BB_SPEED):
                 log.info("Battle speed: 4x")
@@ -2322,7 +1560,7 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
                 if at_end >= END_READS and end_battle(game):
                     log.info("Ending the builder battle: %s", why, extra=diag.links(
                         ("End at this damage", "builder.end_at_damage"), ("End at this many stars", "builder.end_at_stars")))
-                    return _finish(game, stages)
+                    return finish()
             # The desktop matcher needs a time gate. A custom phase tracker
             # must see every poll, including combat immediately after landing.
             if stage_started is not None:
@@ -2333,11 +1571,12 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
                 next_stage = now - landed > 5 and countdown and not counting
             if next_stage:
                 if not cfg.second_base and end_battle(game):
-                    log.info("First base down: ending the battle there (Builder base → Attacking → Battle → Attack the "
+                    log.info("First base down: ending the battle there (Builder base → Attacking → Attack the "
                              "second base too is off)",
                              extra=diag.links(("Attack the second base too", "builder.second_base")))
-                    return _finish(game, stages)
+                    return finish()
                 log.info("First base down: on to the next one")
+                _hero_told(ability, hero_uses, most_charges)
                 _rhythm_wait(game, cfg.stage_delay)
                 new_stage = True
                 break
@@ -2345,6 +1584,16 @@ def fight(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | None
         if not new_stage:
             break
     # Time's up (or something unexpected): wait for the result, then go home.
-    if result := await_result(RESULT_GRACE, stages):
-        return result
-    raise BuilderError("builder battle result never showed")
+    if outcome := await_result(RESULT_GRACE, stages):
+        return outcome
+    # Something covers it, or the battle hangs: a window closed, then the battle ended by hand.
+    from farmbot.tasks.village import clear_popups
+
+    clear_popups(game, rounds=2)
+    game.refresh()
+    if game.find(T.BB_RETURN_HOME) or end_battle(game):
+        return finish()
+    if _cut_off(game):
+        return BattleResult(stages)
+    raise BuilderError(f"builder battle result never showed "
+                       f"({game.scores(T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE)})")

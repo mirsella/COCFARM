@@ -351,3 +351,37 @@ def test_the_army_windows_attack_button_after_find_a_match_is_found(real_vision)
     assert found is not None
     x, y = found.point
     assert 960 < x < 1075 and 670 < y < 715
+
+
+@pytest.mark.parametrize("error, waited", [(search.SearchBlocked, 5), (search.GameRefreshed, 0)])
+def test_a_recovery_that_never_helps_becomes_a_failure(make_game, monkeypatch, error, waited):
+    game, _ = make_game(lambda d: blank_screen())
+    bot = Bot(game, Config())
+    waits, failed = [], []
+
+    def cycle():
+        raise error("it won't go away")
+
+    def fail(exc):
+        failed.append(exc)
+        raise RuntimeError("the round failed")
+
+    monkeypatch.setattr(bot, "cycle", cycle)
+    monkeypatch.setattr(bot, "_wait_out_blocked", lambda exc: waits.append(1))
+    monkeypatch.setattr(bot, "_round_failed", fail)
+    with pytest.raises(RuntimeError, match="the round failed"):
+        bot._rounds(0)
+    assert len(waits) == waited and len(failed) == 1
+
+
+def test_an_update_that_never_goes_through_is_given_up(make_game, monkeypatch):
+    from farmbot import gameupdate, wordbuttons
+
+    game, _ = make_game(lambda d: blank_screen())
+    bot = Bot(game, Config())
+    pressed = []
+    monkeypatch.setattr(wordbuttons, "read", lambda image: ["Update"])
+    monkeypatch.setattr(gameupdate, "find_button", lambda words: "the button")
+    monkeypatch.setattr(gameupdate, "update", lambda *a: pressed.append(1))
+    assert [bot._update_game("game") for _ in range(8)] == [True] * 5 + [False] * 3
+    assert len(pressed) == 5

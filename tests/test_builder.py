@@ -253,6 +253,55 @@ def test_without_the_charge_bars_the_builder_hero_fires_once_by_the_timer(make_g
     assert len(taps) == 1 and 15 <= taps[0] < 16
 
 
+def test_the_builder_hero_fires_though_its_flashing_third_bar_is_never_seen_full(make_game, monkeypatch):
+    # Two full at 18 s, the third full from 28 s but dark at every look; used, they fill again.
+    def charges(t):
+        return 2 if 18 <= t < 34 or 52 <= t < 58 else 1
+    taps = _hero_battle(make_game, monkeypatch, charges)
+    assert len(taps) == 1 and 32 <= taps[0] < 33
+
+
+def test_a_hero_that_falls_before_two_bars_are_full_isnt_tapped(make_game, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    assert _hero_battle(make_game, monkeypatch, lambda t: 1 if t < 20 else 0) == []
+    assert "at most 1 of its 3 bars" in caplog.text
+
+
+def test_what_a_builder_battle_came_to_is_kept_and_logged(real_vision, make_game, monkeypatch, caplog):
+    # (The battle screen's own stars and Overall Damage: three stars, one of them of the second base, 124%.)
+    from farmbot import result
+    from farmbot.game import T
+
+    caplog.set_level("INFO")
+    shown = fixture("bb_copter.webp")
+    game, _ = make_game(lambda d: shown)
+    monkeypatch.setattr(builder, "start_battle", lambda g: None)
+    start = game.clock()
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False, layout=None: (start, []))
+    monkeypatch.setattr(builder, "stage_reset", lambda g: False)
+    monkeypatch.setattr(builder, "_finish", lambda g, stages: builder.BattleResult(stages))
+    monkeypatch.setattr(game, "find", lambda name, *a, **k: name == T.BB_RETURN_HOME and game.clock() - start > 5)
+    monkeypatch.setattr(result, "overall_damage", lambda s, f, most=100: 124)
+    monkeypatch.setattr("farmbot.tasks.attack.damage_font", lambda g: object())
+    got = builder.attack(game, BuilderConfig(use_hero=False, speed_up=False, troop_abilities=False))
+    assert (got.stages, got.stars, got.damage) == (1, 4, 124)
+    assert "Builder battle: 4 star(s), 124% damage" in caplog.text
+
+
+@pytest.mark.parametrize("hue", [45, 25, 15, 2])
+@pytest.mark.parametrize("left", [0.8, 0.45, 0.15])
+def test_a_hurt_troop_is_still_on_the_field_and_uses_its_ability(hue, left):
+    # A troop's card in the battle, its health bar shortened on its own dark track, green to red.
+    screen = np.zeros((920, 1177, 3), np.uint8)
+    screen[640:920, 0:420] = fixture("bb_hero_charge_3.png")
+    x0, x1, y0, y1 = 142, 228, 795, 815  # card 1's bar
+    bar = cv2.cvtColor(screen[y0:y1, 150:151], cv2.COLOR_BGR2HSV)
+    bar[..., 0] = hue
+    screen[y0:y1, x0:x1] = screen[y0:y1, 220:221].copy()
+    screen[y0:y1, x0:x0 + round(left * (x1 - x0))] = cv2.cvtColor(bar, cv2.COLOR_HSV2BGR)
+    assert builder.card_state(screen, builder.slot_x(1, BuilderConfig()), BuilderConfig()) == "out"
+
+
 @pytest.mark.parametrize("health, expected", [(0.8, 0), (None, 0), (0.0, 0), (0.25, 1)])
 def test_a_hurt_builder_hero_uses_a_partial_charge_while_it_can(make_game, monkeypatch, health, expected):
     monkeypatch.setattr(builder, "hero_health", lambda *a: health)
@@ -324,6 +373,33 @@ def test_a_boat_behind_the_battle_button_is_dragged_into_view_first(real_vision)
     assert not builder._behind_battle(game, (341, 699))
 
 
+@pytest.mark.parametrize("comes", [0, 1])  # the popup there at once, or only after the first drag
+def test_the_star_bonus_over_the_boat_is_closed_before_sailing_home(monkeypatch, comes):
+    # It came up as the bot stopped: the boat under it wasn't found, and the game stayed in the builder base.
+    from types import SimpleNamespace
+
+    looks, swipes, tapped, popup = [], [], [], [True]
+
+    def find(game, name):
+        looks.append(name)
+        return None if popup[0] else (916, 110)
+
+    def clear(game, rounds):
+        if len(swipes) < comes:
+            return 0
+        was, popup[0] = popup[0], False
+        return int(was)
+
+    game = SimpleNamespace(zoom_out=lambda: None, refresh=lambda: None, wait=lambda s: None,
+                           swipe=lambda *a: swipes.append(a), tap=lambda *a: tapped.append(a))
+    monkeypatch.setattr(builder, "in_builder_base", lambda game, refresh=True: True)
+    monkeypatch.setattr(builder, "_find_scaled", find)
+    monkeypatch.setattr(builder.village, "clear_popups", clear)
+    monkeypatch.setattr(builder, "_home_loaded", lambda game, timeout: True)
+    assert builder.go_to_home_village(game)
+    assert tapped == [(916, 110)] and len(swipes) == comes
+
+
 def test_no_boat_however_the_view_is_dragged_gives_up(real_vision):
     from farmbot.game import Game
     from farmbot.tasks import builder
@@ -374,6 +450,92 @@ def test_builder_wall_upgrade_button_in_the_home_look(real_vision):
     buttons = _wall_buttons_on("bb_wall_selected_home_look.webp", real_vision)
     assert "gold" in buttons
     assert buttons["gold"].x < 400  # under the wall, not in the list
+
+
+def _lost_battle(make_game, monkeypatch, shows, front=None):
+    """A builder battle whose result never shows by itself; ``shows(t, clicked)``: the pictures on screen t seconds
+    in. Returns the result (or the error), when it was over, and what was pressed."""
+    from conftest import blank_screen
+    from farmbot.config import BuilderConfig
+    from farmbot.game import T
+    from farmbot.tasks import village
+
+    game, _ = make_game(lambda d: blank_screen())
+    game.clock.now = 0.0
+    clicked = []
+    on = lambda name: name in shows(game.clock(), clicked)  # noqa: E731
+    monkeypatch.setattr(builder, "start_battle", lambda g: None)
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False, layout=None: (0.0, []))
+    monkeypatch.setattr(builder, "stage_reset", lambda g: False)
+    monkeypatch.setattr(builder, "_finish", lambda g, stages: builder.BattleResult(stages, "result"))
+    monkeypatch.setattr(village, "clear_popups", lambda g, rounds=4: 0)
+    monkeypatch.setattr(game, "has", lambda name: name in (T.TRY_AGAIN, T.RELOAD, T.END_BATTLE, T.BB_RETURN_HOME))
+    monkeypatch.setattr(game, "find", lambda name, *a, **k: on(name) or None)
+    monkeypatch.setattr(game, "click", lambda name, *a, **k: on(name) and (clicked.append(name) or True))
+    monkeypatch.setattr(game, "scores", lambda *names: "")
+    if front:
+        monkeypatch.setattr(game, "check_in_front", lambda: front(game.clock()))
+    try:
+        got = builder.attack(game, BuilderConfig(troop_abilities=False, speed_up=False, use_hero=False))
+    except RuntimeError as e:
+        got = e
+    return got, game.clock(), clicked
+
+
+def test_a_builder_battle_cut_off_by_the_connection_is_over_in_seconds(make_game, monkeypatch):
+    from farmbot.game import T
+
+    def shows(t, clicked):
+        if T.TRY_AGAIN in clicked:
+            return {T.BB_BATTLE}  # the game loaded the builder base again
+        return {T.TRY_AGAIN} if t > 30 else set()
+
+    got, when, clicked = _lost_battle(make_game, monkeypatch, shows)
+    assert got.stages == 1 and got.screen is None and when < 70 and clicked == [T.TRY_AGAIN]
+
+
+def test_a_game_closed_in_a_builder_battle_is_noticed(make_game, monkeypatch):
+    from farmbot.game import GameNotInFront
+
+    def front(t):
+        if t > 20:
+            raise GameNotInFront("the launcher is in front")
+
+    got, when, _ = _lost_battle(make_game, monkeypatch, lambda t, clicked: set(), front)
+    assert isinstance(got, GameNotInFront) and when < 40
+
+
+def test_a_builder_battle_that_hangs_is_ended_by_hand(make_game, monkeypatch):
+    from farmbot.game import T
+
+    got, _, clicked = _lost_battle(make_game, monkeypatch, lambda t, clicked: (
+        {T.BB_RETURN_HOME} if T.END_BATTLE in clicked else {T.END_BATTLE}))
+    assert got.screen == "result" and clicked == [T.END_BATTLE]
+    got, _, _ = _lost_battle(make_game, monkeypatch, lambda t, clicked: set())
+    assert isinstance(got, builder.BuilderError)
+
+
+def test_an_obstructed_layout_window_that_stays_doesnt_hold_the_search_for_ever(make_game, monkeypatch):
+    from conftest import blank_screen
+    from farmbot.tasks import village
+
+    game, _ = make_game(lambda d: blank_screen())
+    monkeypatch.setattr(village, "attack_despite_obstructed_layout", lambda g: g.wait(1.0) or True)
+    monkeypatch.setattr(game, "find", lambda name, *a, **k: None)
+    start = game.clock()
+    assert not builder._opponent_found(game, seconds=30)
+    assert game.clock() - start < 40
+
+
+@pytest.mark.parametrize("name, home", [
+    ("bb_ready.webp", False), ("bb_mixed.webp", False), ("bb_rocky.webp", False), ("bb_copter.webp", False),
+    ("bb_stage2.webp", False), ("bb_village.webp", True)])
+def test_a_builder_battle_never_looks_like_the_builder_base(real_vision, name, home):
+    from farmbot.game import T
+
+    game, _ = _game(real_vision, lambda d: fixture(name))
+    game.refresh()
+    assert (game.find(T.BB_BATTLE) is not None) is home
 
 
 COLLECTOR = (890, 1320)  # an elixir collector's bubble, where a computer's view has the cart's tag

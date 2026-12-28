@@ -240,6 +240,35 @@ def test_a_changed_english_text_is_reported_until_every_language_translates_it_a
     assert i18n.tr(i18n.flatten(changed)[key]) == i18n.flatten(changed)[key]
 
 
+def test_texts_waiting_for_translation_stop_only_a_release(tmp_path, capsys, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "packaging"))
+    import build
+
+    def meta(code):
+        return {"code": code, "name": code, "native_name": code}
+    english = {"meta": meta("en"), "gui": {"new": "Reworded {n}", "same": "Gold {n}"}}
+    french = {"meta": meta("fr"), "gui": {"old": "Avant {n}", "same": "Or {n}"}}
+    (tmp_path / "en.json").write_text(json.dumps(english), encoding="utf-8")
+    (tmp_path / "fr.json").write_text(json.dumps(french), encoding="utf-8")
+    problems = locale_tool.check(tmp_path, code=False)
+    assert len(problems) == 2  # the new wording, and the old one's translation
+    assert build.languages_ready(problems, release=False)
+    said = capsys.readouterr().err
+    assert "1 text(s) wait" in said and "gui.new" in said and "error" not in said
+    assert not build.languages_ready(problems, release=True)
+    assert build.languages_ready([], release=True)
+    french["gui"]["same"] = "Or"  # a broken translation stops any build
+    (tmp_path / "fr.json").write_text(json.dumps(french), encoding="utf-8")
+    capsys.readouterr()
+    assert not build.languages_ready(locale_tool.check(tmp_path, code=False), release=False)
+    assert "other placeholders" in capsys.readouterr().err
+
+
+def test_the_workflow_builds_a_release_with_every_text_translated():
+    steps = (ROOT / ".github" / "workflows" / "windows-exe.yml").read_text(encoding="utf-8")
+    assert "python packaging/build.py ${{ steps.release.outputs.tag != '' && '--release' || '' }}" in steps
+
+
 def test_a_translation_keeping_an_english_plural_ending_is_reported(tmp_path):
     english = {"meta": {"code": "en", "name": "English", "native_name": "English"},
                "gui": {"a": "{n} attack{n2}", "b": "{amount} gold and {amount2} elixir"}}
@@ -280,7 +309,7 @@ def test_the_window_shows_the_language_and_still_works(tmp_path):
             w.show()
             app.processEvents()
             assert w.big_primary.text() == "Démarrer"
-            w.show_page("Advanced", "app")  # (a page's text is translated as it first shows)
+            w.show_page("Settings", "app")  # (a page's text is translated as it first shows)
             app.processEvents()
             assert w.cards["bot.theme"].titleLabel.text() == "Thème"
             started = []
@@ -313,7 +342,7 @@ def test_a_mirrored_window_keeps_the_map_and_the_slider_s_ends_where_they_are(tm
             w.resize(1280, 860)
             w.show()
             w.build_page("Home village")
-            w.show_page("Home village", "attacking")
+            w.show_page("Home village", "attacking", soon=False)
             app.processEvents()
 
             def x(widget):
@@ -348,3 +377,11 @@ def test_a_text_can_be_told_in_a_language_not_in_use_and_is_kept_so(tmp_path):
     assert i18n.tr("Start") == "Start"
     i18n.use("xx", folder)  # a language put in use again: nothing kept
     assert i18n.tr("Start") == "Démarrer"
+
+
+def test_an_english_file_left_in_a_merge_stops_the_rebuild(tmp_path):
+    # Rebuilt from nothing, every text gets a new key and loses its translations.
+    assert locale_tool.kept(tmp_path) == {}  # (no file yet: a first one)
+    (tmp_path / "en.json").write_text('<<<<<<< HEAD\n{"gui": {}}\n', encoding="utf-8")
+    with pytest.raises(SystemExit, match="can't be read"):
+        locale_tool.kept(tmp_path)

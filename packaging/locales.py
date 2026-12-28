@@ -10,8 +10,9 @@ The window's text stays written in the code; en.json gathers it under keys
 language's file gives the same keys in its language (farmbot/i18n.py).
 Text made at run time (an f-string) is kept with placeholders named after
 what goes in them: ``f"Town Hall {village.town_hall}"`` -> ``"Town Hall {town_hall}"``.
-A text that keeps its key keeps it when en.json is rebuilt, so translations
-of unchanged text stay.
+A text that keeps its key keeps it when en.json is rebuilt, and its place
+there, so translations of unchanged text stay and code that only moves
+changes nothing.
 """
 
 from __future__ import annotations
@@ -27,8 +28,11 @@ sys.path.insert(0, str(ROOT))
 
 from farmbot import i18n  # noqa: E402
 
-SOURCES = {"gui": ROOT / "farmbot" / "gui.py", "tour": ROOT / "farmbot" / "tour.py",
-           "form": ROOT / "farmbot" / "form.py", "friendly": ROOT / "farmbot" / "friendly.py"}
+# (the window's parts are gui.py's too: a text moved between them keeps its key)
+SOURCES = {"gui": [ROOT / "farmbot" / "gui.py", *sorted((ROOT / "farmbot" / "guiparts").glob("*.py"))],
+           "tuner": [ROOT / "farmbot" / "tunerparts" / "words.py"],
+           "tour": [ROOT / "farmbot" / "tour.py"], "form": [ROOT / "farmbot" / "form.py"],
+           "friendly": [ROOT / "farmbot" / "friendly.py"]}
 # Words qfluentwidgets shows itself (its switches, its dialogs' buttons).
 WIDGETS = {"On": "on", "Off": "off", "OK": "ok", "Cancel": "cancel", "Yes": "yes", "No": "no", "Close": "close"}
 LOGGING = {"debug", "info", "warning", "error", "exception", "critical"}
@@ -171,8 +175,8 @@ def build(old: dict | None = None) -> dict:
                   "widgets": {key: text for text, key in WIDGETS.items()}}
     taken = set(i18n.flatten(tree))
     have = {text for text in WIDGETS}
-    for area, path in SOURCES.items():
-        for scope, text in texts(path):
+    for area, paths in SOURCES.items():
+        for scope, text in (found for path in paths for found in texts(path)):
             if text in have:
                 continue
             have.add(text)
@@ -188,11 +192,28 @@ def build(old: dict | None = None) -> dict:
             for branch in branches:
                 node = node.setdefault(branch, {})
             node[leaf] = text
-    return tree
+    return _in_order(tree, old or {})
+
+
+def _in_order(tree: dict, old: dict) -> dict:
+    """``tree`` with what ``old`` has too in ``old``'s order, then the rest."""
+    return {key: _in_order(tree[key], old.get(key) or {}) if isinstance(tree[key], dict) else tree[key]
+            for key in [*(k for k in old if k in tree), *(k for k in tree if k not in old)]}
 
 
 def english_endings(english: str) -> list[str]:
     return sorted(i18n.english_endings(english))
+
+
+# The ends of check()'s lines for a text added or reworded since the last translation.
+NEEDED, GONE = "needs a translation", "is no longer in en.json"
+
+
+def waits(problem: str) -> bool:
+    """Whether ``problem`` (from :func:`check`) only waits for the next
+    release, where all new and changed texts are translated in one pass:
+    until then the window shows them in English."""
+    return f" {NEEDED}: " in problem or f" {GONE} " in problem
 
 
 def check(folder: Path = ROOT / "locales", code: bool = True) -> list[str]:
@@ -215,7 +236,7 @@ def check(folder: Path = ROOT / "locales", code: bool = True) -> list[str]:
         texts = i18n.flatten(data)
         for key, text in texts.items():
             if key not in english:
-                problems.append(f"{path.name}: {key} is no longer in en.json (its English changed or went): "
+                problems.append(f"{path.name}: {key} {GONE} (its English changed or went): "
                                 f"translate the new text, then delete this one")
             elif not i18n.same_placeholders(english[key], text):
                 problems.append(f"{path.name}: {key} has other placeholders than the English")
@@ -224,8 +245,22 @@ def check(folder: Path = ROOT / "locales", code: bool = True) -> list[str]:
                                 f"take out {', '.join(english_endings(english[key]))}")
         for key, text in english.items():
             if path.stem != "en" and not texts.get(key):
-                problems.append(f"{path.name}: {key} needs a translation: {text!r}")
+                problems.append(f"{path.name}: {key} {NEEDED}: {text!r}")
     return problems
+
+
+def kept(folder: Path) -> dict:
+    """en.json as it is, whose keys are reused. One that can't be read (a merge
+    left its marks in it) stops here: from nothing, every text gets a new key
+    and loses its translations (Dec 2026: 947 in each language)."""
+    path = folder / "en.json"
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"{path} can't be read ({exc}): take one side of it first (git checkout --ours or "
+                         f"--theirs), then run this again.") from None
 
 
 def main() -> int:
@@ -235,7 +270,7 @@ def main() -> int:
         print("\n".join(problems) or "The language files are fine")
         return 1 if problems else 0
     folder.mkdir(exist_ok=True)
-    tree = build(i18n.read("en", folder))
+    tree = build(kept(folder))
     (folder / "en.json").write_text(json.dumps(tree, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"locales/en.json: {len(i18n.flatten(tree))} texts")
     return 0

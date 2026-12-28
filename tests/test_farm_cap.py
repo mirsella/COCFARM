@@ -100,8 +100,9 @@ def make_bot(monkeypatch, attacks=2):
     bot = botmodule.Bot.__new__(botmodule.Bot)
     bot.config = Config()
     bot.config.bot.max_attacks = attacks
+    bot._bonus_stop = None
     bot.game = SimpleNamespace(device=None)
-    bot.attacks, bot.gained, bot.errors = 0, None, 0
+    bot.attacks, bot.gained, bot.errors, bot._repeats = 0, None, 0, {}
     bot._now = datetime.now
     bot._maintenance_since, bot.left_until, bot.storage_full = None, None, False
     for name in ["_check_display", "_log_device", "checkpoint", "_deploy_alert", "_progress_update",
@@ -210,7 +211,7 @@ def worker(world, n, hub, mode="bluestacks", launch=True):
     config.device.launch_emulator = launch
     stop = threading.Event()
     window = SimpleNamespace(farm=n, hub=hub, config=config, separate=False, events=queue.Queue(),
-                             pause_event=threading.Event(), reread_switch_list=threading.Event(),
+                             pause_event=threading.Event(), reread_switch_list=threading.Event(), play_next=[],
                              read_army=set(), _account_from_bot=lambda *a: None,
                              village_file=lambda *a: None, _wait_to_restart=lambda *a: False)
     thread = threading.Thread(target=gui.FarmbotWindow._run_bot, args=(window, stop))
@@ -501,7 +502,7 @@ def worker_window(world, n, hub, run=None):
     config.device.launch_emulator = True
     stop = threading.Event()
     window = SimpleNamespace(farm=n, hub=hub, config=config, separate=False, events=queue.Queue(),
-                             pause_event=threading.Event(), reread_switch_list=threading.Event(),
+                             pause_event=threading.Event(), reread_switch_list=threading.Event(), play_next=[],
                              read_army=set(), _account_from_bot=lambda *a: None,
                              village_file=lambda *a: None, _wait_to_restart=lambda *a: False)
     thread = threading.Thread(target=gui.FarmbotWindow._run_bot, args=(window, stop))
@@ -557,3 +558,73 @@ def test_stop_while_a_close_is_unconfirmed_still_ends_the_farm(world, monkeypatc
     thread.join(5)
     assert not thread.is_alive()
     assert not hub.farm_queue.active
+
+
+# -- "Close the emulator outside these hours" ----------------------------------
+def sleepy_worker(world, monkeypatch, *, hours_open, pauses):
+    """A farm with the option on and no limit; its bot asks to sleep once, then
+    waits while ``pauses`` (a list of reasons, popped one a look) lasts."""
+    monkeypatch.setattr("farmbot.botparts.schedule.closed_reason", lambda cfg, now: None if hours_open() else
+                        "outside active hours (resumes 10:00)")
+    monkeypatch.setattr(gui, "HAND_OFF_POLL", 0.005)
+    monkeypatch.setattr("farmbot.platform.open_device", lambda cfg, **k: world.opened.append(cfg.bluestacks_instance)
+                        or world.open.add(cfg.bluestacks_instance) or object())
+    played = []
+
+    class Bot:
+        def __init__(self, game, config, sleep_device=None, **k):
+            self.game, self.sleep_device, self.left_until = game, sleep_device, None
+
+        def pause_reason(self):
+            return pauses.pop(0) if pauses else None
+        def ensure_game_running(self): pass
+        def use_device(self, device): self.game.device = device
+
+        def run(self):
+            played.append("before")
+            self.sleep_device()
+            played.append("after")
+    monkeypatch.setattr("farmbot.bot.Bot", Bot)
+    config = Config()
+    config.device.mode, config.device.bluestacks_instance = "bluestacks", "instance-1"
+    config.schedule.enabled = config.schedule.close_emulator = True
+    stop = threading.Event()
+    window = SimpleNamespace(farm=1, hub=SimpleNamespace(farm_queue=instances.FarmQueue(0)), config=config,
+                             separate=False, events=queue.Queue(), pause_event=threading.Event(),
+                             reread_switch_list=threading.Event(), play_next=[], read_army=set(),
+                             _account_from_bot=lambda *a: None, village_file=lambda *a: None,
+                             _wait_to_restart=lambda *a: False)
+    thread = threading.Thread(target=gui.FarmbotWindow._run_bot, args=(window, stop))
+    world.threads.append((stop, thread))
+    thread.start()
+    return stop, thread, played, window
+
+
+def test_started_outside_the_hours_the_emulator_opens_when_they_begin(world, monkeypatch):
+    hours = threading.Event()
+    stop, thread, played, window = sleepy_worker(world, monkeypatch, hours_open=hours.is_set, pauses=[])
+    time.sleep(0.05)
+    assert not world.opened and not played  # waiting, the emulator not opened
+    assert window.events.get_nowait() == ("status", "Paused: outside active hours (resumes 10:00)")
+    hours.set()
+    thread.join(3)
+    assert world.opened == ["instance-1", "instance-1"] and played == ["before", "after"]
+    assert world.closed == ["instance-1"]  # closed for the bot's pause, then opened again
+
+
+def test_stop_while_closed_ends_the_farm_and_nothing_opens_again(world, monkeypatch):
+    stop, thread, played, _ = sleepy_worker(world, monkeypatch, hours_open=lambda: True,
+                                            pauses=["outside active hours (resumes 10:00)"] * 10**6)
+    eventually(lambda: world.closed == ["instance-1"])
+    stop.set()
+    thread.join(3)
+    assert not thread.is_alive() and played == ["before"]
+    assert world.opened == ["instance-1"] and not world.open  # opened once, closed, never again
+
+
+def test_stop_before_the_hours_never_opens_the_emulator(world, monkeypatch):
+    stop, thread, played, _ = sleepy_worker(world, monkeypatch, hours_open=lambda: False, pauses=[])
+    time.sleep(0.05)
+    stop.set()
+    thread.join(3)
+    assert not thread.is_alive() and not world.opened and not played

@@ -41,7 +41,9 @@ import logging
 from dataclasses import replace
 from typing import Callable
 
-from farmbot import gamedata, hud
+from farmbot import hud
+from farmbot.mobile import jobs as phone_jobs
+from farmbot.mobile.jobs import UnverifiedPayment
 from farmbot.config import BuilderConfig, Config, UpgradeConfig
 from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
@@ -56,6 +58,13 @@ from farmbot.tasks.helpers import APPRENTICE, LAB_ASSISTANT, assign_helper, need
 from farmbot.upgradable import Survey
 from farmbot.tasks.search import Loot
 from farmbot.tasks.village import close_all_windows, deselect
+# (What farmbot/upgradeparts holds, and what's imported here only for it, stays
+# farmbot.tasks.upgrade.<name>: tests, the bot and other tasks reach it there)
+from farmbot.upgradeparts.builders import _spare, _within, builder_limit
+from farmbot.upgradeparts.kept import (_none_picked, _none_picked_lately, _pass_over, _passed_over, _sort_for,
+                                       _sorted_pages, PASS_OVER_FOR, PICKED_MORE, PICKED_NONE_FOR, SORT_BUDGET_NEAR)
+from farmbot.upgradeparts.order import (_drop_locked, around_walls, builder_kinds, BUILDING_KINDS, building_kinds,
+                                        home_kinds, plan, WALLS)
 
 log = logging.getLogger(__name__)
 
@@ -65,16 +74,11 @@ BUILDER_NEEDED = (T.BUILD, T.CLOSE, T.LIST_FILTER, T.SORT_COST_MAX, T.BB_FILTER_
                   T.BB_COST_GOLD, T.BB_COST_ELIXIR)
 KIND_FILTER = {"hero": T.FILTER_HERO, "defense": T.FILTER_DEFENSE, "resource": T.FILTER_RESOURCE,
                "army": T.FILTER_ARMY, "new": T.FILTER_NEW}
-BUILDING_KINDS = ("defense", "resource", "army")  # the filter's types, heroes aside
 MAX_FAILED_ROWS = 2  # rows a list may have that won't upgrade, before moving on (locked ones aside)
-PASS_OVER_FOR = 3600.0  # seconds a row that wouldn't upgrade is passed over (not tapped again every round)
 TOWN_HALL_MONEY = ("gold",)  # what the Town Hall's upgrade costs
-# After a whole list in a resource had none of the buildings picked that it
-# covered, that list isn't looked through again (a page of names read at a
-# time) for this long, unless the resource has grown by PICKED_MORE.
-PICKED_NONE_FOR = 1800.0
-PICKED_MORE = 1.25
+BUSY_AGAIN = 600.0  # s the list stays closed once everything in it was found busy (a look takes ~7 s a round)
 SURVEY_AGAIN = 3600.0  # s before a list that couldn't be read through is tried again
+FREE_REST = 3600.0  # s before free new buildings are tried again after one wouldn't go down (no room for it)
 MAX_FREE_BUILDINGS = 5  # free new buildings (walls, mostly) put down in a round, a list trip each:
 # the rest wait for later rounds, so the farm keeps attacking
 # What each kind of upgrade may spend, in the order it's tried.
@@ -89,52 +93,10 @@ LIST_OPEN_TIMEOUT = 4  # for the Build list to open
 LIST_OPEN_WAIT = 1.2  # after it opens
 
 
-def building_kinds(first: str, heroes: bool) -> list[str | None]:
-    """The kinds of building in the order they get builders; ``None``: any
-    kind, the dearest of anything (heroes too, so only while heroes are
-    upgraded)."""
-    if first == "none":
-        return [None] if heroes else list(BUILDING_KINDS)
-    rest = [k for k in BUILDING_KINDS if k != first]
-    return [first, *rest] + ([None] if heroes else [])
-
-
-def plan(order: list[str], enabled: dict[str, bool]) -> list[str]:
-    """The kinds of upgrade that are on, in their order (the walls' place, "walls", left out)."""
-    return [k for k in order if k != WALLS and enabled.get(k)]
-
-
-WALLS = "walls"  # the walls' place in an upgrade order: they're upgraded by the village's own task
-
-
-def around_walls(order: list[str], enabled: dict[str, bool], walls: bool) -> tuple[list[str], list[str]]:
-    """The kinds of upgrade that are on, split at the walls' place in
-    ``order``: those before the walls, and those after (none, with the
-    walls off or last). The walls take their turn between the two."""
-    kinds = plan(order, enabled)
-    if not walls or WALLS not in order:
-        return kinds, []
-    place = order.index(WALLS)
-    return [k for k in kinds if order.index(k) < place], [k for k in kinds if order.index(k) > place]
-
-
-def home_kinds(ucfg: UpgradeConfig) -> dict[str, bool]:
-    """The home village's kinds of upgrade, each on or off (``upgrade.*``)."""
-    return {"pets": ucfg.pets, "hero": ucfg.heroes, "research": ucfg.lab, "equipment": ucfg.equipment,
-            "building": ucfg.buildings}
-
-
-def builder_kinds(bcfg: BuilderConfig, toward: "bob.Picks | None" = None) -> dict[str, bool]:
-    """The builder base's, the same (``builder.upgrade_*``); with B.O.B's
-    ``toward`` wanting heroes, heroes are on."""
-    return {"hero": bcfg.upgrade_heroes or bool(toward and toward.heroes), "research": bcfg.upgrade_lab,
-            "building": bcfg.upgrade_buildings}
-
-
 def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], last: bool = False,
             hand_over: dict | None = None, locked: dict[str, str] | None = None, total: int = 0,
             report: dict | None = None, survey: Survey | None = None, kinds: list[str] | None = None,
-            walls_after: bool | None = None) -> int:
+            walls_after: bool | None = None, busy_since: dict | None = None) -> int:
     """Spend the home village's ``full`` storages' resources on upgrades.
     ``kinds``: only these kinds of upgrade, of those on (the rest come
     before or after the walls; None: every one on). ``walls_after``: the
@@ -158,9 +120,14 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
     couldn't be read, or a row wouldn't upgrade. And "town_hall": the
     Town Hall's upgrade was started; "builders_left": the builders it
     may use still free after it, and "lab_free": the laboratory's free
-    researchers (None: not read; left out: research isn't upgraded). ``survey``: the lists due a read
+    researchers (None: not read; left out: research isn't upgraded), and
+    "lab_nothing": research was looked for with the laboratory free, and
+    there was none the loot pays for. ``survey``: the lists due a read
     through for what's left to upgrade (``farmbot/upgradable.py``), done
-    first. Returns how many were started."""
+    first. ``busy_since``: kept by the caller for this account: with every
+    builder, the laboratory and the pet house found busy, the list isn't
+    opened again for BUSY_AGAIN, unless the village shows one free or there's
+    something else to spend. Returns how many were started."""
     ucfg = cfg.upgrade
     full = {k for k in full if k in HOME.resources}
     only_kinds = kinds
@@ -177,6 +144,17 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         loot = read_resources()
     if loot is None:
         return 0
+    mobile = getattr(game, "mobile", None)
+    if mobile:
+        mobile.sync()
+        if mobile.unverified:
+            log.info("Upgrades paused for this run after an unverified payment")
+            return 0
+        if not mobile.key:
+            log.info("Upgrades paused: no player tag from a fresh village export")
+            return 0
+        mobile.balance = loot
+        ucfg = mobile.spending(ucfg)
     # No dark elixir before Town Hall 7: nothing is looked for in it (the research filter's dark button).
     budget = {k: getattr(loot, k) for k in full if not (k == "dark" and "dark" in (locked or {}))}
     kept = reserve(ucfg, budget)
@@ -187,7 +165,17 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         log.info("Upgrades: the laboratory is busy (only the Goblin Researcher, for gems)")
         kinds = [k for k in kinds if k != "research"]
     uses_builders, free, builders = _home_builders(game, cfg, kinds, hand_over is not None, total, walls_after)
+    no_builders = not uses_builders or (free is not None and builders <= 0)
+    asked = (tuple(kinds), tuple(sorted(budget)))
+    if busy_since and no_builders and busy_since["asked"] == asked and game.clock() - busy_since["at"] < BUSY_AGAIN:
+        log.info("Upgrades: everything is still busy", extra=FILE_ONLY)
+        if report is not None:
+            report.update(busy_since["report"])
+        return 0
+    if busy_since is not None:
+        busy_since.clear()
     done, handed = 0, False
+    verified = len(mobile.started) if mobile else 0
     lst = HOME if ucfg.town_hall else leaving_town_hall(HOME)
     if not ucfg.new_buildings:
         lst = replace(lst, allow_placement=False)
@@ -195,6 +183,8 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         forget_filters(game)  # a new round: its filters as the game has them, not known
         if not _open_list(game):
             return 0
+        if mobile and tab_open(game, "buildings", lst):
+            mobile.observe_tab(game, "buildings", lst)
         if uses_builders and hud.on_phone(game):
             # Cross-check the HUD before starting work. A paid Goblin
             # can appear in the numerator even when every builder is busy.
@@ -231,11 +221,16 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
                 report["lab_free"] = 0
             elif "research" in kinds:
                 report["lab_free"] = tab_free(game, "army") if _list_open(game, lst) else None
+                report["lab_nothing"] = bool(seen.get("lab_nothing"))
             no_builder = "building" in kinds and free is not None and builders <= 0
             report["idle"] = bool(not done and (seen.get("looked") or no_builder) and not seen.get("failed")
                                   and not seen.get("broken") and not _passed_over(game))
-        # A paid researcher being offered means the regular lab has work
-        # for the free assistant. Phone users may also enable just helpers.
+            if (busy_since is not None and not done and no_builders and "equipment" not in kinds
+                    and ("research" not in kinds or report.get("lab_free") == 0)
+                    and ("pets" not in kinds or "dark" not in budget or seen.get("pets_busy"))):
+                busy_since.update(at=game.clock(), asked=asked, report=dict(report))
+        if mobile and not (seen and seen.get("broken")):
+            phone_jobs.observe_busy(game, lst, [*kinds, "research"] if lab_busy else kinds)
         _put_helpers_to_work(game, ucfg, lst, uses_builders or hud.on_phone(game),
                              "research" in kinds or hud.on_phone(game), report)
         if hand_over is not None:
@@ -243,21 +238,18 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
             still_free = None if free is None else max(free - (builders - left["builders"]), 0)
             hand_over.update(loot=replace(loot, **{k: v + kept[k] for k, v in budget.items()}), builders=still_free)
             handed = True
+    except UnverifiedPayment as exc:
+        # Stop traversing the list. Keep only the earlier verified jobs.
+        log.warning("Upgrades paused: %s", exc)
+        if report is not None:
+            report["builders_left"] = None
+        return len(mobile.started) - verified if mobile else 0
     finally:
         if not handed:
             close_all_windows(game)
             if not last:
                 deselect(game)  # a pinch on what's still selected would move it
     return done
-
-
-def _drop_locked(kinds: list[str], locked: dict[str, str] | None) -> None:
-    """Takes the kinds this account hasn't unlocked yet out of ``kinds`` (in place), saying why."""
-    for kind, feature in (("pets", "pets"), ("hero", "heroes"), ("research", "research"),
-                          ("equipment", "equipment")):
-        if kind in kinds and feature in (locked or {}):
-            log.info("Upgrades: no %s: %s", "heroes" if kind == "hero" else kind, locked[feature])
-            kinds.remove(kind)
 
 
 def _home_builders(game: Game, cfg: Config, kinds: list[str], handing_over: bool, total: int,
@@ -432,9 +424,10 @@ def _in_order(game: Game, kinds: list[str], spend: dict[str, tuple[str, ...]], f
         if not money:
             continue
         if kind == "pets":
-            done += _pets(game, budget, read_resources)
+            done += _pets(game, budget, read_resources, **({} if seen is None else {"seen": seen}))
         elif kind == "research":
-            started_ = _research(game, money, budget, read_resources, lst, research)
+            started_ = _research(game, money, budget, read_resources, lst, research,
+                                 **({} if seen is None else {"seen": seen}))
             done += started_
             if left is not None:
                 left["research"] = started_
@@ -466,44 +459,6 @@ def _open(game: Game, read_resources: Reader, full: set[str]) -> dict[str, int] 
     return None if loot is None else {k: getattr(loot, k) for k in full}
 
 
-def builder_limit(total: int, chosen: int) -> int:
-    """How many of ``total`` builders upgrades may keep busy: ``chosen``
-    (``upgrade.builders``), or all but one when it's 0; none when it's
-    negative (the slider at 0)."""
-    if chosen < 0:
-        return 0
-    return min(chosen, total) if chosen > 0 else max(total - 1, 1)
-
-
-def _within(free: int | None, total: int, chosen: int) -> int:
-    """The free builders upgrades may use, keeping the ones over the limit
-    free (for the walls, or for you): with 6 builders and a limit of 5, 3
-    free -> 2."""
-    if free is None:
-        log.info("Upgrades: couldn't read the free builders")
-        return 0
-    limit = builder_limit(total, chosen)
-    use = max(min(free, total) - (total - limit), 0)
-    working = max(total - free, 0)
-    kept = min(free, total) - use  # free, but over the limit
-    log.info("Upgrades: %d of %d builders already working, %d free: %s%s", working, total, free,
-             f"{use} more can start" if use else "none can start",
-             f" ({kept} kept free: the limit is {limit} working)" if kept else
-             f" (the limit is {limit} working)" if not use and free else "")
-    return use
-
-
-def _spare(builders: int | None, walls: bool) -> int:
-    if builders is None:
-        log.info("Upgrades: couldn't read the free builders")
-        return 0
-    if walls:
-        builders -= 1  # one for the walls
-    builders = max(builders, 0)
-    log.info("Upgrades: %d builder%s to use", builders, "" if builders == 1 else "s")
-    return builders
-
-
 def _open_list(game: Game) -> bool:
     game.refresh()
     if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=LIST_OPEN_TIMEOUT):
@@ -526,24 +481,10 @@ def _leave(game: Game) -> None:
 def _phone_job(game: Game, row: Row, lst: BuildList) -> str | None:
     """Confirm a Home job by name on the lit tab before opening its price.
     Heroes, walls and the Town Hall aren't in the phone's building choices."""
-    from farmbot.tasks import row_names
-
     tab = getattr(game, "list_tab", None)
-    if tab is None or tab[0] or not tab_open(game, tab[1], lst):
+    if tab is None or tab[0] or not tab_open(game, tab[1], lst) or not tab_free(game, tab[1], lst):
         return None
-    if tab[1] == "buildings":
-        which, allowed = "buildings", row_names.PICKABLE
-    elif tab[1] == "army":
-        which, allowed = "research", row_names.RESEARCHABLE
-    elif tab[1] == "pets":
-        which, allowed = "research", gamedata.PETS.values()
-    else:
-        return None
-    free = tab_free(game, tab[1], lst)
-    if not free:
-        return None
-    name = (row_names.names(game, [row], lst, which) or {}).get(row)
-    return name if name in allowed else None
+    return phone_jobs.eligible_names(game, tab[1], [row], lst).get(row)
 
 
 def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader, what: str,
@@ -554,21 +495,11 @@ def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader,
     before = budget[row.kind]
     kept = getattr(budget, "kept", {}).get(row.kind, 0)  # (held, not to be spent)
     if not lst.builder_base and hud.on_phone(game):
-        touch = getattr(game.device, "player_touch", None)
-        job = _phone_job(game, row, lst)
-        if not job or touch != getattr(game.device, "player_touch", None):
-            log.warning("Upgrades: no confirmed eligible %s job with a free slot; skipping", what)
-            return FAILED
-        what = job
+        return phone_jobs.spend(game, row, budget, read_resources, what, lst)
     outcome = upgrade_row(game, row, lst)
     if not started(outcome):
         return outcome
-    # The open list pushes the numbers over; building something new closed it.
-    shift = HUD_SHIFT_PX
-    if outcome != PLACED and hud.on_phone(game):
-        right = game.size[0] - hud.inset(game, measure_now=False)
-        shift = round(shift * tab_scale(game.screen[:, :right], lst))
-    after = read_resources() if outcome == PLACED else read_resources(shift)
+    after = read_resources() if outcome == PLACED else read_resources(HUD_SHIFT_PX)
     if after is None:
         budget[row.kind] = before - row.price
     else:
@@ -599,24 +530,28 @@ def _list_open(game: Game, lst: BuildList) -> bool:
 def _free_buildings(game: Game, lst: BuildList) -> int:
     """Put down what the list offers for nothing ("FREE": new walls, which
     take no builder, and some new buildings), up to MAX_FREE_BUILDINGS, one
-    list trip each. Returns how many."""
-    if not game.has(T.FREE_ROW):
+    list trip each. One that won't go down (no room) is passed over for what
+    is behind it, and then none is tried for FREE_REST. Returns how many."""
+    if not game.has(T.FREE_ROW) or game.clock() < game.free_rest_until:
         return 0
     open_tab(game, "buildings", lst)
     # Free is the cheapest: at the top, sorted Cost Min.
     sort = T.SORT_COST_MIN if game.has(T.SORT_COST_MIN) else T.SORT_COST_MAX
     if not set_filter(game, None, T.FILTER_NEW, sort, lst):
         return 0  # nothing new to build
-    placed = 0
-    while placed < MAX_FREE_BUILDINGS:
+    placed = stuck = 0
+    while placed < MAX_FREE_BUILDINGS and stuck < MAX_FAILED_ROWS:
         game.refresh()
         free = free_rows(game, lst)
-        if not free:
+        if len(free) <= stuck:
             break
-        built = place_free(game, free[0])
-        if not _list_open(game, lst) or not built:
+        if place_free(game, free[stuck]):
+            placed += 1
+        else:
+            stuck += 1
+            game.free_rest_until = game.clock() + FREE_REST
+        if not _list_open(game, lst):
             break
-        placed += 1
     if placed:
         log.info("Upgrades: built %d free new building%s (walls and the like)", placed, "" if placed == 1 else "s")
     return placed
@@ -780,7 +715,7 @@ def _picked(game: Game, money: list[str], budget: dict[str, int], builders: int,
     building, the dearest first). Returns how many were started."""
     found: list[tuple[int, Row, str]] = []
     for resource in money:
-        looked_for = (None, (resource,))
+        looked_for = ("builder base" if lst.builder_base else None, (resource,))
         if _none_picked_lately(game, looked_for, budget):
             continue
         if not set_filter(game, lst.resource_filter[resource], None, T.SORT_COST_MAX, lst):
@@ -826,42 +761,6 @@ def _picked(game: Game, money: list[str], budget: dict[str, int], builders: int,
     return done
 
 
-def _none_picked(game: Game, looked_for: tuple, budget: dict[str, int]) -> None:
-    """A whole list had none of the buildings picked that ``budget`` covered."""
-    lately = game.__dict__.setdefault("none_picked", {})
-    lately[looked_for] = (game.clock() + PICKED_NONE_FOR, sum(budget[r] for r in looked_for[1]))
-
-
-def _none_picked_lately(game: Game, looked_for: tuple, budget: dict[str, int]) -> bool:
-    """Whether that list had none lately, with about as much to spend."""
-    lately = game.__dict__.get("none_picked", {})
-    if looked_for not in lately:
-        return False
-    until, had = lately[looked_for]
-    if game.clock() >= until or sum(budget[r] for r in looked_for[1]) >= had * PICKED_MORE:
-        lately.pop(looked_for, None)
-        return False
-    return True
-
-
-def _passed_over(game: Game) -> set[tuple]:
-    """The rows that wouldn't upgrade in the last PASS_OVER_FOR seconds:
-    (resource, price, look) each (see build_list.passed_over)."""
-    rows_out = getattr(game, "unupgradable", None)
-    if rows_out is None:
-        return set()
-    now = game.clock()
-    for key in [k for k, until in rows_out.items() if until <= now]:
-        del rows_out[key]
-    return set(rows_out)
-
-
-def _pass_over(game: Game, row: Row) -> None:
-    rows_out = getattr(game, "unupgradable", None)
-    if rows_out is not None:
-        rows_out[skip_key(row)] = game.clock() + PASS_OVER_FOR
-
-
 def _may_afford(game: Game, resource: str, left: int, kind: str | None, lst: BuildList,
                 sort: str = T.SORT_COST_MAX) -> bool:
     """After an upgrade has spent most of the budget: the cheapest upgrade
@@ -880,42 +779,14 @@ def _may_afford(game: Game, resource: str, left: int, kind: str | None, lst: Bui
     return True
 
 
-# A list's pages to the row last time, by sort, kept for a budget within
-# this factor of the one then (the storages are full each time: about the same).
-SORT_BUDGET_NEAR = 1.5
-
-
-def _sort_for(game: Game, key: tuple, amount: int) -> str:
-    """Cost Max or Cost Min for a list (``key``: village, kind, resource)
-    and ``amount`` to spend: the end the row was fewer pages from last time.
-    Nothing known: Cost Max (the row is at the top when most can be paid
-    for); known only for one end, and that took 2 pages or more: the other
-    end is tried once."""
-    if not game.has(T.SORT_COST_MIN):
-        return T.SORT_COST_MAX
-    known = {sort: pages for sort, (pages, had) in game.__dict__.get("sort_pages", {}).get(key, {}).items()
-             if had / SORT_BUDGET_NEAR <= amount <= had * SORT_BUDGET_NEAR}
-    most, least = known.get(T.SORT_COST_MAX), known.get(T.SORT_COST_MIN)
-    if most is None and least is None:
-        choice = T.SORT_COST_MAX
-    elif least is None:
-        choice = T.SORT_COST_MIN if most >= 2 else T.SORT_COST_MAX
-    elif most is None:
-        choice = T.SORT_COST_MAX if least >= 2 else T.SORT_COST_MIN
-    else:
-        choice = T.SORT_COST_MIN if least < most else T.SORT_COST_MAX
-    if choice == T.SORT_COST_MIN:
-        log.info("Upgrades: %s %s; sorted Cost Min (pages to the row last time: Cost Max %s, Cost Min %s)",
-                 f"{amount:,}", key[2], "?" if most is None else most, "?" if least is None else least)
-    return choice
-
-
-def _sorted_pages(game: Game, key: tuple, sort: str, pages: int, amount: int) -> None:
-    game.__dict__.setdefault("sort_pages", {}).setdefault(key, {})[sort] = (pages, amount)
-
-
 def _research(game: Game, money: list[str], budget: dict[str, int], read_resources: Reader, lst: BuildList,
-              picks: tuple[str, ...] | None = None) -> int:
+              picks: tuple[str, ...] | None = None, seen: dict | None = None) -> int:
+    """The laboratory's research, if it's free: 1 if one was started.
+    ``seen`` gets "lab_nothing": it's free, and the list was looked through
+    with no row the budget covers (False: busy, a row that wouldn't start,
+    names not read, or the list closed)."""
+    if seen is not None:
+        seen["lab_nothing"] = False
     if not lst.builder_base and tab_free(game, "army") == 0:
         # The researcher's count under the tab ("0/1") shows from any tab:
         # a busy laboratory isn't opened.
@@ -939,7 +810,7 @@ def _research(game: Game, money: list[str], budget: dict[str, int], read_resourc
         log.info("Upgrades: the laboratory is busy")
         return 0
     if picks:
-        return _picked_research(game, money, budget, read_resources, lst, picks)
+        return _picked_research(game, money, budget, read_resources, lst, picks, seen)
     for resource in money:
         # The Star Laboratory's research is all elixir: its filter only sorts.
         button = None if lst.builder_base else lst.resource_filter[resource]
@@ -949,11 +820,19 @@ def _research(game: Game, money: list[str], budget: dict[str, int], read_resourc
         if row is not None:
             # One researcher: whatever happened, that's it for this round.
             return int(started(_spend(game, row, budget, read_resources, "research", lst)))
+    _lab_nothing(game, seen)
     return 0
 
 
+def _lab_nothing(game: Game, seen: dict | None) -> None:
+    """Research was looked for and there was none to start (unless the list closed under the look)."""
+    if seen is not None:
+        game.refresh()
+        seen["lab_nothing"] = list_shown(game)
+
+
 def _picked_research(game: Game, money: list[str], budget: dict[str, int], read_resources: Reader,
-                     lst: BuildList, picks: tuple[str, ...]) -> int:
+                     lst: BuildList, picks: tuple[str, ...], seen: dict | None = None) -> int:
     """The one researcher, on the first of the research picked that what's
     in ``budget`` covers (of one, the dearest). 1 if it was started. (The
     Star Laboratory's research is all elixir: its filter only sorts.)"""
@@ -963,7 +842,7 @@ def _picked_research(game: Game, money: list[str], budget: dict[str, int], read_
 
     found: list[tuple[int, Row, str]] = []
     for resource in money:
-        looked_for = ("research", (resource,))
+        looked_for = ("builder base research" if lst.builder_base else "research", (resource,))
         if _none_picked_lately(game, looked_for, budget):
             continue
         if not set_filter(game, button(resource), None, T.SORT_COST_MAX, lst):
@@ -979,6 +858,7 @@ def _picked_research(game: Game, money: list[str], budget: dict[str, int], read_
     found.sort(key=lambda f: (f[0], -f[1].price))
     if not found:
         log.info("Upgrades: no research of that picked is covered by %s", " or ".join(money))
+        _lab_nothing(game, seen)
         return 0
     for _, row, name in found:
         if not set_filter(game, button(row.kind), None, T.SORT_COST_MAX, lst):
@@ -1019,18 +899,20 @@ def _survey(game: Game, survey: Survey, wanted: dict[str, bool], lst: BuildList)
         survey.record(which, names)
 
 
-def _pets(game: Game, budget: dict[str, int], read_resources: Reader) -> int:
+def _pets(game: Game, budget: dict[str, int], read_resources: Reader, seen: dict | None = None) -> int:
     if hud.on_phone(game) and tab_free(game, "pets") != 1:
         log.info("Upgrades: no confirmed free pet slot")
         return 0
     open_tab(game, "pets")
     if hud.on_phone(game) and not tab_open(game, "pets"):
-        log.warning("Upgrades: couldn't verify the Hero Pets tab")
+        log.warning("Upgrades: cannot verify Hero Pets tab")
         return 0
     # The tab's counter ("0/1") says so even when the pet's bar under way is
     # green rather than grey.
     if busy(game) or tab_free(game, "pets") == 0:
         log.info("Upgrades: the pet house is busy")
+        if seen is not None:
+            seen["pets_busy"] = True
         return 0
     # The pets tab has no filter, and only a few rows: the dearest that fits.
     affordable = [r for r in rows(game, ("dark",)) if r.price <= budget["dark"]]

@@ -7,6 +7,7 @@ __pycache__/
 screens/
 farmbot.toml
 attacks.csv
+attacks-totals.json
 build/
 dist/
 
@@ -29,12 +30,23 @@ farmbot.log
 
 # Settings per account, with a picture of each player name: kept locally
 /profiles/
+/learning/
 
 # The game's data export of an account's village (its buildings and levels): kept locally
 village.json
 clan_games.json
 *.clan_games.json
 *.village.json
+# What was learned from an account's battles (farmbot/tuner.py): kept locally
+tuner.json
+*.tuner.json
+# The bases an account's searches offered (farmbot/searchlog.py): kept locally
+searches.jsonl
+*.searches.jsonl
+
+# The browsers signed in to the dashboard page: kept locally
+web-devices.json
+web-devices.tmp
 
 # Which farms are picked on the Farms page: kept locally
 /instances/
@@ -68,6 +80,8 @@ crash.log
 game_version.json
 phone_sizes.json
 star_battles.csv
+commander.jsonl
+commander.old.jsonl
 onboarding.json
 
 # Claude Code's local notes and worktrees (account names, full repo copies)

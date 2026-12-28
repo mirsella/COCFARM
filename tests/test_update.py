@@ -133,6 +133,26 @@ def test_download_resumes_and_checks_the_sha256(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("*0.6.1*"))
 
 
+def test_a_connection_that_closes_early_without_an_error_is_resumed_too(tmp_path, monkeypatch):
+    # http.client's read(n) gives b"" when the other side closes half way: it was taken for the whole
+    # file, failed its checksum, and everything downloaded so far was thrown away.
+    monkeypatch.setattr(update.time, "sleep", lambda s: None)
+    data = bytes(range(256)) * 40
+    release = Release("0.6.0", "page", "https://github.com/o/r/releases/download/v0.6.0/COCFARM-windows.zip",
+                      len(data), hashlib.sha256(data).hexdigest())
+    starts = []
+
+    def closes_early(url, headers):
+        start = int(headers["Range"][6:-1]) if "Range" in headers else 0
+        starts.append(start)
+        response = io.BytesIO(data[start:start + 4000])
+        response.status, response.headers = (206 if start else 200), {"Content-Length": str(len(data) - start)}
+        return response
+
+    assert download(release, tmp_path, opener=closes_early).read_bytes() == data
+    assert starts == [0, 4000, 8000]
+
+
 def test_a_release_without_a_checksum_or_from_outside_github_is_not_downloaded(tmp_path):
     # Fail closed: no listed SHA-256, or a download that isn't on GitHub, is
     # refused before anything is fetched.
@@ -178,7 +198,7 @@ def test_install_starts_the_script_and_the_next_start_says_how_it_went(tmp_path)
     script = (tmp_path / "_update" / "install.ps1").read_text(encoding="utf-8-sig")
     assert '"farmbot.toml"' in script and '"attacks.csv"' in script and "@KEEP@" not in script
     assert "-ParentId" in commands[0] and str(tmp_path) in commands[0]
-    assert finished_install(state, tmp_path / "_update", current="0.6.0") == "Updated to COCFARM 0.6.0."
+    assert finished_install(state, tmp_path / "_update", current="0.6.0") == "Updated to TwinHalls 0.6.0."
     assert finished_install(state, tmp_path / "_update", current="0.6.0") is None  # said once
     install(tmp_path / "new", tmp_path, "0.6.0", state, launch=commands.append)
     assert "didn't install" in finished_install(state, tmp_path / "_update", current="0.5.0")

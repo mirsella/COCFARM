@@ -22,25 +22,19 @@ from farmbot.timings import Ledger
 from farmbot.geometry import Rect
 from farmbot.text import TextStyle
 from farmbot.vision import Match, Vision, _resized, _scale_pool, _score, best_scale, match_template
+# (What farmbot/gameparts holds, and what's imported here only for it, stays farmbot.game.<name>)
+from farmbot.gameparts.names import T
+from farmbot.gameparts.scale import (ANCHORS, COARSE_MARGIN, detect_ui_scale, normalize, normalize_screen,
+                                     REFERENCE_HEIGHT, UI_SCALES)
+from farmbot.gameparts.views import (_features, _view_features, _view_features_lock, _VIEW_KEPT, CENTRE_NEAR,
+                                     off_centre, PAN_LEAST, PAN_SURE, pinch_slid, VIEW_AGREE, VIEW_AREA, view_area, view_change,
+                                     VIEW_FEATURES, VIEW_GREY, VIEW_NEAR, VIEW_RATIO, view_scale, view_shift,
+                                     VIEW_STILL, ZOOMED_IN)
 
 log = logging.getLogger(__name__)
 
-# Screens are scaled to this height before any matching, so templates and
-# coordinates (all taken at this height) work on any device resolution.
-REFERENCE_HEIGHT = 920
-
-
-# The game draws its buttons bigger on some screens than on the one the
-# templates came from (about 1.2x on a 16:9 BlueStacks window). Screens are
-# scaled to ``REFERENCE_HEIGHT / ui_scale`` so the buttons come out the size
-# of the templates; the UI is anchored to the screen edges, so edge-relative
-# coordinates still line up.
-UI_SCALES = [round(0.6 + 0.05 * i, 2) for i in range(19)]  # 0.6 .. 1.5
 WATCH_EVERY = 0.5  # s: in battle, how often a longer wait looks for a reward popup
 CALIBRATE_RETRY = 5.0  # seconds before an anchor that didn't give the UI scale is measured again
-COARSE_MARGIN = 0.1  # how far below the threshold the half-size search may score and still be worth refining
-# The button that gives the UI scale scores 0.92-0.97 on every phone and emulator screenshot in
-# tests/fixtures/phones. Under this it was found, but only just: the scale may be off.
 CALIBRATION_CONFIDENT = 0.90
 
 
@@ -52,363 +46,24 @@ def looked_late(started: float, deadline: float, timeout: float) -> bool:
     anything: it is looked at once more."""
     return started >= deadline - timeout / 2
 
-
-def normalize(image: np.ndarray, height: int = REFERENCE_HEIGHT, ui_scale: float = 1.0) -> np.ndarray:
-    """Scale a screenshot to the reference height every coordinate is given in."""
-    h, w = image.shape[:2]
-    if ui_scale > 0:
-        height = round(height / ui_scale)
-    if not height or h == height:
-        return image
-    interpolation = cv2.INTER_AREA if height < h else cv2.INTER_LINEAR
-    return cv2.resize(image, (round(w * height / h), height), interpolation=interpolation)
-
-
-def detect_ui_scale(image: np.ndarray, vision: Vision, names: list[str], threshold: float | None = None) -> float | None:
-    """The UI scale at which any of ``names`` matches best on a raw screenshot,
-    or ``None`` if none of them is on the screen at any scale."""
-    threshold = vision.default_threshold if threshold is None else threshold
-    screen = normalize(image)
-    small = cv2.resize(screen, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-    templates = [image_ for name in names if vision.library.has(name) for _, image_ in vision.library.get(name)]
-
-    def score(scale: float, coarse: bool = False) -> float:
-        area, factor = (small, scale / 2) if coarse else (screen, scale)
-        best = 0.0
-        for template in templates:
-            t = cv2.resize(template, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA if coarse else cv2.INTER_LINEAR)
-            if t.shape[0] <= area.shape[0] and t.shape[1] <= area.shape[1]:
-                best = max(best, float(cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))[1]))
-        return best
-
-    # Each size is its own match, and matchTemplate lets go of the GIL: tried side by side.
-    pool = _scale_pool()
-    coarse_score, coarse = max(zip(pool.map(lambda s: score(s, coarse=True), UI_SCALES), UI_SCALES))
-    # Not even close at half size: the button isn't there, so skip the slow
-    # full-size search. (On the real screenshots in tests/fixtures, a button
-    # that is there scores 0.89 or more here, one that isn't 0.81 at most.)
-    if coarse_score < threshold - COARSE_MARGIN:
-        return None
-    # The match falls off within a couple of hundredths, so finish in fine steps.
-    sizes = [round(coarse + 0.01 * i, 2) for i in range(-4, 5)]
-    scores = list(pool.map(score, sizes))
-    fine = sizes[scores.index(max(scores))]  # the first of equal bests, as max() gives
-    # Verify the way the bot will actually see it: the screen rescaled, templates as they are.
-    rescaled = normalize(image, ui_scale=fine)
-    found = any(match_template(rescaled, t, threshold) for t in templates)
-    return fine if found else None
-
-
-def normalize_screen(image: np.ndarray, vision: Vision, ui_scale: float = 0.0) -> np.ndarray:
-    """``normalize`` with a configured UI scale, or one worked out from the
-    buttons the bot uses when ``ui_scale`` is 0 (falling back to 1)."""
-    if not ui_scale:
-        ui_scale = detect_ui_scale(image, vision, ANCHORS) or 1.0
-    return normalize(image, ui_scale=ui_scale)
-
-
-class T:
-    """Template names the bot expects under the template root.
-
-    See ``templates/README.md`` for what to crop for each one.
-    """
-
-    # Getting into a battle: Battle → Find a Match → Attack! (army screen)
-    BATTLE = "buttons/battle"  # directory: the button with its old and new icons
-    FIND_MATCH = "buttons/find_match"
-    ARMY_ATTACK = "buttons/attack"
-    # A super troop that isn't boosted: "Activate" under its card on the army screen, the
-    # "Boost?" window that opens, and that window's dark elixir button (never the Super Potion)
-    SUPER_ACTIVATE = "buttons/super_activate"
-    SUPER_BOOST_TITLE = "buttons/super_boost_title"
-    SUPER_BOOST_DARK = "buttons/super_boost_dark"
-    # Scouting / battle
-    NEXT = "buttons/next"
-    END_BATTLE = "buttons/end_battle"  # directory: "End Battle", or "Surrender" once units are out
-    SURRENDER_OK = "buttons/okay"
-    SPEED = "buttons/speed_1x"  # "1x" in the last minute of a home battle: tap for 4x
-    SPEED_ON = "buttons/speed_4x"  # the same button once tapped: the battle plays at 4x (it matches "1x" closely)
-    RETURN_HOME = "buttons/return_home"  # directory: "Return Home", or "Claim Reward" after a star bonus
-    EVENT_CHEST = "buttons/event_chest"  # chest room shown after some battles during events
-    # "Skip", bottom right of every chest room: the room's scenery changes with
-    # the events (a hall with an arched window, a kitchen, ...), its Skip doesn't.
-    CHEST_SKIP = "buttons/chest_skip"
-    CHEST_TAP = "buttons/chest_tap"  # "Tap!" over a chest in a room without Skip (the Star Bonus chest, Nov 2026)
-    CONTINUE = "buttons/continue"  # under the chest's reward
-    PICK_REWARD = "buttons/pick_reward"  # "Pick a Reward!" banner over event reward cards
-    # Home village (optional)
-    CLOSE = "buttons/close"
-    BUILD = "buttons/build"  # home village, bottom right: opens Buildings & Heroes
-    GOBLIN = "buttons/goblin"  # over the builder/lab counter: the Goblin Builder/Researcher (gems)
-    WALL_SUGGESTION = "buttons/wall_suggestion"  # "Wall x N" in that list
-    TOWN_HALL_ROW = "buttons/town_hall_row"  # "Town Hall" in that list: left to the player if they want
-    UPGRADE_LOCKED = "buttons/upgrade_locked"  # the title of the window a locked upgrade opens (the Town Hall's)
-    FREE_ROW = "buttons/free_row"  # "FREE" on a row of that list: a new wall to put down
-    # Over a new building being put down: the green tick (build it there) and red cross (don't).
-    PLACE_OK = "buttons/place_ok"
-    PLACE_CANCEL = "buttons/place_cancel"
-    UPGRADE = "buttons/upgrade"  # under a selected building (gold and elixir versions look alike)
-    UPGRADE_CONFIRM = "buttons/upgrade_confirm"  # "Confirm" in the upgrade window
-    # The helpers (farmbot/tasks/helpers.py): beside Buildings & Heroes, a helper's bubble's word
-    # "Available" (idle), and the Builder's Apprentice's face in his; his window's title; its rows'
-    # Assign; the assign window's unticked "Keep assigned" box, and its Confirm (with his face).
-    HELPER_AVAILABLE = "buttons/helper_available"
-    APPRENTICE_FACE = "buttons/apprentice_face"
-    APPRENTICE_TITLE = "buttons/apprentice_title"
-    LAB_ASSISTANT_FACE = "buttons/lab_assistant_face"  # (beside Army Upgrades)
-    LAB_ASSISTANT_TITLE = "buttons/lab_assistant_title"
-    HELPER_ASSIGN = "buttons/helper_assign"
-    HELPER_KEEP = "buttons/helper_keep"
-    HELPER_CONFIRM = "buttons/helper_confirm"
-    UPGRADE_MORE = "buttons/upgrade_more"  # under a selected wall: starts picking more of its level
-    # then: the words "Add Wall" under the +10 button (left) and the +1 one (only +1
-    # when fewer than ten walls of that level are left). The words, not the
-    # buttons' wall pictures: those look different at every wall level.
-    ADD_WALL = "buttons/add_wall"
-    # The Buildings & Heroes list's filter menu (the slider button left of its
-    # title). The buttons light up yellow when on; the resource and type
-    # ones aren't used yet (for upgrading other things later).
-    LIST_FILTER = "buttons/list_filter"
-    SORT_COST_MAX = "buttons/filter/cost_max"  # "Max" of Cost Max: dearest first
-    SORT_COST_MIN = "buttons/filter/cost_min"  # "Min" of Cost Min: cheapest first
-    FILTER_GOLD = "buttons/filter/gold"
-    FILTER_ELIXIR = "buttons/filter/elixir"
-    FILTER_DARK = "buttons/filter/dark"
-    FILTER_ARMY = "buttons/filter/army"
-    FILTER_DEFENSE = "buttons/filter/defense"
-    FILTER_HERO = "buttons/filter/hero"
-    FILTER_RESOURCE = "buttons/filter/resource"
-    FILTER_NEW = "buttons/filter/new"
-    FILTER_PERMANENT = "buttons/filter/permanent"
-    FILTER_TROOPS = "buttons/filter/troops"  # the Army Upgrades tab's types
-    FILTER_SPELLS = "buttons/filter/spells"
-    FILTER_SIEGE = "buttons/filter/siege"
-    # A list row's price icon (right of the number).
-    COST_GOLD = "buttons/cost/gold"
-    COST_ELIXIR = "buttons/cost/elixir"
-    COST_DARK = "buttons/cost/dark"
-    # Builder base
-    BB_HOME_BOAT = "builder/home_boat"  # home village, bottom left: sails to the builder base
-    BB_BUILDER_BOAT = "builder/builder_boat"  # builder base, top right: sails back
-    BB_BOAT_MARKER = "builder/boat_marker"  # home village, a scenery whose boat looks different: the pin above it
-    BB_BATTLE = "builder/battle"  # builder base Battle (crossed axes)
-    BB_FIND_NOW = "builder/find_now"
-    BB_SEARCH_CANCEL = "builder/search_cancel"
-    BB_ATTACK_COOLDOWN = "builder/attack_cooldown"
-    BB_BATTLE_STARTS = "builder/battle_starts"  # "Battle starts in:" before the first troop
-    BB_BATTLE_ENDS = "builder/battle_ends"  # "Battle ends in:" once it started
-    BB_RETURN_HOME = "builder/return_home"  # builder battle result
-    BB_OKAY = "builder/okay"  # Star Bonus window after a builder battle
-    BB_CHANGE_HEROES = "builder/change_heroes"  # the hero picker that opens from the hero card's swap button
-    BB_HERO_MACHINE = "builder/hero_machine"  # the Battle Machine's card art
-    BB_HERO_COPTER = "builder/hero_copter"  # the Battle Copter's card art
-    BB_PEKKA = "builder/power_pekka"  # the Power P.E.K.K.A.'s card art, once she's on the field
-    BB_SPEED = "builder/speed_1x"  # "1x" during a builder battle: tap for 4x
-    BB_COLLECT_GOLD = "builder/collect_gold"  # bubbles over full builder base collectors
-    BB_COLLECT_ELIXIR = "builder/collect_elixir"  # (the elixir cart's tag looks the same)
-    BB_COLLECT_GEMS = "builder/collect_gems"  # the green gem over a full gem mine
-    BB_CART_WORLD = "builder/cart_world"
-    BB_CART_TITLE = "builder/cart_title"
-    BB_CART_COLLECT = "builder/cart_collect"  # Collect in the Elixir Cart window
-    BB_CLOCK_READY = "builder/clock_ready"  # the clock over the Clock Tower while its free boost is ready
-    BB_CLOCK_FREE_BOOST = "builder/clock_free_boost"  # "Free Boost!" under the selected Clock Tower
-    BB_FREE_BOOST_WINDOW = "builder/free_boost_window"  # title of the window it opens
-    BB_FREE_BOOST_CONFIRM = "builder/free_boost_confirm"  # its green Boost (no price: free)
-    BB_UPGRADE = "builder/upgrade"  # under a selected builder base building
-    BB_UPGRADE_TITLE = "builder/upgrade_title"  # "Upgrade to level N?" window (price on a green button)
-    BB_FILTER_GOLD = "builder/filter/gold"  # the Build list's filter menu, builder base resources
-    BB_FILTER_ELIXIR = "builder/filter/elixir"
-    BB_COST_GOLD = "builder/cost/gold"  # right of a builder base row's price
-    BB_COST_ELIXIR = "builder/cost/elixir"
-    LOOT_CART = "buttons/loot_cart"  # the "Collect" label over the loot cart
-    LOOT_CART_COLLECT = "buttons/loot_cart_collect"  # the Collect button once it is selected
-    CRAFT_STATION = "craft/station"  # directory: the Craft Event's anvil in the village (grass left out)
-    CRAFT_EVENT = "craft/event"  # the Orders board's title, "Craft Event"
-    CRAFT_ORDER = "craft/order"  # a free order's green Craft button: its word and arrow
-    CRAFT_FULL = "craft/full"  # the red "!" by a full material's count on the board
-    SNACK_BOX = "buttons/snack_box"  # the box left of Build: snacks and potions (a red number: some waiting)
-    SNACK_USE = "buttons/snack_use"  # the green "Use" ribbon over a snack that can be used, in the box's strip
-    SNACK_USE_WINDOW = "buttons/snack_use_window"  # the big green Use in a snack's window
-    SNACK_CONFIRM_TITLE = "buttons/snack_confirm_title"  # "Use Magic Snack?": the game asking again after Use
-    SNACK_CONFIRM_USE = "buttons/snack_confirm_use"  # the green Use beside Cancel under that question
-    CASTLE_BADGE = "redact/castle_badge"  # your own Clan Castle's clan badge, village zoomed out (personal: kept out of git)
-    CASTLE_LABEL = "buttons/castle_label"  # "Full!" or "Request" over the Clan Castle (the same in every clan)
-    TREASURY = "buttons/treasury"  # under the selected Clan Castle
-    TREASURY_BUBBLE = "buttons/treasury_bubble"  # keyhole chest above the castle
-    TREASURY_TITLE = "buttons/treasury_title"  # the Treasury window's title
-    TREASURY_COLLECT = "buttons/treasury_collect"  # its green Collect button
-    TREASURY_CONFIRM = "buttons/treasury_confirm"  # "Collect Resources?", the question Collect asks
-    TREASURY_OKAY = "buttons/treasury_okay"  # its green Okay
-    GRAVESTONE = "collectors/gravestone"  # left by an attacker's troops: tapping one clears them all
-    # Full-collector bubbles (one tap empties every collector of that kind)
-    COLLECT_GOLD = "collectors/gold"
-    COLLECT_ELIXIR = "collectors/elixir"
-    COLLECT_DARK = "collectors/dark"
-    TRY_AGAIN = "buttons/try_again"
-    RELOAD = "buttons/reload"
-    # "New Content: Builder needs a moment to add new game data to the village,
-    # Chief. Choose Refresh to reload the game" (after Attack!, Nov 2026): its title and its Refresh
-    NEW_CONTENT = "buttons/new_content"
-    NEW_CONTENT_REFRESH = "buttons/new_content_refresh"
-    LOGIN = "buttons/login"  # the game's start screen with no account logged in: "Log in with Supercell ID"
-    RATE_TITLE = "buttons/rate_title"  # Google Play's "Rate Clash of Clans" dialog, over the game
-    RATE_NEVER = "buttons/rate_never"  # its NEVER: it isn't asked again
-    MAINTENANCE = "buttons/maintenance"  # the "Maintenance break" banner: the game can't be played meanwhile
-    OKAY = "buttons/okay"
-    STAR_BONUS_CLAIM = "buttons/star_bonus_claim"  # "Claim" on "Star Bonus received!" (Nov 2026; Okay before)
-    DAILY_REWARD_CLAIM = "buttons/daily_reward_claim"  # "Claim" on "Daily Reward!" (Dec 2026: its X brings it back)
-    REMOVE_ADS = "buttons/remove_ads"  # an ad's window, top right: its Okay opens the ad, its small X closes it
-    # Clan (optional)
-    REQUEST = "buttons/request"
-    REQUEST_SEND = "buttons/request_send"
-    OPEN_CHAT = "buttons/open_chat"
-    CLOSE_CHAT = "buttons/close_chat"
-    NO_CLAN = "buttons/no_clan"  # "Join A Clan" in the chat panel: not in a clan
-    EDIT_ARMY = "buttons/edit_army"  # battle menu, bottom left: "Edit Army" (opens the army window)
-    CASTLE_ROW = "buttons/castle_remove/castle_row"  # army window: the Clan Castle row's first icon (castle, troop)
-    CASTLE_TRASH = "buttons/castle_remove/trash"  # the bin at that row's right (only while the castle holds something)
-    CASTLE_REQUEST = "buttons/castle_remove/request"  # the army window's request button, free (a castle, a "+" bubble)
-    REMOVE_TROOPS = "buttons/castle_remove/title"  # the bin's question: "Remove troops?" (its Okay removes them)
-    CASTLE_EMPTY = "buttons/castle_remove/tap_to_edit"  # that row's "Tap to edit": the castle holds nothing, none asked for
-    REQUEST_TRASH = "buttons/request_trash"  # the chat: the bin on a request of our own (deletes it, no question)
-    DONATE = "buttons/donate"
-    CONFIRM = "buttons/confirm"  # "Confirm" on notices such as "The Event has ended"
-    GEM = "icons/gem"  # a gem: a Confirm window showing one is never pressed
-    STORAGE_MAX = "icons/storage_max"  # "Max:" in the box a tapped resource bar opens
-    STAR_BONUS_DONE = "icons/star_bonus_done"  # the green check on Battle: the day's Star Bonus received
-    STAR_BONUS = "icons/star_bonus"  # a star of the Star Bonus strip above Battle (earned or not: see starbonus.py)
-    # "Defensive Layout obstructed" after asking for a battle, and its Attack button
-    LAYOUT_OBSTRUCTED = "buttons/layout_obstructed"
-    OBSTRUCTED_ATTACK = "buttons/obstructed_attack"
-    # "Unable to attack Village! Try again later." after Find a Match: the last battle,
-    # left without surrendering, still runs on the server
-    UNABLE_TO_ATTACK = "buttons/unable_to_attack"
-    # That screen's Return Home (a portrait, its words on two lines): looked
-    # for only once Unable to attack is seen, since the searching screen
-    # shows a faded one that would pass for a lockout.
-    LOCKOUT_RETURN_HOME = "buttons/lockout_return_home"
-    # "Searching for opponents..." on the clouds: still looking for a base (the
-    # lockout has its words there instead). Offline, it stays about a minute
-    # before "Connection lost".
-    SEARCHING = "buttons/searching"
-    # ...shown in the battle menu instead: the regular card's "Attack available in:" countdown
-    ATTACK_COOLDOWN = "buttons/attack_cooldown"
-    # The village export (tasks/export.py): profile → Settings → More Settings → Data Export
-    SETTINGS_TAB = "buttons/settings_tab"  # directory: the tab picked, or not
-    MORE_SETTINGS = "buttons/more_settings"
-    # Switching accounts (tasks/switch_account.py): that Settings tab's round arrows beside Supercell
-    # ID's "Open", and the X at the top left of the Switch ID list it opens
-    SWITCH_ACCOUNT = "buttons/switch_account"
-    SWITCH_CLOSE = "buttons/switch_close"
-    DATA_EXPORT = "buttons/data_export"  # "Export Village data in JSON format"
-    EXPORT_COPY = "buttons/export_copy"  # its "Copy" (looked for in that row only)
-    # Clan Capital raids (Raid Weekends)
-    CAPITAL_BADGE = "capital/raid_badge"  # the sword on the red badge over the capital airship: raids left
-    CAPITAL_COLLAPSE = "capital/collapse_bar"  # "<" at the end of the event buttons: folds them off the airship
-    CAPITAL_AIRSHIP = "capital/airship"  # the capital airship's balloons (found without its badge)
-    CAPITAL_START_RAID = "capital/start_raid"  # "Start Raid", bottom right of the capital before the raid began
-    CAPITAL_NEXT_RAID = "capital/next_raid"  # "Next Raid" under the last raid's summary
-    CAPITAL_RAID_MAP = "capital/raid_map"  # "Raid Map", bottom right of the capital
-    CAPITAL_LEAVE_RAID = "capital/leave_raid"  # the airship "Map" button, bottom left of the raid map
-    CAPITAL_RETURN_HOME = "capital/return_home"  # "Return Home", bottom left of the capital
-    CAPITAL_DISTRICT_ATTACK = "capital/district_attack"  # red Attack under a picked district
-    CAPITAL_ATTACK_NOW = "capital/attack_now"  # "Attack Now?" title
-    CAPITAL_ATTACK_GO = "capital/attack_go"  # its Attack, green only with a full army
-    CAPITAL_SURE_ATTACK = "capital/sure_attack"  # "Capital Gold storage is full. Attack anyway?"
-    CAPITAL_NOT_MEMBER = "capital/not_member"  # "Only members who were in the Clan before the Raid Weekend..."
-    CAPITAL_CARD_DIR = "capital/cards"  # capital/cards/<name>.png: the army editor's units, found in the troop bar too
-    CAPITAL_BATTLE_HEAL = "capital/battle_heal"  # the heal spell's card in the raid's troop bar
-    CAPITAL_RESULT_MAP = "capital/result_map"  # "Map" under a raid's result
-    CAPITAL_EDIT_ARMY = "capital/edit_army"  # "Edit army" in the Attack Now window
-    CAPITAL_ARMY_EDITOR = "capital/army_editor"  # "Change Capital Army", the army editor's title
-    CAPITAL_ARMY_TRASH = "capital/army_trash"  # the editor's bin: empties the army
-    CAPITAL_ARMY_SAVE = "capital/army_save"  # the editor's Save
-    CAPITAL_ARMY_CANCEL = "capital/army_cancel"  # the editor's Cancel: the army as it was
-    # Clan Games (tasks/clan_games.py)
-    CG_ICON = "clan_games/icon"  # the bearded builder among the event buttons, bottom of the village
-    CG_UNFOLD = "clan_games/unfold"  # ">" after the event buttons when they're folded away
-    CG_CHOOSE = "clan_games/choose"  # "Choose" over the caravan while no challenge is going
-    CG_TITLE = "clan_games/title"  # the "Clan Games" sign, top left of the board
-    CG_CHALLENGES_TAB = "clan_games/challenges_tab"  # the board's "Challenges" tab
-    CG_REWARDS_TAB = "clan_games/rewards_tab"  # its "Rewards" tab
-    CG_MEDAL = "clan_games/medal"  # the medal after a challenge's points (in colour: it can be started)
-    CG_GOING = "clan_games/going"  # the stopwatch on the challenge that's going
-    CG_START = "clan_games/start"  # a challenge's "Start" (green; grey while another one goes)
-    CG_TRASH = "clan_games/trash"  # the started challenge's "Trash"
-    CG_TRASH_TITLE = "clan_games/trash_title"  # "Trash Challenge?" (then Okay)
-    CG_CLOSE = "clan_games/close"  # the board's red X
-    CG_NOTE = "clan_games/note"  # "Challenge Progress", on the note after a battle that helped the challenge
-    CG_INFO = "clan_games/info"  # the "i" on a reward that's an item (Rewards tab)
-    WAR_BUTTON = "war/button"  # the crossed swords of the war button, left of the home village
-    WAR_RETURN_HOME = "war/return_home"  # "Return Home", bottom left of the war map
-    WAR_BATTLE_DAY = "war/battle_day"  # "Battle Day" under the war's timer
-    WAR_TO_ENEMY = "war/to_enemy"  # "Enemy" on the map's side button (the home map is showing)
-    WAR_TO_HOME = "war/to_home"  # "Home" on it (the enemy map is showing)
-    WAR_RECOMMENDED = "war/recommended"  # "Recommended target" under an enemy base
-    WAR_ATTACK = "war/attack"  # "Attack!" on a base's panel
-    WAR_SCOUT = "war/scout"  # "Scout" under it
-    WAR_ARMY_ATTACK = "war/army_attack"  # "Attack!" on the war army's window (after a base's Attack!)
-    WAR_CONFIRM_TITLE = "war/confirm_title"  # "Confirm Attack": "Proceeding will use one of your remaining attacks"
-    WAR_CONFIRM_ATTACK = "war/confirm_attack"  # its green "Attack!"
-    BAT_SPELL_CARD = "cards/bat_spell"  # the Bat Spell card's picture in the troop bar
-    EARTHQUAKE_SPELL_CARD = "cards/earthquake_spell"  # the Earthquake Spell card's
-    TOTEM_SPELL_CARD = "cards/totem_spell"  # the Totem Spell card's: cast with the troops, to tank for them
-    WARDEN_CARD = "cards/grand_warden"  # the Grand Warden card's picture in the troop bar
-    WARDEN_GROUND = "cards/warden_ground"  # his walk/fly picker: the boot on the Warden who walks
-    WARDEN_AIR = "cards/warden_air"  # ...the cloud on the one who flies
-    QUEEN_CARD = "cards/archer_queen"  # the Archer Queen card's (her face): she walks first
-    CHAMPION_CARD = "cards/royal_champion"  # the Royal Champion card's (her face)
-    HEALER_CARD = "cards/healer"  # the Healer card's: they follow the Queen on her walk
-    INVISIBILITY_SPELL_CARD = "cards/invisibility_spell"  # the Invisibility Spell card's: hides the walker
-    ROCKET_SPEAR = "cards/rocket_spear"  # the Rocket Spear over the Royal Champion's card, once she's down
-    AIR_CARDS = "cards/air"  # air troops' card pictures (one per troop): the army is an air army
-    BONUS_COOKIE = "cards/bonus_cookie"  # the temporary extra card in the C.O.O.K.I.E. event
-    GROUND_CARDS = "cards/ground"  # ground troops' card pictures: the army is a ground army
-    UNIT_CARDS = "cards/units"  # each troop's and spell's card picture, by name: troops and spells by role
-    LURE_CARDS = "cards/lure"  # a cheap troop's card picture: one goes in first to pull out the Clan Castle
-    AIR_DEFENSE = "buildings/air_defense"  # an enemy Air Defense, battle view zoomed out (a few turns per level)
-    CLAN_CASTLE = "buildings/clan_castle"  # an enemy Clan Castle, battle view zoomed out (one per level)
-    LOOT_BUILDINGS = "buildings/loot"  # enemy storages, collectors, drills (any): troops go toward the loot
-    DONATE_ITEM_DIR = "donate"  # donate/<unit slug>.png: units in the donate window
-    DONATE_WINDOW = "buttons/donate_window"  # the donate window's "Donation Resource" title
-    ARMY_CARDS = "army"  # army/<unit slug>.png: each unit's card art in the army window (My Army, its pickers, heroes' Select Hero)
-    ARMY_BIN = "buttons/army_bin"  # My Army: the bin right of a troop, spell or siege row's label (lit while the row holds something)
-    # Digit glyphs (directory, made with ``farmbot learn-digits``)
-    LOOT_FONT = "fonts/loot"
-
-
-# HUD buttons, drawn at the same scale as the loot numbers and troop bar,
-# used to work out the UI scale. (Windows such as the army screen are sized
-# differently; Vision finds their buttons' sizes on its own.)
-ANCHORS = [T.BATTLE, T.NEXT, T.END_BATTLE]
-
 # Window buttons that give the windows' size when it isn't the HUD's: MuMu
 # draws the game's windows (the battle menu, the army screen) about 0.95x the
 # size the HUD buttons work out to, where the other emulators draw them alike.
 WINDOW_ANCHORS = [T.FIND_MATCH]
 WINDOW_SIZES = (0.9, 0.95, 1.05, 1.1)  # each looked at give or take 0.03
+SYSTEM_DIALOGS = {T.TRY_AGAIN: "try again", T.RELOAD: "reload game"}
+DIALOG_MIDDLE = (0.3, 0.33, 0.75, 0.68)  # share of the screen (left, top, right, bottom) a dialog covers
+DIALOG_WORDS = (0.1, 0.2, 0.9, 0.85)  # where its words are
+DIALOG_PLAIN = 0.9  # of a dialog's middle is one colour (0.95; the search's clouds 0.85, a village or battle 0.4)
 
 # The buttons under a selected building change size with the layout: with
 # the Buildings & Heroes list open they move into two rows, drawn about 1.3x
 # (the wall's Upgrade, Upgrade More, Add Wall). When one isn't found at the
 # usual sizes these are tried too, and the size that matched is tried first
 # from then on.
-# The phone's own dialogs over the game (Connection lost: Try Again; Another
-# device: Reload Game) are drawn at its display density and font size, not
-# at the game's UI scale. Where that size is known (Game.dialog_scale), their
-# pictures are looked for at it.
-# Phones draw them in fonts of their own too, so a picture that isn't found is
-# looked for by its words, once the middle of the screen is as plain as a dialog.
-SYSTEM_DIALOGS = {T.TRY_AGAIN: "try again", T.RELOAD: "reload game"}
-DIALOG_MIDDLE = (0.3, 0.33, 0.75, 0.68)  # share of the screen (left, top, right, bottom) a dialog covers
-DIALOG_WORDS = (0.1, 0.2, 0.9, 0.85)  # where its words are
-DIALOG_PLAIN = 0.9  # of a dialog's middle is one colour (0.95; the search's clouds 0.85, a village or battle 0.4)
 ANY_SIZE = {T.UPGRADE, T.UPGRADE_MORE, T.ADD_WALL, T.ARMY_ATTACK, T.LOOT_CART, T.STORAGE_MAX, T.CG_NOTE,
             T.DATA_EXPORT, T.EXPORT_COPY}
 ANY_SIZES = (1.3, 1.2, 1.1, 1.4, 0.85)
-# On a screen narrower than 16:9 (860 x 672, a tablet) the army window is drawn to
-# fit the width: its Attack! about 0.66x the HUD's size. Each size give or take
-# 0.03, so 0.57-0.84 with no gaps.
 OWN_SIZES = {T.ARMY_ATTACK: (0.6, 0.67, 0.74, 0.81),
              # On a phone, labels over the village's buildings are drawn 1.10-1.14 times
              # the PC's pictures once the screen is scaled to the buttons (8 sizes).
@@ -436,54 +91,13 @@ def _pinch_once(pinch) -> bool:
 
 ZOOM_PASSES = 3
 ZOOM_TRIES = 2  # zoom-outs, when one leaves a building selected
-VIEW_GREY = 40
-VIEW_STILL = 0.12
 SELECTED_TOP = 0.6  # a selected building's buttons show below this share of the screen's height
-
-
-# A pinch the emulator turned into a one-finger drag (LDPlayer, once its
-# multi-touch stops working: its ctrl+scroll zoom fails then too): the map
-# moves over instead of shrinking. Told apart by how much of the view simply
-# slid over (a zoom slides nothing): further than PAN_LEAST of the screen's
-# width, and plainly a slide (phase correlation's peak, PAN_SURE: a slide
-# reads 0.5-0.85, a zoom under 0.35).
-PAN_LEAST = 0.04
-PAN_SURE = 0.42
 PAN_BACK_MS = 900  # the drag back: slow, so the map doesn't fling on past where it's let go
 ZOOM_SETTLE = 0.5  # after a pinch out, before looking whether the view still moves
 PAN_BACK_SETTLE = 0.6  # after each drag that undoes a pinch that slid the map
 DESELECT_LIST_OPEN = 4  # seconds for the Build list to open, to drop a selected building
 DESELECT_LIST_SETTLE = 0.5  # the Build list open, before closing it
 DESELECT_CLOSE_SETTLE = 0.8  # after each Close, before looking for another window to close
-
-
-def pinch_slid(before: np.ndarray, after: np.ndarray) -> tuple[int, int] | None:
-    """How far the map slid between two screens (dx, dy), if it plainly
-    slid (rather than zoomed, or hardly moved); else None."""
-    if before.shape != after.shape:
-        return None
-    h, w = before.shape[:2]
-
-    def middle(screen: np.ndarray) -> np.ndarray:
-        part = cv2.resize(screen[h // 6:h * 5 // 6, w // 6:w * 5 // 6], None, fx=0.5, fy=0.5)
-        return cv2.cvtColor(part, cv2.COLOR_BGR2GRAY).astype(np.float32)
-
-    a, b = middle(before), middle(after)
-    (dx, dy), sure = cv2.phaseCorrelate(a, b, cv2.createHanningWindow(a.shape[::-1], cv2.CV_32F))
-    dx, dy = round(dx * 2), round(dy * 2)
-    if sure < PAN_SURE or math.hypot(dx, dy) < PAN_LEAST * w:
-        return None
-    return dx, dy
-
-
-def view_change(before: np.ndarray, after: np.ndarray) -> float:
-    """How much the map moved between two screens: the share (0-1) of the
-    middle of the screen that changed."""
-    if before.shape != after.shape:
-        return 1.0
-    h, w = before.shape[:2]
-    a, b = (cv2.cvtColor(s[h // 6:h * 5 // 6, w // 6:w * 5 // 6], cv2.COLOR_BGR2GRAY) for s in (before, after))
-    return float((cv2.absdiff(a, b) > VIEW_GREY).mean())
 
 
 # Looks at one screenshot for several pictures run side by side (OpenCV lets
@@ -507,6 +121,12 @@ class Stopped(Exception):
     """Raised inside long waits when the bot is asked to stop."""
 
 
+class TakenOver(Stopped):
+    """You're playing in the emulator yourself (bot.manual_pause): the round
+    is dropped where it is. A kind of Stopped, so whatever lets that through
+    lets this through; the bot's run loop waits and goes on."""
+
+
 class GameNotInFront(RuntimeError):
     """Another app is in front of the game (it crashed or closed): taps
     would land in that app instead."""
@@ -523,114 +143,9 @@ PLAY_STORE = "com.android.vending"
 # languages Play shows: what makes the bot say so, rather than "crashed or closed"
 UPDATE_WORDS = ("update", "actualiz", "atualiz", "mettre à jour", "mise à jour", "aktualisier", "aggiorn",
                 "güncelle", "обнов", "оновл", "aktualiz", "bijwerk", "perbarui", "cập nhật", "更新", "업데이트")
-
-
-# Matching two pictures of the map by features (they only need to overlap
-# in part): how far the camera moved between them.
-# x0, y0, x1, y1: the map, clear of the buttons, trophies and resource bars (they stay where they are, and
-# would be taken for a map that didn't move). x1 and y1 below 0 are from the right and the bottom.
-VIEW_AREA = (150, 240, 1000, 760)
-VIEW_FEATURES = 1500
-VIEW_RATIO = 0.75  # Lowe's ratio test
-VIEW_AGREE = 15  # matches that must agree on the shift (within VIEW_NEAR px)
-VIEW_NEAR = 6
-
-
-# A reference view is matched against several screens in a row (putting the
-# camera back, checking it's still zoomed out): its features are kept, by
-# its memory and shape and a sprinkling of its pixels (so one drawn on since
-# is seen), for the last few looked at.
-_VIEW_KEPT = 4
-_view_features: dict[tuple, tuple[bytes, object, object]] = {}
-_view_features_lock = threading.Lock()
-
-
-def view_area(image: np.ndarray) -> tuple[int, int, int, int]:
-    """:data:`VIEW_AREA` on ``image``."""
-    h, w = image.shape[:2]
-    x0, y0, x1, y1 = VIEW_AREA
-    return x0, y0, x1 if x1 > 0 else w + x1, y1 if y1 > 0 else h + y1
-
-
-def _features(image: np.ndarray):
-    """ORB keypoints and descriptors of the map area of ``image``."""
-    key = (image.__array_interface__["data"][0], image.shape, image.strides)
-    sample = image[::53, ::59].tobytes()
-    with _view_features_lock:
-        kept = _view_features.get(key)
-        if kept is not None and kept[0] == sample:
-            return kept[1], kept[2]
-    x0, y0, x1, y1 = view_area(image)
-    mask = np.zeros(image.shape[:2], np.uint8)
-    mask[y0:y1, x0:x1] = 255
-    keys, descriptors = cv2.ORB_create(VIEW_FEATURES).detectAndCompute(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), mask)
-    with _view_features_lock:
-        _view_features.pop(key, None)
-        while len(_view_features) >= _VIEW_KEPT:
-            del _view_features[next(iter(_view_features))]
-        _view_features[key] = (sample, keys, descriptors)
-    return keys, descriptors
-
-
-# A village zoomed out measures 0.96-1.0x the one zoomed out at load, and
-# 1.03-1.04x back from a battle (the game zooms in a little): further in
-# than ZOOMED_IN, a zoom-out didn't happen.
-ZOOMED_IN = 1.12
-
-
-def view_scale(reference: np.ndarray, screen: np.ndarray) -> float | None:
-    """How much bigger the map shows on ``screen`` than on ``reference``
-    (2.0: zoomed in twice as close), or ``None`` if they don't overlap
-    enough to tell (another base, a window over the map)."""
-    if reference.shape != screen.shape:
-        return None
-    k1, d1 = _features(reference)
-    k2, d2 = _features(screen)
-    if d1 is None or d2 is None or len(k1) < 2 or len(k2) < 2:
-        return None
-    pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(d1, d2, k=2)
-    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < VIEW_RATIO * p[1].distance]
-    if len(good) < VIEW_AGREE:
-        return None
-    src = np.float32([k1[m.queryIdx].pt for m in good])
-    dst = np.float32([k2[m.trainIdx].pt for m in good])
-    fit, inliers = cv2.estimateAffinePartial2D(src, dst, method=cv2.RANSAC, ransacReprojThreshold=4)
-    if fit is None or inliers is None or int(inliers.sum()) < VIEW_AGREE:
-        return None
-    return float(math.hypot(fit[0, 0], fit[1, 0]))
-
-
-def view_shift(reference: np.ndarray, screen: np.ndarray) -> tuple[int, int] | None:
-    """How far the map has moved from ``reference`` to ``screen`` (what was
-    at p is now at p + shift), or ``None`` if they don't overlap enough."""
-    k1, d1 = _features(reference)
-    k2, d2 = _features(screen)
-    if d1 is None or d2 is None or len(k1) < 2 or len(k2) < 2:
-        return None
-    pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(d1, d2, k=2)
-    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < VIEW_RATIO * p[1].distance]
-    if len(good) < VIEW_AGREE:
-        return None
-    shifts = np.array([np.subtract(k2[m.trainIdx].pt, k1[m.queryIdx].pt) for m in good])
-    shift = np.median(shifts, axis=0)
-    if int(np.sum(np.all(np.abs(shifts - shift) <= VIEW_NEAR, axis=1))) < VIEW_AGREE:
-        return None
-    return round(shift[0]), round(shift[1])
-
-
-CENTRE_NEAR = 20  # px: a village view this close to the centred one is left alone
 RECENTRE_DRAGS = 2
 RECENTRE_DRAG_MS = 300
 RECENTRE_SETTLE = 0.3
-
-
-def off_centre(reference: np.ndarray, screen: np.ndarray) -> tuple[int, int] | None:
-    """How far the map on ``screen`` has moved from ``reference``, if more
-    than CENTRE_NEAR px; None if not, or if the two can't be matched."""
-    shift = view_shift(reference, screen)
-    if shift is None or max(map(abs, shift)) <= CENTRE_NEAR:
-        return None
-    return shift
 
 
 SCOUT_Y = 0.42  # the look-around drags go through the middle of the map: the base, where nothing deploys
@@ -715,6 +230,7 @@ class Game:
         self.deploy_origins: dict[str, str] = {}  # the last battle's deploy sides: where their points came from
         self.deploy_outline: list = []  # the last battle's whole base edge, every side (see deploy_edges)
         self.last_result = None  # the last battle's stars and damage, off its result screen (see attack.read_result)
+        self.connection_drops = 0  # times the game's "Connection lost" or Reload was tapped (see farmbot/tuner.py)
         self.pinch_pans = False  # a zoom-out moved the map instead (see _pinch_panned): the game wants a restart
         # The village all the way out (the bot's, from when the game loaded): a
         # zoom-out that leaves the village well bigger than it didn't work.
@@ -724,12 +240,15 @@ class Game:
         self.bar_top: int | None = None
         # In a battle: a look for a reward popup, made every WATCH_EVERY s of a longer wait (see wait).
         self.during_wait: Callable[[], None] | None = None
+        # Whether you're playing in the emulator now (set by the bot): nothing is tapped then.
+        self.hands_off: Callable[[], bool] | None = None
         self.star_plan: dict = {}  # the last battle fought for stars: its plan and times (see farmbot/starlog.py)
         # This round's parts and what the habits add to them (farmbot/timings.py).
         self.ledger = Ledger(clock)
         # New buildings the upgrades put down (not free walls): the bot reads
         # the village data again, since one may unlock something (a Laboratory).
         self.built_new = 0
+        self.free_rest_until = 0.0  # free new buildings: none tried before this (clock), after one had no room
         # Build list rows (resource, price) that wouldn't upgrade (no window,
         # a locked Town Hall), and until when (clock) they're passed over.
         self.unupgradable: dict[tuple, float] = {}  # (resource, price, look) -> until
@@ -741,40 +260,64 @@ class Game:
 
     def note(self, habit: str, expected: float, added: float = 0.0) -> None:
         """A human-like step: it adds ``expected`` s on average, and added
-        ``added`` (0 with its habit off). Kept for the "Like a person" page."""
+        ``added`` (0 with its habit off). Kept for the "Like a person" tab."""
         self.ledger.note(habit, expected, added)
+
+    def check_stopped(self) -> None:
+        """Raises ``Stopped`` once Stop is pressed, ``TakenOver`` while
+        you're playing in the emulator yourself."""
+        if self.stop_event.is_set():
+            raise Stopped
+        if self.hands_off is not None and self.hands_off():
+            raise TakenOver
 
     def wait(self, seconds: float, exact: bool = False) -> None:
         """Wait ``seconds`` (human-like: a little longer, never shorter).
         ``exact``: just ``seconds``: a battle's own pauses (which vary by
         themselves), or a poll that waits for something to show (a longer
         one wouldn't make the round longer, only the look less often)."""
-        if self.stop_event.is_set():
-            raise Stopped
+        self.check_stopped()
         if not exact:
-            longer = human.linger(self.rng, seconds, self.uses("waits"))
-            self.note("waits", human.linger_extra(seconds), longer - seconds)
-            slower = human.tired(seconds, self.tiredness)
-            self.note("fatigue", human.tired_extra(seconds), slower)
-            seconds = longer + slower
+            seconds = self.lingered(seconds)
         look = self.during_wait
-        if look is not None and seconds > WATCH_EVERY:
+        # Keep the original poll interval in combat. During long phone
+        # pauses, check rewards once per second; a tap or result always
+        # gets a fresh screen. Stop events still interrupt every wait.
+        interval = 1.0 if getattr(self, "mobile", None) and seconds >= 3 else WATCH_EVERY
+        if look is not None and seconds > interval:
             # (a popup in battle taken as it shows, not once the wait is over: a reward's at 30% damage
             # came up during the heroes' ability wait and sat there 10 s)
-            steps = int(seconds // WATCH_EVERY)
+            steps = int(seconds // interval)
             for _ in range(steps):
-                self._pause(WATCH_EVERY)
+                self._pause(interval)
                 look()
-            seconds -= steps * WATCH_EVERY
+            seconds -= steps * interval
         self._pause(seconds)
+
+    def lingered(self, seconds: float) -> float:
+        """How long a wait of ``seconds`` runs this time (human-like: a little
+        longer, never shorter), for one filled with looks instead of slept through."""
+        longer = human.linger(self.rng, seconds, self.uses("waits"))
+        self.note("waits", human.linger_extra(seconds), longer - seconds)
+        slower = human.tired(seconds, self.tiredness)
+        self.note("fatigue", human.tired_extra(seconds), slower)
+        return longer + slower
+
+    def rest(self, seconds: float) -> None:
+        """Wait ``seconds``, also while you're playing in the emulator (only Stop ends it)."""
+        if self._sleep is time.sleep:
+            self.stop_event.wait(seconds)
+        else:
+            self._sleep(seconds)
+        if self.stop_event.is_set():
+            raise Stopped
 
     def _pause(self, seconds: float) -> None:
         if self._sleep is time.sleep:
             self.stop_event.wait(seconds)  # "Stop now" cuts the wait short
         else:
             self._sleep(seconds)
-        if self.stop_event.is_set():
-            raise Stopped
+        self.check_stopped()
 
     # -- screen ---------------------------------------------------------
     def refresh(self) -> np.ndarray:
@@ -799,7 +342,7 @@ class Game:
                 cols = np.where(cols >= start, cols + by, cols)
             shifted = self.screen.copy()
             band = np.zeros_like(shifted[self.bar_top:])
-            inside = cols < w
+            inside = (cols >= 0) & (cols < w)
             band[:, inside] = self.screen[self.bar_top:, cols[inside]]
             shifted[self.bar_top:] = band
             self.screen = shifted
@@ -1093,7 +636,10 @@ class Game:
     def check_in_front(self) -> None:
         """Raise ``GameNotInFront`` if another app has come in front of the
         game (a crash drops to the emulator's home screen, whose icons and
-        ads the next taps would open). Looked at every FRONT_CHECK seconds."""
+        ads the next taps would open). Looked at every FRONT_CHECK seconds.
+        First, ``TakenOver`` if you're playing in the emulator."""
+        if self.hands_off is not None and self.hands_off():
+            raise TakenOver
         if not self.package or self.clock() - self._front_checked < FRONT_CHECK:
             return
         front = self.device.foreground_package()
@@ -1145,8 +691,7 @@ class Game:
         press = getattr(self.device, "press", None)
         if press is None:
             return False
-        if self.stop_event.is_set():
-            raise Stopped
+        self.check_stopped()
         self.check_in_front()
         dx, dy = self._offset(3, self.uses("tap_spread"))
         press(round((x + dx) * self.scale), round((y + dy) * self.scale), int(ms))
@@ -1160,8 +705,7 @@ class Game:
         drag = getattr(self.device, "drag", None)
         if drag is None or len(points) < 2:
             return False
-        if self.stop_event.is_set():
-            raise Stopped
+        self.check_stopped()
         self.check_in_front()
         dx, dy = self._offset(3, self.uses("tap_spread"))
         path = human.slide_path([(x + dx, y + dy) for x, y in points], int(ms))
@@ -1181,8 +725,7 @@ class Game:
         """Tap each point in quick succession: one burst on devices that
         support it, single taps ``pause`` seconds apart otherwise (a list:
         the pause after each tap)."""
-        if self.stop_event.is_set():
-            raise Stopped
+        self.check_stopped()
         self.check_in_front()
         scaled = []
         spread = self.uses("tap_spread")
@@ -1491,8 +1034,7 @@ class Game:
 
     def tap_once(self, x: int, y: int) -> None:
         """Send a verified payment input without a transport retry."""
-        if self.stop_event.is_set():
-            raise Stopped
+        self.check_stopped()
         self.check_in_front()
         self.device.tap_once(round(x * self.scale), round(y * self.scale))
 
@@ -1505,6 +1047,8 @@ class Game:
         match = min(matches, key=lambda m: m.x) if leftmost else matches[0]
         log.debug("tap %s at %s (%.2f)", name, match.point, match.score)
         self.tap_match(match)
+        if name in (T.TRY_AGAIN, T.RELOAD):
+            self.connection_drops += 1
         self.screen = None
         return True
 

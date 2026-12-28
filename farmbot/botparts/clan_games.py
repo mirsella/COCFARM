@@ -4,10 +4,11 @@ note after each battle."""
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from farmbot import army, armydata, gamedata, screens, townhall
+from farmbot import gameslearn, army, armydata, gamedata, screens, townhall
 from farmbot.game import GameLeft, T
 from farmbot.tasks import army_build, builder, clan_games, village
 from farmbot.tasks.village import _keep_screen
@@ -15,6 +16,7 @@ from farmbot.tasks.village import _keep_screen
 log = logging.getLogger("farmbot.bot")  # (its lines keep the name they had in bot.py)
 
 GAMES_QUIET = 5  # battles fought on for a challenge with no note after them: the board is looked at
+SINGLE_SPARE = 1.15  # a single-battle loot challenge's base holds this much more than it asks (not all of it is taken)
 GAMES_IDLE = 12  # ...its own ones: no more are fought for it (trading it in, tried before that, is off or failed)
 OWN_ARMY_TRIES = 3  # times the player's own army is put back, if it fails, until another challenge ends
 NOTE_SCREENS = Path("screens/notes")  # the last few challenge notes that didn't read, for a look later
@@ -109,10 +111,10 @@ class ClanGamesMixin:
     def _challenge_over(self) -> None:
         """The challenge that was going is over: the player's own army is due back."""
         path = self._village_path(self._account)
-        self._games_memory.ended = False
+        self._games_memory.army_due = False
         if path is not None and self.config.attack.army:
             self._own_army_tries = 0
-            armydata.save(armydata.army_file(path), own=[], today=self._now().date())
+            armydata.save(armydata.army_file(path), restored=[], today=self._now().date())
 
     def _own_army(self) -> None:
         """The player's own army (attack.army) put back on My Army, once
@@ -125,13 +127,13 @@ class ClanGamesMixin:
         wanted, path = self.config.attack.army, self._village_path(self._account)
         if not wanted or path is None:
             return
-        if self._games_memory.ended:
+        if self._games_memory.army_due:
             self._challenge_over()
         going = self._games_memory.going
         if (going and going[1] == "unit") or self._own_army_tries >= OWN_ARMY_TRIES:
             return
         kept, own = armydata.army_file(path), [[e["id"], e["count"]] for e in wanted]
-        if armydata.load(kept).get("own") == own:
+        if armydata.load(kept).get("restored") == own:
             return
         self._own_army_tries += 1
         self.status("Putting your own army back")
@@ -145,7 +147,7 @@ class ClanGamesMixin:
         if built:
             log.info("Army: your own army is on: %s", army.describe(wanted))
             self._own_army_tries = 0
-            armydata.save(kept, own=own, today=self._now().date())
+            armydata.save(kept, restored=own, today=self._now().date())
         elif self._own_army_tries < OWN_ARMY_TRIES:
             log.warning("Army: your own army couldn't be put back: tried again at the next visit home")
         else:
@@ -153,6 +155,17 @@ class ClanGamesMixin:
                         "ends", OWN_ARMY_TRIES)
             self.notifier.send("Army", "Your own army couldn't be put back after a Clan Games challenge: check it "
                                "in the game.", "", "error")
+
+    def _games_at_home(self) -> bool:
+        """A Clan Games challenge going that home battles do (loot, stars,
+        destroying): they're made for it though the storages are full, as the
+        Builder Base's are, until the board is due a look."""
+        if not self.config.clan_games.extra_battles or not (self._games_fighting() or self._games_loot()):
+            return False
+        if (self._games_after is None or self._now() >= self._games_after or self._games_quiet >= GAMES_QUIET
+                or self._games_stuck()):
+            return False
+        return clan_games.phase(self._now().astimezone(timezone.utc))[0] == "games"
 
     def _loot_per_battle(self) -> dict[str, float]:
         """The loot this session's home battles brought each, on average
@@ -202,11 +215,13 @@ class ClanGamesMixin:
             self._games_going = None
             self._games_memory.new_going(None)
             if clan_games.left_going(kept):  # (the games ended with a challenge going)
-                self._games_memory.ended = True
+                self._games_memory.army_due = True
         elif not self._games_kept:  # (a restart: the challenges told before aren't opened again)
             self._games_kept = True
+            explore = self._games_memory.explore
             self._games_memory = clan_games.Memory.load(
                 kept, ends.astimezone(now.tzinfo) if now.tzinfo else ends.astimezone().replace(tzinfo=None))
+            self._games_memory.explore = explore
         self._own_army()
         if stage is None or (stage == "rewards" and not cfg.rewards):
             return
@@ -224,6 +239,13 @@ class ClanGamesMixin:
         self.status("Clan Games")
         if stage == "games":
             # (Builder Base challenges: sailed over for, in any mode)
+            memory = self._games_memory
+            self._games_player(memory)
+            if mobile := getattr(self.game, "mobile", None):
+                mobile.clan_games(memory, clan_games.known_name)
+            elif memory.learned is None:
+                memory.learned = gameslearn.Learned(gameslearn.path_for(getattr(self.config, "home", None)),
+                                                    known=clan_games.known_name)
             builder_too, home_too = "builder_base" not in self.locked() and not self._no_boat, True
             if not cfg.extra_battles:  # (only for the villages still farmed)
                 builder_too = builder_too and self._still_farmed("builder")
@@ -237,11 +259,11 @@ class ClanGamesMixin:
                 slug: export.levels[i] for i, name in gamedata.HEROES.items()
                 if (slug := name.lower().replace(" ", "_")) in clan_games.HOME_HEROES and i in export.levels}
             try:
-                visit = clan_games.play(self.game, cfg, builder_too, self._games_memory, self._nearly_full(),
+                visit = clan_games.play(self.game, cfg, builder_too, self._games_memory, (),
                                         self._loot_per_battle(), home=home_too, ended=self._own_army,
                                         left=self._games_left())
             finally:  # (kept even when stopped during the look)
-                if self._games_memory.ended:
+                if self._games_memory.army_due:
                     self._challenge_over()
                 self._games_memory.save(kept, ends)
             self._own_army()  # (one trashed, or the last one)
@@ -256,10 +278,44 @@ class ClanGamesMixin:
             self._games_quiet = 0
             self._games_going = (visit.name, visit.kind) if visit.going or visit.started else None
             return
+        mobile = getattr(self.game, "mobile", None)
+        if mobile:
+            before = mobile.before_collection()
         done = clan_games.collect_rewards(self.game)
+        if mobile and done:
+            mobile.transfer("Clan Games", before, self._settled_resources())
         self._games_after = ends if done is not None else now + timedelta(hours=3)
         if done:
             self.notifier.send("Clan Games", "Picked the Clan Games rewards: check them in the game.", "", "good")
+
+    def _games_player(self, memory) -> None:
+        """Who plays the challenges, for what's learned of them: the Town
+        Hall (as last kept, with no village data read) and the army."""
+        village = self.village or townhall.load(self._village_path(self._account))
+        memory.town_hall = village.town_hall if village is not None else None
+        attack = self.config.attack
+        units = ", ".join("x".join(str(v) for v in entry.values()) for entry in attack.army)  # (the game's ids)
+        memory.army_name = attack.army_name or attack.recipe or units or "as set in the game"
+
+    def _games_loot(self) -> bool:
+        """The challenge going is for loot: what a battle wins counts even with the storages full."""
+        return bool(self.config.clan_games.enabled and self._games_going and self._games_going[1] == "loot")
+
+    def _games_wants(self, wants):
+        """The search minimums (``wants``) for the challenge going: one that a
+        single battle must do needs a base that holds that much."""
+        attempt = self._games_memory.attempt
+        if not (self._games_loot() and attempt and attempt.get("need")
+                and clan_games.single(attempt["name"], attempt.get("text", ""))):
+            return wants
+        kinds = clan_games.loot_for(attempt["name"], attempt.get("text", ""))
+        if len(kinds) != 1:
+            return wants
+        least = f"min_{kinds[0]}"
+        most = max(getattr(wants, least), round(attempt["need"] * SINGLE_SPARE))
+        log.info("Clan Games: looking for a base with %s %s or more, for %r", f"{most:,}", kinds[0], attempt["name"])
+        others = {} if not wants.match_any else {f"min_{k}": 0 for k in ("gold", "elixir", "dark") if k not in kinds}
+        return replace(wants, match_any=False, **{**others, least: most})
 
     def _games_note(self, village: str = "home") -> None:
         """After a battle (in ``village``), the challenge going's note
@@ -271,7 +327,7 @@ class ClanGamesMixin:
             return
         name = self._games_going[0] or "the challenge"
         part, self.game.games_note = getattr(self.game, "games_note", None), None
-        note = None if part is None else clan_games.note_says(self.game, part)
+        note = None if part is None else clan_games.note_says(part, self.game.vision)
         if note == "":
             _keep_screen(NOTE_SCREENS, part)
         memory = self._games_memory
@@ -284,6 +340,11 @@ class ClanGamesMixin:
     def _note_battle(self, note, memory, name: str, village: str) -> None:
         # (Its battles only: a home battle doesn't go on with a Builder Base challenge, nor the other way.)
         its = (self._games_going[1] == "builder") == (village == "builder")
+        if its:
+            memory.battle()
+        out = getattr(self.game, "heroes_out", None)
+        if village == "home" and out:
+            memory.saw_heroes(out)
         if note is None:
             self._games_quiet += 1
             if its:
@@ -300,6 +361,7 @@ class ClanGamesMixin:
         if isinstance(note, tuple):
             memory.progress = note[0]
         if note == "done":
+            memory.completed = True
             log.info("Clan Games: %r is completed: the board is opened for its points", name)
             self._games_after = None
         elif note:

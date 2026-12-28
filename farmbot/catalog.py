@@ -1,6 +1,6 @@
 """Every picture the bot can use: what it is, where to find it, what it enables.
 
-The window's Pictures tool (Advanced → Pictures), ``farmbot templates`` and the start-up check all
+The window's Pictures tool (Settings → Pictures), ``farmbot templates`` and the start-up check all
 read this list, so a template added to :class:`farmbot.game.T` should get
 an entry here too.
 """
@@ -47,8 +47,9 @@ SUPER_TROOPS = "Activating super troops"
 CAPITAL = "Clan Capital raids"
 CLAN_GAMES = "Clan Games"
 STAR_PLANS = "War and ranked attacks planned by army and base"
-UNIT_ROLES = "Troops and spells by role"
+UNIT_ROLES = "Tanks first, then damage"
 WAR = "Clan war attacks"
+WAR_DONATING = "Filling war bases"
 APPRENTICE = "Putting the Builder's Apprentice to work"
 LAB_ASSISTANT = "Putting the Lab Assistant to work"
 TREASURY = "Collecting the Clan Castle treasury"
@@ -119,6 +120,11 @@ PICTURES: list[Picture] = [
     Picture(T.AIR_DEFENSE, "Air Defense", "An enemy base in a war or ranked battle, zoomed out (kept in "
             "screens/bases): one Air Defense, just the building; its launcher turns, so a few pictures per "
             "level, at different turns.", STAR_PLANS, folder=True),
+    Picture(T.AIR_SWEEPER, "Air Sweeper", "An enemy base in a war or ranked battle, zoomed out (kept in "
+            "screens/bases): one Air Sweeper, just the building; its barrel turns, so a few pictures, at "
+            "different turns.", STAR_PLANS, folder=True),
+    Picture(T.WIZARD_TOWER, "Wizard Tower", "An enemy base in a war or ranked battle, zoomed out (kept in "
+            "screens/bases): one Wizard Tower, just the building; a picture per level.", STAR_PLANS, folder=True),
     Picture(T.CLAN_CASTLE, "Clan Castle", "An enemy base in a war or ranked battle, zoomed out (kept in "
             "screens/bases): the Clan Castle, just the building; one picture per level. Also blocks it out in "
             "bug report screenshots.", STAR_PLANS, folder=True),
@@ -127,6 +133,12 @@ PICTURES: list[Picture] = [
             "the building; one picture per kind and level you meet. Optional: elixir is found by its colour "
             "without them; gold and dark elixir buildings only by these.", "Attacking",
             folder=True),
+    Picture(T.DARK_DRILL, "Dark Elixir Drill", "An enemy base before a battle, zoomed out: one Dark Elixir "
+            "Drill, just the building; one picture per level. Optional: without one, drills aren't found.",
+            "Attacking", folder=True),
+    Picture(T.DARK_STORAGE, "Dark Elixir Storage", "An enemy base before a battle, zoomed out: the Dark "
+            "Elixir Storage, just the building; one picture per level. Optional: without one, storages aren't "
+            "found.", "Attacking", folder=True),
     Picture(T.END_BATTLE, "End Battle", "During a battle, bottom left: the words \"End Battle\" "
             "(\"Surrender\" once units are out).", "Attacking", True, folder=True),
     # Recommended: without these two the bot closes the game to leave a battle.
@@ -274,6 +286,8 @@ PICTURES: list[Picture] = [
             "elixir collector (the elixir cart shows the same).", "Builder base"),
     Picture(T.BB_COLLECT_GEMS, "Builder gem bubble", "Builder base: the green gem bubble over a full gem mine.",
             "Builder base"),
+    Picture(T.BB_CART_BUBBLE, "Elixir Cart bubble", "Builder base: the pale frame of the bubble over the elixir "
+            "cart, with the icon in it cut out (see-through).", "Builder base"),
     Picture(T.BB_CART_WORLD, "Elixir Cart", "Builder base on a phone: the Elixir Cart by the dock.", "Builder base",
             folder=True),
     Picture(T.BB_CART_TITLE, "Elixir Cart window", "Elixir Cart window: its title, \"Elixir Cart\".", "Builder base"),
@@ -310,6 +324,7 @@ PICTURES: list[Picture] = [
             "Upgrading walls"),
     Picture(T.HELPER_AVAILABLE, "Available (helper)", "Build list open: the word \"Available\" in a helper's "
             "bubble beside the list.", APPRENTICE),
+    Picture(T.HELPER_HUT, "Helper Hut", "The orange roof of the Helper Hut in the zoomed-out Home village.", APPRENTICE),
     Picture(T.APPRENTICE_FACE, "Builder's Apprentice", "Build list open: the Builder's Apprentice's face in his "
             "bubble beside the list.", APPRENTICE),
     Picture(T.APPRENTICE_TITLE, "Builder's Apprentice title", "His window: the words \"Builder's Apprentice\" "
@@ -450,6 +465,12 @@ PICTURES: list[Picture] = [
             "(not the red badge or the timer).", WAR),
     Picture(T.WAR_RETURN_HOME, "War: Return Home", "War map, bottom left: the words \"Return Home\".", WAR),
     Picture(T.WAR_BATTLE_DAY, "Battle Day", "War map, under the timer at the top: the words \"Battle Day\".", WAR),
+    Picture(T.WAR_PREPARATION_DAY, "Preparation Day", "War map, under the timer at the top: the words \"Preparation "
+            "Day\".", WAR_DONATING),
+    Picture(T.WAR_SPECTATOR, "War Spectator", "War map of a war this account isn't in, under the clans' names: the "
+            "words \"War Spectator\".", WAR_DONATING),
+    Picture(T.WAR_DONATE, "War Donate", "A tapped clan mate's base on the war map, on preparation day: the word "
+            "\"Donate\" on the green button.", WAR_DONATING),
     Picture(T.WAR_TO_ENEMY, "War map: Enemy", "Your clan's war map, right edge: the word \"Enemy\" on the "
             "arrow button.", WAR),
     Picture(T.WAR_TO_HOME, "War map: Home", "The enemy's war map, right edge: the word \"Home\" on the arrow "

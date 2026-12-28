@@ -104,9 +104,14 @@ def _shrink(items: list, space: int, problems: list, kind: str) -> list:
     return items
 
 
+# ``fit``'s lines for what isn't known of the account yet (nothing wrong with the army).
+NOT_READ = "The bot hasn't read this account's village yet, so it can't check the army"
+SPACE_NOT_SEEN = "The bot hasn't seen this account's army space yet, so it can't check it"
+
+
 def cant_pick(unit_id: int) -> str:
     """The warning's line for a unit the bot has no picture for."""
-    return f"{name_of(unit_id)}: the bot can't pick it yet (add its picture under Advanced → Pictures)"
+    return f"{name_of(unit_id)}: the bot can't pick it yet (add its picture under Settings → Pictures)"
 
 
 def short_of(wanted: list, kept: list) -> set:
@@ -122,7 +127,7 @@ def fit(army: list, have: Have, pictured=None):
     problems: list = []
     kept = [dict(e) for e in army]
     if have.units is None:
-        problems.append("The bot hasn't read this account's village yet, so it can't check the army")
+        problems.append(NOT_READ)
     else:
         out = []
         for e in kept:
@@ -145,7 +150,7 @@ def fit(army: list, have: Have, pictured=None):
                 problems.append(cant_pick(e["id"]))
         kept = out
     if have.space is None:
-        problems.append("The bot hasn't seen this account's army space yet, so it can't check it")
+        problems.append(SPACE_NOT_SEEN)
         return kept, problems
     result = []
     for kind in KINDS:

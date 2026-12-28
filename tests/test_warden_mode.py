@@ -57,7 +57,8 @@ def _middle(corner, icon):
 def _set(monkeypatch, kind, how="auto", names=None):
     game = _Game(names)
     monkeypatch.setattr(attack, "warden_card", lambda g, singles: WARDEN)
-    monkeypatch.setattr(attack, "army_kind", lambda g, cards: kind)
+    monkeypatch.setattr(attack, "army_kind", lambda g, cards, counts: kind)
+    monkeypatch.setattr(attack, "read_count", lambda *a: None)
     monkeypatch.setattr(attack, "_wait", lambda *a, **k: None)
     cfg = Config()
     cfg.attack.warden_mode = how
@@ -87,7 +88,8 @@ def test_a_picker_that_shows_neither_is_shut_again(monkeypatch):
     game = _Game()
     game.tap = lambda x, y, jitter=0: game.taps.append((x, y))  # (the picker never opens)
     monkeypatch.setattr(attack, "warden_card", lambda g, singles: WARDEN)
-    monkeypatch.setattr(attack, "army_kind", lambda g, cards: "air")
+    monkeypatch.setattr(attack, "army_kind", lambda g, cards, counts: "air")
+    monkeypatch.setattr(attack, "read_count", lambda *a: None)
     monkeypatch.setattr(attack, "_wait", lambda *a, **k: None)
     attack.set_warden_mode(game, Config(), [DRAGON, WARDEN], [WARDEN])
     assert len(game.taps) == 2 and game.taps[0] == game.taps[1]  # the button, then the button again

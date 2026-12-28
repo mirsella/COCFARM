@@ -96,3 +96,47 @@ def test_apply_sets_exactly_one_of_army_and_recipe():
     assert (a.army, a.army_name, a.recipe) == (E2, "Kit", "")
     armylist.apply(a, armylist.Choice("none", "", None))
     assert (a.army, a.army_name, a.recipe) == ([], "", "")
+
+
+BARCH = "TH7-9 Farming: Barch"
+
+
+def test_the_built_in_armies_and_the_one_you_had_are_listed_and_picked_too():
+    d = armylist.empty()
+    armylist.add_army(d, "Ava", E1)
+    got = armylist.choices(d, "Max", builtin=[(BARCH, E2)], own=E1)
+    assert [(c.kind, c.name) for c in got] == [("none", ""), ("own", armylist.OWN_NAME), ("army", "Ava"),
+                                              ("builtin", BARCH)]
+    a = AttackConfig()
+    armylist.apply(a, got[3])
+    assert (a.army, a.army_name, a.recipe) == (E2, BARCH, "")
+    a.army = list(E1)  # (sized for another account, say: still that strategy's)
+    assert armylist.picked(d, "Max", a) == armylist.Choice("builtin", BARCH, E1)
+    armylist.apply(a, got[1])
+    assert armylist.picked(d, "Max", a) == armylist.Choice("own", armylist.OWN_NAME, E1)
+
+
+def test_an_army_never_takes_the_name_of_a_built_in_one_or_of_the_one_you_had():
+    d = armylist.empty()
+    assert armylist.add_army(d, BARCH, E1) == BARCH + " 2"
+    assert armylist.add_army(d, armylist.OWN_NAME, E1) == armylist.OWN_NAME + " 2"
+    assert armylist.rename(d, BARCH + " 2", BARCH) == BARCH + " 2"
+
+
+def test_the_same_army_taken_again_isnt_listed_twice():
+    d = armylist.empty()
+    assert armylist.keep(d, "My army", E1) == "My army"
+    assert armylist.keep(d, "My army", list(reversed(E1))) == "My army"
+    armylist.rename(d, "My army", "Farm")
+    assert armylist.keep(d, "My army", E1) == "Farm"  # (it's in the list, under the name it was given)
+    assert armylist.keep(d, "My army", E2) == "My army" and list(d["armies"]) == ["Farm", "My army"]
+    a = AttackConfig(army=list(E1))
+    assert armylist.adopt(d, "Max", a) is False and a.army_name == "Farm"
+
+
+def test_deleting_an_army_takes_it_off_the_list():
+    d = armylist.empty()
+    armylist.add_army(d, "Ava", E1)
+    armylist.delete(d, "Ava")
+    armylist.delete(d, "Ava")
+    assert d["armies"] == {}

@@ -36,7 +36,7 @@ def test_the_answer_is_one_of_the_steps():
 def test_asked_off_the_bots_thread_once_due_one_at_a_time():
     started, shown, asked = [], [], []
 
-    def asker(base, model, state):
+    def asker(base, model, state, sensible):
         asked.append(state)
         return aiadvice.Suggestion("take_break", "40 attacks without one.")
 
@@ -51,7 +51,7 @@ def test_asked_off_the_bots_thread_once_due_one_at_a_time():
 
 
 def test_a_failed_ask_is_only_logged():
-    def asker(base, model, state):
+    def asker(base, model, state, sensible):
         raise ai.AIError("Ollama isn't answering")
 
     shown, started = [], []
@@ -73,7 +73,7 @@ def test_the_bot_asks_every_n_attacks(make_game, monkeypatch, tmp_path):
     game, _ = make_game(lambda d: blank_screen())
     bot = Bot(game, cfg, now=lambda: datetime(2026, 11, 29, 12, 0))
     states = []
-    monkeypatch.setattr(bot._adviser, "ask_now", lambda base, model, state, attacks: states.append(attacks))
+    monkeypatch.setattr(bot._adviser, "ask_now", lambda base, model, state, attacks, sensible: states.append(attacks))
     for n in range(1, 6):
         bot.attacks = n
         bot._ai_suggest()
@@ -88,3 +88,48 @@ def test_the_bot_asks_every_n_attacks(make_game, monkeypatch, tmp_path):
 def test_ask_goes_through_the_model(monkeypatch):
     monkeypatch.setattr(ai, "chat", lambda *a, **k: json.dumps({"action": "keep_farming", "why": "Loot is good."}))
     assert aiadvice.ask("http://x", "qwen3", "state").action == "keep_farming"
+
+
+HALF = Loot(5_000_000, 5_000_000, 100_000)
+ROOM = {"gold": 10_000_000, "elixir": 10_000_000, "dark": 200_000}
+
+
+def _steps(resources=HALF, storage=ROOM, builders=(3, 5), searches=(8,) * 6, today=20, limit=None, since_break=10,
+           breaks=True, minimums=True):
+    recent = [Row(datetime(2026, 12, 24, 9, n), HALF, None, searches=s) for n, s in enumerate(searches)]
+    return aiadvice.steps(resources, storage, builders, recent, today, limit, since_break, breaks, minimums)
+
+
+def test_only_steps_the_numbers_speak_for_are_offered():
+    assert list(_steps()) == ["keep_farming"]
+    assert _steps(Loot(9_500_000, 1, 1)) == {"spend": "Gold is 95% full."}
+    assert list(_steps(Loot(9_500_000, 9_900_000, 200_000), builders=(5, 5))) == ["stop_today", "spend"]
+    assert _steps(searches=(30, 25, 40, 3, 28)) == {
+        "lower_minimums": "The last 5 attacks took about 28 searches each."}
+    assert list(_steps(searches=(1, 2, 1, 2))) == ["raise_minimums"]
+    assert list(_steps(searches=(30, 40))) == ["keep_farming"]  # (too few to say)
+    assert list(_steps(searches=(30,) * 6, minimums=False)) == ["keep_farming"]  # (nothing to lower)
+    assert _steps(since_break=55, breaks=False) == {"take_break": "55 attacks without a break."}
+    assert list(_steps(since_break=55)) == ["keep_farming"]  # (it takes them by itself)
+    assert list(_steps(today=130)) == ["stop_today"] and list(_steps(today=130, limit=150)) == ["keep_farming"]
+    assert list(_steps(None, {}, None, ())) == ["keep_farming"]  # (nothing read yet)
+
+
+def test_the_model_is_asked_only_to_choose(monkeypatch):
+    monkeypatch.setattr(ai, "pick_model", lambda *a: pytest.fail("asked"))
+    assert aiadvice.ask("", "", "state", {"spend": "Gold is 95% full."}).why == "Gold is 95% full."
+    monkeypatch.setattr(ai, "pick_model", lambda base, model: "m")
+    two, said = {"spend": "Gold is 95% full.", "take_break": "55 attacks without a break."}, []
+
+    def chat(base, model, messages, timeout, json_answer=False, context=0, temperature=0.1):
+        said.append((messages[-1]["content"], json_answer["properties"]["action"]["enum"]))
+        return answers.pop(0)
+
+    monkeypatch.setattr(ai, "chat", chat)
+    answers = ['{"action": "take_break", "why": "You made 55 attacks in a row."}',
+               '{"action": "take_break", "why": "You made 70 attacks in a row."}',  # (nobody said 70)
+               '{"action": "raise_minimums", "why": "More loot."}']
+    assert aiadvice.ask("", "", "state", two).why == "You made 55 attacks in a row."
+    assert said[0][1] == ["spend", "take_break"] and "Gold is 95% full." in said[0][0]
+    assert aiadvice.ask("", "", "state", two).why == "55 attacks without a break."
+    assert aiadvice.ask("", "", "state", two).action == "spend"  # (not a step offered: the most pressing)

@@ -1,4 +1,4 @@
-# COCFARM for Android
+# TwinHalls for Android
 
 For a rooted phone (KernelSU) running Android 13 or newer. It's the same Python bot
 as on a computer, packed into an app, and it needs no computer once it's installed.
@@ -12,7 +12,7 @@ the first battle on your phone.
 
 ## Use it
 
-1. Install the APK, grant **COCFARM** superuser access in KernelSU, and allow it
+1. Install the APK, grant **TwinHalls** superuser access in KernelSU, and allow it
    to display over other apps. The app says which of the two is still missing. Set
    the game's language to English.
 2. Tap **Start**: Clash of Clans opens with the controls over it, and the bot
@@ -30,12 +30,15 @@ you why. Daily runs skip random distractions between rounds. The configured
 delay, breaks and pauses after a touch still apply.
 
 **Home upgrades and helpers** is off on a fresh install. Turn it on to
-choose existing buildings, lab research, pets and the two free helpers.
+choose existing buildings, lab research, pets and unlocked helpers.
 Each Home visit tries buildings first, then research and pets, using the
 resources on hand. All six regular builders can work. The Builder’s Apprentice and Lab Assistant can
 stay assigned to the longest remaining jobs even when new upgrades are
 off. Heroes, the Town Hall, walls, new placements and equipment are excluded.
 The bot skips a job if it can't verify the free slot, name, resource or price.
+Each run needs a fresh village export before it can spend or learn for an
+account. Until the Home Star Bonus is complete, upgrades and conversions
+leave enough gold for the configured matchmaking minimum.
 
 With **Farm for idle Home builders after bonuses** on, the bot finishes the
 selected bonuses first, then checks Home again. It farms extra only for
@@ -47,10 +50,25 @@ lab or pet slot alone never prolongs the run.
 80% full that has room in Home storage. Collect moves everything that fits;
 the rest stays protected. The bot checks again after upgrades and bonus claims.
 
-Phone run summaries show positive storage gains with measured gold search
-fees listed separately. Player input between the balance readings excludes
-that battle's loot from totals. Its stars and damage still count. The CSV
-keeps the original net balance changes.
+**Alchemist: fullest to emptiest** runs after Home upgrades. It compares
+the percentage filled in gold, elixir and dark elixir storage. The bot uses
+the free daily conversion only if the village export shows an unlocked
+Alchemist whose cooldown has ended. It limits the amount to available room
+and stops short of reversing the two resources' order. It skips uncertain
+prices, unreadable balances and paid buttons. It never hires or upgrades a
+helper. Turn this option off under **Home upgrades and helpers** to keep
+resources in their original form.
+
+The run panel and History show totals for each village. These include battle
+loot, collectors, carts, Treasury withdrawals and other measured rewards.
+The Alchemist subtracts the input and adds the output. Upgrade spending
+(including research and pets) and measured gold search fees appear separately.
+Overview sums recent runs that recorded totals. Player input or unreadable
+balances exclude that change; battle stars and damage still count. The CSV
+keeps the original net battle changes. History keeps the whole run when
+accounts change. Overview counts only the selected account's identified
+results. The app lists an upgrade as paid only after reading the exact
+resource debit. An uncertain payment pauses further spending for the run.
 
 At TH15 and above, daily Home searches count only loot that fits. The
 automatic target is 1.2M each of gold and elixir, or 2.4M combined plus
@@ -119,8 +137,40 @@ village, pick it at **Play in** first.
   one is chosen. The bot never changes the army for a challenge itself.
 - What isn't on the controls is in `files/cocfarm/farmbot.toml` in the app's data
   (it starts as `android/phone.toml`); logs are in `files/cocfarm/logs`. An update
-  of the app keeps both, and adds settings that are new in it. Android's backup takes
-  only the list of runs.
+  of the app keeps both, and adds settings that are new in it. Cloud backup
+  excludes app files. Android device transfer copies only the run history.
+
+## Results, planning and learning
+
+**Overview** groups the latest account's battles from the last 30 runs. Loot
+per minute uses the gold and elixir credited to storage over the combined
+search and battle time. Loot includes rewards that land with a battle.
+Missing or interrupted balance readings contribute neither time nor loot
+to that rate. **History** keeps earlier versions' summaries and adds individual
+results, search fees, purchases, collector income and Treasury transfers.
+Builder damage spans both stages (up to 200%); an unread star count stays unknown.
+
+**Plan** starts with the finish times in the village export. As the bot
+visits the Build list, it reads prices and durations from the visible rows.
+It assigns the next affordable job when each worker becomes available,
+using your priorities to break ties. Builders, research and pets share the
+same balance. A shortfall or unreadable duration stops the forecast for
+that worker. The plan assumes no future loot or boosts and never authorizes
+spending. Newly started jobs may need a fresh export to show their timers.
+
+**Learn from local battles** is on by default for phone runs with history
+and an identified account. It compares a four-second Electro Dragon opening
+with the standard six seconds, keeping event troops separate. Builder trials
+compare a confirmed flank with a single entry on one stage at a time.
+Each group starts with eight regular battles. A change needs 45 measured
+battles per side, at least five extra damage points, a positive 90% confidence
+interval and no loss in star pace. Losing trials can end early.
+
+After 24 comparable searches, useful loot per second can justify accepting
+an earlier target. Explicit minimums still apply. Clan Games uses recorded
+completion times and success rates for eligible challenges. Disable learning
+in the controls to use standard tactics. **Reset learning for this account**
+in Overview starts fresh on the next run and keeps settings and history.
 
 It has played Clan Games, the home village and the Builder Base on a POCO F5. It's
 slower there than from a computer.

@@ -15,7 +15,10 @@ def main() -> int:
     if getattr(sys, "frozen", False):
         os.chdir(os.path.dirname(sys.executable))
     if sys.stdout is None or sys.stderr is None:  # windowed exe: no console
-        log = open("farmbot.log", "a", encoding="utf-8", buffering=1)
+        try:
+            log = open("farmbot.log", "a", encoding="utf-8", buffering=1)
+        except OSError:  # (a folder COCFARM can't write in: said on the loading screen, see recovery.locked_folder)
+            log = open(os.devnull, "a", encoding="utf-8")
         sys.stdout = sys.stdout or log
         sys.stderr = sys.stderr or log
     args = sys.argv[1:]
@@ -58,6 +61,10 @@ def self_test() -> int:
     """Build the whole window and read the shipped pictures, then exit.
     Run by CI against the built exe to catch missing files or modules."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import importlib
+    import pkgutil
+
+    import farmbot
     from farmbot import catalog
     from farmbot.gui import FarmbotWindow, PAGES, create_app
     from farmbot.vision import TemplateLibrary
@@ -67,7 +74,14 @@ def self_test() -> int:
     for page in PAGES:
         window.show_page(page)
         app.processEvents()
+    window.build_all_pages()  # (every tab and fold too: they're made when first opened)
+    app.processEvents()
+    left = [f"{page.objectName()} ({key})" for page, key in window._unbuilt_tabs()]
+    assert not left, f"couldn't be made: {', '.join(left)}"
     window.close()
+    for module in pkgutil.walk_packages(farmbot.__path__, "farmbot."):  # (much is loaded only once it's needed)
+        if not module.name.endswith("__main__"):
+            importlib.import_module(module.name)
     library = TemplateLibrary("templates")
     assert not catalog.missing(library, required_only=True), "shipped pictures missing"
     from farmbot import cvcheck  # OpenCV's binary loads, with all COCFARM uses (it's trimmed)

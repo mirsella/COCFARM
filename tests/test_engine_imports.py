@@ -19,15 +19,34 @@ BLOCKED_THIRD_PARTY = ("PySide6", "shiboken6", "qfluentwidgets", "qframelesswind
                        "win32api", "win32con", "win32gui", "pywintypes")
 # COCFARM's window and its Windows-only parts (the Android app leaves them out: bot-excludes.txt).
 BLOCKED_OWN = ("gui", "gui_wake", "splash", "tour", "icons", "glyphs", "window", "bluestacks", "ldplayer", "mumu",
-               "ports", "open_now", "installed", "whatsnew", "cli")
+               "ports", "open_now", "installed", "whatsnew", "cli", "guiparts")
 
 ENGINE = ["bot", "game", "screens", "vision", "text", "geometry", "redline", "deployzone", "lootspots", "armybar",
-          "roles", "result", "starbonus", "bubbles", "basescore", "buildings", "plan", "config", "human", "timings",
-          "friendly", "history", "accounts", "redact", "notify", "instances", "catalog", "townhall",
+          "roles", "darkelixir", "result", "starbonus", "bubbles", "basescore", "buildings", "plan", "config",
+          "human", "timings", "friendly", "commander", "history", "accounts", "redact", "notify", "instances",
+          "catalog", "townhall", "tuner", "searchlog",
           # the platform layer's interface, the clipboard and ADB: importable without Windows' modules
           "platform", "platform.base", "platform.win_clipboard", "device", "touch", "adb_server",
           # Bot's parts (farmbot/botparts)
           *[f"botparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "botparts").glob("*.py")) if p.stem != "__init__"],
+          # the battle's parts (farmbot/attackparts)
+          *[f"attackparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "attackparts").glob("*.py")) if p.stem != "__init__"],
+          # the builder base round's parts (farmbot/builderparts)
+          *[f"builderparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "builderparts").glob("*.py")) if p.stem != "__init__"],
+          # the village chores' parts (farmbot/villageparts)
+          *[f"villageparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "villageparts").glob("*.py")) if p.stem != "__init__"],
+          # the Clan Games' parts (farmbot/clangamesparts)
+          *[f"clangamesparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "clangamesparts").glob("*.py")) if p.stem != "__init__"],
+          # the settings' parts (farmbot/configparts)
+          *[f"configparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "configparts").glob("*.py")) if p.stem != "__init__"],
+          # the Build list's parts (farmbot/buildlistparts)
+          *[f"buildlistparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "buildlistparts").glob("*.py")) if p.stem != "__init__"],
+          # the upgrades' parts (farmbot/upgradeparts)
+          *[f"upgradeparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "upgradeparts").glob("*.py")) if p.stem != "__init__"],
+          # Learn from my battles' parts (farmbot/tunerparts)
+          *[f"tunerparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "tunerparts").glob("*.py")) if p.stem != "__init__"],
+          # the game's screen parts (farmbot/gameparts)
+          *[f"gameparts.{p.stem}" for p in sorted((ROOT / "farmbot" / "gameparts").glob("*.py")) if p.stem != "__init__"],
           *[f"tasks.{p.stem}" for p in sorted((ROOT / "farmbot" / "tasks").glob("*.py")) if p.stem != "__init__"]]
 
 PROBE = r"""

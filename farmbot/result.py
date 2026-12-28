@@ -182,6 +182,10 @@ def overall_damage(screen: np.ndarray, font: text.Font, ui_scale: float = 0.0, i
     ``inset``: a camera hole's HUD inset (see farmbot.hud), the box that much further left."""
     s, w, h = _hud_corner(screen, ui_scale, inset)
     dx, dy, bw, bh = OVERALL_BOX
+    if most == 200 and ui_scale:
+        # On the Builder phone HUD the top strokes of 6 and 8 sit just
+        # above the standard crop. Preserve the bottom edge and star scale.
+        dy, bh = dy + 5, bh + 5
     region = Rect(w - round(dx * s), h - round(dy * s), round(bw * s), round(bh * s))
     if not _overall_label(screen, ui_scale, inset):
         return None  # no "Overall Damage" over it: not a battle's damage
@@ -253,7 +257,10 @@ def battle_stars(screen: np.ndarray, ui_scale: float = 0.0, inset: int = 0) -> l
     s, w, h = _hud_corner(screen, ui_scale, inset)
     dx, dy, bw, bh = BATTLE_STARS_BOX
     x0, y0 = max(w - round(dx * s), 0), max(h - round(dy * s), 0)
-    hsv = cv2.cvtColor(screen[y0:y0 + round(bh * s), x0:x0 + round(bw * s)], cv2.COLOR_BGR2HSV)
+    patch = screen[y0:y0 + round(bh * s), x0:x0 + round(bw * s)]
+    if not patch.size:
+        return None
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     count, labels, stats, _ = cv2.connectedComponentsWithStats((hsv[..., 2] > BATTLE_STAR_LIT).astype(np.uint8))
     low, high = BATTLE_STAR_SIZE[0] * s, BATTLE_STAR_SIZE[1] * s
     found = []

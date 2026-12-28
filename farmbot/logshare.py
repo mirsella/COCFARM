@@ -32,7 +32,7 @@ import platform
 import re
 import socket
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -61,7 +61,7 @@ USER = "<user>"
 INSTANCE = "<instance>"
 SECRET = "(set)"
 
-_RULES: list[tuple[re.Pattern, str]] = [
+_RULES: list[tuple[re.Pattern, str | Callable[[re.Match], str]]] = [
     # Web addresses: the site is kept, what follows it (webhook ids, tokens, ...) isn't.
     # (GitHub's are kept whole: the update check's, nothing personal.)
     (re.compile(r"\b(https?://)([^/\s:@]+@)?(?!(?:[\w-]+\.)*github(?:usercontent)?\.com\b)([^/\s?#'\"<>]+)"
@@ -78,6 +78,8 @@ _RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"(?<![\w&])#(?=[0289]*[PYLQGRJCUV])[0289PYLQGRJCUV]{3,12}\b"), "#<tag>"),
     # What the log says it read as a player name.
     (re.compile(r"(Player name read as )('[^']*'|\"[^\"]*\"|\S+)"), r"\1" + PLAYER),
+    # (How a name was told, and the profiles it was near: every name there is in double quotes.)
+    (re.compile(r'(?m)(?<=Account name read as ).*$'), lambda m: re.sub(r'"[^"]*"', PLAYER, m.group(0))),
     (re.compile(r"(Account name looks a little like )(.+?)( \(\d)"), r"\1" + PLAYER + r"\3"),
     (re.compile(r"(another profile has that name: keeping )(.+)$", re.M), r"\1" + PLAYER),
 ]
@@ -108,6 +110,9 @@ _SAYS_NAMES = [re.compile(p) for p in (
     r"Player name read as '(?P<a>[^']*)'$",
     r'Player name read as "(?P<a>[^"]*)"$',
     r"Player name read as (?P<a>.+?), but another profile has that name: keeping (?P<b>.+)$",
+    r'Account name read as "(?P<a>[^"]+)" \(picture',
+    r"Profile (?P<a>.+?): its name shows a little differently",
+    r"Profile (?P<a>.+?) is the one in use; these look like copies",
     r"Account name looks a little like (?P<a>.+?) \(\d",
     r"is already playing (?:the account )?(?P<a>.+?)(?:: closing|, )",
 )]
@@ -119,6 +124,9 @@ _SAYS_TITLES = [re.compile(p) for p in (
     r"Starting BlueStacks \((?P<a>.+)\)$",
     r"Connected to (?P<a>.+?) at \S+$",
 )]
+# Each of those says one of these: looked for first, as weeks of logs are a million lines, nearly all with none.
+_SAYING = ("rofile ", "Player name ", "Account name ", "already playing ", " instance", "didn't delete ",
+           "Starting BlueStacks ", "Connected to ")
 
 
 def names_in_log(lines: Iterable[str]) -> tuple[set[str], set[str]]:
@@ -126,6 +134,8 @@ def names_in_log(lines: Iterable[str]) -> tuple[set[str], set[str]]:
     names: set[str] = set()
     titles: set[str] = set()
     for line in lines:
+        if not any(word in line for word in _SAYING):
+            continue
         m = _RECORD.match(line)
         message = _DIAGNOSTICS.sub("", m.group(6)) if m else line
         for patterns, found in ((_SAYS_NAMES, names), (_SAYS_TITLES, titles)):
@@ -340,6 +350,8 @@ def problems_section(lines: Iterable[str]) -> list[str]:
     kinds: dict[tuple[str, str], dict] = {}
     days: set[str] = set()
     for line in lines:
+        if line[5:10] in days and not ("ERROR" in line or "WARNING" in line or "CRITICAL" in line):
+            continue  # (most lines: nothing to tell)
         m = _RECORD.match(line)
         if not m:
             continue

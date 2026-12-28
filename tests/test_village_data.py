@@ -293,6 +293,34 @@ def test_the_bot_knows_the_kept_export_without_reading_again(tmp_path, monkeypat
     assert "research" in bot.locked()
 
 
+def test_phone_does_not_use_another_players_export_from_today(tmp_path, monkeypatch):
+    from farmbot import screens
+    from farmbot.mobile.session import Session, protect
+
+    bot, cfg = _bot(tmp_path, _export(th=15).replace("#TEST", "#2PP"))
+    cfg.home, cfg.profiles.active = tmp_path, "shared"
+    cfg.storage.gold, cfg.storage.read_on = 20_000_000, "2026-11-05"
+    cfg.upgrade.enabled = True
+    protect(cfg)
+    mobile = bot.game.mobile = Session(bot)
+    monkeypatch.setattr(screens, "identify", lambda *_: screens.Screen.HOME)
+    exports = iter([None, _export(th=10).replace("#TEST", "#2QQ")])
+    monkeypatch.setattr(export, "copy_village", lambda *_: next(exports))
+    bot.know_village()
+    mobile.sync()
+    assert bot.village is None and not mobile.key and not mobile.can_pay("buildings")
+    assert not cfg.storage.gold and not cfg.storage.read_on
+    bot.know_village()
+    mobile.sync()
+    assert bot.village.tag == "#2QQ" and mobile.can_pay("buildings")
+    bot._bonus_villages.add("builder")
+    bot._bonus_progress["home"] = (None, 3)
+    bot._builders_left = 2
+    bot._take_up(RuntimeError("player switched accounts"))
+    assert not bot._bonus_villages and not bot._bonus_progress and bot._builders_left is None
+    assert not mobile.key and not mobile.can_pay("buildings")
+
+
 def test_builder_base_mode_farms_home_before_town_hall_4(tmp_path):
     bot, cfg = _bot(tmp_path, _export(th=2))
     bot.know_village()
@@ -596,9 +624,9 @@ def _resting_bot(tmp_path, village, full=("gold", "elixir")):
     bot.notifier.send = lambda title, *a, **k: sent.append(title)
     bot.full_storages = lambda village="home", loot=None: set(full)
 
-    def round_(idle=True, walls=0):
+    def round_(idle=True, walls=0, **kw):
         bot._upgrade_idle, bot._round_walls = idle, walls
-        return bot._rest_for_town_hall(None)
+        return bot._rest_for_town_hall(None, **kw)
 
     return bot, cfg, round_, rests, sent, clock
 
@@ -631,6 +659,13 @@ def test_no_rest_while_loot_still_has_somewhere_to_go(tmp_path):
     assert not rests and not bot.game.closed
     bot, cfg, round_, rests, sent, clock = _resting_bot(tmp_path / "b", _upgrading(), full=("gold",))
     assert [round_() for _ in range(4)] == [False] * 4 and not rests  # elixir still has room
+
+
+def test_no_rest_while_there_are_dark_elixir_runs_to_make(tmp_path):
+    # (Only gold and elixir are full: dark elixir still has somewhere to go.)
+    bot, cfg, round_, rests, sent, clock = _resting_bot(tmp_path, _upgrading())
+    assert [round_(dark_run=True) for _ in range(5)] == [False] * 5 and not rests and not bot.game.closed
+    assert [round_(), round_(), round_()] == [False, False, True]  # none to make any more: counted from then on
 
 
 def test_no_rest_when_the_town_hall_isnt_upgrading_but_the_data_is_read_again(tmp_path):

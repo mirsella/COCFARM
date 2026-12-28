@@ -120,6 +120,19 @@ class ClanCastleTests(unittest.TestCase):
             with self.subTest(emblem=emblem):
                 check_banner_ignores_emblem_and_dashed_slot(emblem)
 
+    def test_no_castle_past_the_spells(self):
+        # 24 Dec: an empty slot over blue scenery, right of the last spell, read as Castle troops in 10 of 616
+        # battles: tapped 12 times or more each, about 30 s, and the game never took it.
+        cfg, screen = bar()
+        screen[10:120, 240:334] = screen[10:120, 130:224]  # (no Siege Machine: Castle troops in its place)
+        screen[10:120, 460:554] = screen[10:120, 130:224]  # the empty slot, as solid as a card
+        assert [c.kind for c in armybar.find_cards(screen, cfg.bar)] == ["troop", "castle", "castle", "single", "castle"]
+        purple = cv2.cvtColor(np.uint8([[[135, 230, 235]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        screen[10:120, 350:444] = purple
+        screen[96:103, 360:368] = 255
+        screen[12:25, 350 + 64:350 + 82] = 255  # a spell's card, with its count
+        assert [c.kind for c in armybar.find_cards(screen, cfg.bar)] == ["troop", "castle", "castle", "spell"]
+
     def test_siege_switch_and_abilities(self):
         check_siege_switch_does_not_disable_banner()
 

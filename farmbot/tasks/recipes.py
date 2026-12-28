@@ -27,11 +27,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import cv2
 import numpy as np
 
 from farmbot.geometry import Rect
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from farmbot.game import Game
 
 log = logging.getLogger(__name__)
@@ -76,6 +79,16 @@ GLYPH_OVERLAP = 2  # px at FONT_CARD: glyphs' rims overlap this much
 GLYPH_SLACK = 1  # px at FONT_CARD: how far off its place the next glyph may be
 COUNT_DIGITS = 3
 SAME_SLOT = 2.5  # name heights: header numbers this close (their middles) are one total
+CARD_PITCH = 61 / 56  # cards: from one's left to the next's, in card sizes
+PITCH_SLACK = 0.1  # ...give or take this
+X_AT = (0.035, 0.07)  # card sizes: a card's "x" is this far right of and below its top left
+X_NEAR = 0.08  # card sizes: an "x" this near there is that card's
+ACTIVATE = 0.1  # card heights: this many green pixel rows in a card's bottom half are its Activate button (~0.18)
+ACTIVATE_WORD = "activate"  # (its words: never a name)
+ACTIVATE_SHARE = 0.8  # ...each green this much of the way across (a unit's green art: under 0.65)
+SUPER_FOLDER = "army/activate"  # super troops not active, as a recipe shows them: <slug>.png, the art above the button
+SUPER_ART = (0.26, 0.58, 0.28, 0.78)  # of a card (as army.ART): the art above the Activate button
+TOTALS = ("troop", "spell", "siege", "castle")  # the header's totals, left to right
 HEADER_NAME = 18  # px: the header made this many times its name's height before its digits are read (~1.5 times)
 
 
@@ -158,10 +171,11 @@ def _tap(game: Game, rect: Rect) -> None:
     game.screen = None
 
 
-def use_recipe(game: Game, name: str) -> bool | None:
+def use_recipe(game: Game, name: str, using: Callable[[list], None] | None = None) -> bool | None:
     """Make the saved recipe ``name`` the army (Battle, Edit Army, Saved
-    Recipes, its Use), the army window closed again after. True once Use
-    was pressed; False if no recipe of that name shows (none is used);
+    Recipes, its Use), the army window closed again after. ``using``: called
+    with My Army as it is, right before Use replaces it (not if it can't be
+    read: the recipe is used all the same). True once Use was pressed; False if no recipe of that name shows (none is used);
     None if it couldn't be done (the window didn't open, no OCR)."""
     from farmbot.tasks import clan
 
@@ -169,6 +183,7 @@ def use_recipe(game: Game, name: str) -> bool | None:
     if band is None:
         return None
     try:
+        old = _army_now(game) if using is not None else None
         if not _open_tab(game):
             return None
         last = None
@@ -178,6 +193,8 @@ def use_recipe(game: Game, name: str) -> bool | None:
             edit = _edit_for(lines, spot) if spot is not None else None
             use = _green_above(game.screen, edit, spot) if edit is not None else None
             if use is not None:
+                if old:
+                    using(old)
                 _tap(game, use)
                 game.wait(USE_WAIT)
                 log.info("Army: the saved recipe \"%s\" is the army now", name)
@@ -192,6 +209,19 @@ def use_recipe(game: Game, name: str) -> bool | None:
         return False
     finally:
         clan._close_army(game)
+
+
+def _army_now(game: Game) -> list | None:
+    """My Army, the army window just opened on it; None if it can't be read
+    (without its heroes if only they can't)."""
+    from farmbot.tasks import army as A
+
+    for heroes in (True, False):
+        try:
+            return A.read_army(game, heroes=heroes)[0]
+        except (A.ArmyReadError, cv2.error, ArithmeticError, LookupError, ValueError) as exc:  # (not the game's own)
+            log.info("Army recipe: the army there is now can't be read%s (%s)", " with its heroes" if heroes else "", exc)
+    return None
 
 
 def _open_tab(game: Game) -> bool:
@@ -238,9 +268,9 @@ def _is_total(text: str) -> bool:
     return "/" in str(text)
 
 
-def _green_rows(screen: np.ndarray, x0: int, x1: int, y0: int, y1: int):
+def _green_rows(screen: np.ndarray, x0: int, x1: int, y0: int, y1: int, share: float = GREEN_SHARE):
     """Which pixel rows from ``y0`` to ``y1`` are the buttons' green across
-    ``x0``..``x1``."""
+    ``x0``..``x1`` (``share`` of each row at least)."""
     import cv2
 
     column = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
@@ -248,7 +278,7 @@ def _green_rows(screen: np.ndarray, x0: int, x1: int, y0: int, y1: int):
         return []
     hue, sat, val = column[..., 0], column[..., 1], column[..., 2]
     green = (hue >= GREEN_HUE[0]) & (hue <= GREEN_HUE[1]) & (sat >= GREEN_SATURATION) & (val >= GREEN_VALUE)
-    return list(green.mean(axis=1) >= GREEN_SHARE)
+    return list(green.mean(axis=1) >= share)
 
 
 def _share_bottom(screen: np.ndarray, edit: Rect) -> int | None:
@@ -340,11 +370,14 @@ def _header_glyphs(screen: np.ndarray, vision, region: Rect, unit: int) -> list[
     return [(x0 + (r.x + r.w / 2) / zoom, t) for r, t in A._glyph_labels(big, vision, Rect(0, 0, big.shape[1], big.shape[0]))]
 
 
-def _totals(lines: list[tuple[Rect, str]], screen: np.ndarray, vision, name: Rect, edit: Rect) -> dict[str, list[int]]:
-    """The header's used numbers, as read (the OCR's, each total's digits'):
-    "troop", "spell", "siege" -> the n of each reading of its "n/m". The
-    totals stand left to right (troops, spells, siege machines when the
-    Workshop is built, the Clan Castle's)."""
+def _totals(lines: list[tuple[Rect, str]], screen: np.ndarray, vision, name: Rect,
+            edit: Rect) -> tuple[dict[str, int] | None, str]:
+    """The header's used numbers: ({"troop", "spell", "siege" -> the n of
+    its "n/m"}, ""), each read by the OCR and from its digits; (None, why)
+    if they can't be read for sure: a total's readings that disagree, or
+    not four totals (troops, spells, siege machines, the Clan Castle's, left
+    to right). Three are taken for an account with no Workshop (no siege
+    machines): "siege" is left out, for the caller to check."""
     region = Rect(name.x + name.w, name.y - name.h, edit.x - name.x - name.w, 3 * name.h)
     found: list[tuple[float, int]] = []  # (middle, n): the OCR's
     for r, t in lines:
@@ -356,7 +389,7 @@ def _totals(lines: list[tuple[Rect, str]], screen: np.ndarray, vision, name: Rec
                 found.append((r.x + r.w * (m.start() + m.end()) / 2 / max(len(text), 1), int(m.group(1))))
     glyphs = sorted((middle, t.split("/")[0]) for middle, t in _header_glyphs(screen, vision, region, name.h))
     slots: list[list[tuple[float, int]]] = []
-    if len(glyphs) in (3, 4):  # (each total's digits found: the OCR's readings go to the nearest)
+    if len(glyphs) == len(TOTALS):  # (each total's digits found: the OCR's readings go to the nearest)
         slots = [[(middle, int(n))] if n.isdigit() else [(middle, -1)] for middle, n in glyphs]
         for middle, n in found:
             near = min(slots, key=lambda slot: abs(slot[0][0] - middle))
@@ -368,8 +401,19 @@ def _totals(lines: list[tuple[Rect, str]], screen: np.ndarray, vision, name: Rec
                 slots[-1].append((middle, n))
             else:
                 slots.append([(middle, n)])
-    roles = {4: ("troop", "spell", "siege", "castle"), 3: ("troop", "spell", "castle")}.get(len(slots), ())
-    return {role: [n for _, n in slot if n >= 0] for role, slot in zip(roles, slots) if role != "castle"}
+    roles = {4: TOTALS, 3: ("troop", "spell", "castle")}.get(len(slots))
+    if roles is None:
+        return None, f"{len(slots)} of its header's {len(TOTALS)} totals read"
+    out = {}
+    for role, slot in zip(roles, slots):
+        if role == "castle":
+            continue
+        read = sorted({n for _, n in slot if n >= 0})
+        if len(read) != 1:
+            why = "can't be read" if not read else "reads " + " or ".join(map(str, read))
+            return None, f"its header's {role} total {why}"
+        out[role] = read[0]
+    return out, ""
 
 
 @lru_cache(maxsize=4)
@@ -388,6 +432,123 @@ def _glyphs(root: str) -> tuple[tuple[str, np.ndarray], ...]:
     if not any(text == "x" for text, _ in out):
         raise FileNotFoundError(f"no glyphs in {Path(root) / COUNT_FONT}")
     return tuple(out)
+
+
+def _root(vision) -> str:
+    """The pictures' folder (the vision's library's, or the shipped one)."""
+    from farmbot.tasks import army as A
+
+    return str(getattr(getattr(vision, "library", None), "root", None) or A._default_root())
+
+
+def _x_peaks(screen: np.ndarray, band: Rect, vision) -> list[tuple[int, int]]:
+    """The cards' "x"s in ``band`` (their top left corners' "xN"), left to
+    right: each one's top left, those on the best one's row matched at least
+    X_LIKENESS, each the next card's (CARD_PITCH on from the last, give or
+    take PITCH_SLACK: an "x" a card's art looks like is nearer)."""
+    import cv2
+
+    try:
+        x_glyph = next(g for t, g in _glyphs(_root(vision)) if t == "x")
+    except FileNotFoundError:
+        return []
+    area = cv2.cvtColor(screen[band.y:band.y + band.h, band.x:band.x + band.w], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    if area.shape[0] < x_glyph.shape[0] or area.shape[1] < x_glyph.shape[1] or float(area.std()) < 1.0:
+        return []
+    scores = cv2.matchTemplate(area, x_glyph, cv2.TM_CCOEFF_NORMED)
+    h, w = x_glyph.shape
+    peaks = []
+    while True:
+        _, score, _, (x, y) = cv2.minMaxLoc(scores)
+        if score < X_LIKENESS:
+            break
+        peaks.append((x, y))
+        scores[max(y - h, 0):y + h, max(x - w, 0):x + w] = -1
+    if not peaks:
+        return []
+    top = peaks[0][1]  # (the best one's row: the cards' top row)
+    row = sorted((band.x + x, band.y + y) for x, y in peaks if abs(y - top) <= GLYPH_SLACK + 1)
+    low, high = (CARD_PITCH - PITCH_SLACK) * FONT_CARD, (CARD_PITCH + PITCH_SLACK) * FONT_CARD
+    chain = [row[0]]
+    for x, y in row[1:]:
+        if low <= x - chain[-1][0] <= high:
+            chain.append((x, y))
+    return chain
+
+
+def _cards(screen: np.ndarray, band: Rect, vision) -> list[tuple[Rect, int, bool]] | None:
+    """The cards in a recipe's row ``band`` (see army._cards_in); a
+    super troop's that isn't active is faded into the row's brown, so where
+    those don't find a card for each "xN" (see _x_peaks), the cards are
+    where the "x"s are. None if the cards can't be told for sure."""
+    from farmbot.tasks import army as A
+
+    cards = A._cards_in(screen, band)
+    peaks = _x_peaks(screen, band, vision)
+    if len(cards) == len(peaks) and all(abs(x - c.x - c.w * X_AT[0]) <= c.w * X_NEAR and abs(y - c.y - c.h * X_AT[1]) <= c.h * X_NEAR
+                                         for (c, _, _), (x, y) in zip(cards, peaks)):
+        return cards
+    if not peaks:
+        return None if cards else []
+    size = FONT_CARD  # (the glyphs' own size: they matched unscaled)
+    out = [(Rect(x - round(size * X_AT[0]), y - round(size * X_AT[1]), size, size), size, False) for x, y in peaks]
+    last = out[-1][0]
+    rest = A._cards_in(screen, Rect(last.x + last.w + 1, band.y, band.x + band.w - last.x - last.w - 1, band.h))
+    if rest:
+        return None  # (a card past the "x"s found: one wasn't)
+    return out
+
+
+def _activate(screen: np.ndarray, card: Rect) -> bool:
+    """Whether the card's bottom half has a green button (a super troop's
+    Activate: it isn't active): ACTIVATE of its height green almost all the
+    way across (a unit's green art isn't)."""
+    half = card.y + card.h // 2
+    rows = _green_rows(screen, card.x + card.w // 6, card.x + card.w * 5 // 6, half, card.y + card.h, ACTIVATE_SHARE)
+    return bool(sum(rows) >= ACTIVATE * card.h)
+
+
+@lru_cache(maxsize=4)
+def _super_pictures(root: str) -> tuple[tuple[int, np.ndarray], ...]:
+    """(id, picture) for each super troop's picture (SUPER_FOLDER: its art
+    above its Activate, at army.CARD)."""
+    import cv2
+
+    from farmbot import imagefile
+    from farmbot.tasks import army as A
+
+    ids = A.picture_ids()
+    out = []
+    for path in sorted((Path(root) / SUPER_FOLDER).glob("*.png")):
+        unit = ids.get(path.stem.split("@")[0])
+        image = imagefile.read(str(path), cv2.IMREAD_COLOR)
+        if unit is None or image is None:
+            log.warning("Super troop pictures: %s names no unit", path.name)
+            continue
+        out.append((unit, image))
+    return tuple(out)
+
+
+def _super(screen: np.ndarray, card: Rect, vision) -> int | None:
+    """The super troop on a card with an Activate (see _activate): the one
+    whose picture the art above the button is most like, at least
+    army.CARD_LIKENESS; None if none is."""
+    import cv2
+
+    from farmbot.tasks import army as A
+
+    top, bottom, left, right = SUPER_ART
+    big = cv2.resize(screen[card.y:card.y + card.h, card.x:card.x + card.w], (A.CARD, A.CARD), interpolation=cv2.INTER_AREA)
+    area = big[max(int(A.CARD * top) - A.SLACK, 0):int(A.CARD * bottom) + A.SLACK,
+               max(int(A.CARD * left) - A.SLACK, 0):int(A.CARD * right) + A.SLACK]
+    best, score = None, A.CARD_LIKENESS
+    for unit, image in _super_pictures(_root(vision)):
+        if image.shape[0] > area.shape[0] or image.shape[1] > area.shape[1]:
+            continue
+        likeness = float(cv2.matchTemplate(area, image, cv2.TM_CCOEFF_NORMED).max())
+        if likeness > score:
+            best, score = unit, likeness
+    return best
 
 
 def _match(area: np.ndarray, glyph: np.ndarray) -> tuple[float, tuple[int, int]]:
@@ -409,9 +570,8 @@ def _count(screen: np.ndarray, card: Rect, vision) -> int | None:
 
     from farmbot.tasks import army as A
 
-    root = getattr(getattr(vision, "library", None), "root", None) or A._default_root()
     try:
-        glyphs = _glyphs(str(root))
+        glyphs = _glyphs(_root(vision))
     except FileNotFoundError:
         return A._count(screen, card, [], vision)  # (the digit font's way, at My Army's size)
     scale = card.w / FONT_CARD
@@ -498,9 +658,15 @@ def read_panel(screen: np.ndarray, lines: list[tuple[Rect, str]], panel: Rect, p
     top = rect.y + rect.h + rect.h // 2
     entries: list[dict] = []
     seen = set()
-    for n, (card, shown, cut) in enumerate(A._cards_in(screen, Rect(panel.x, top, right - panel.x, edit.y + edit.h // 2 - top)), 1):
-        art, visible = A._shown_art(screen, card, shown)
-        unit = A._best(art, pictures, ("troop", "spell", "siege"), visible)
+    cards = _cards(screen, Rect(panel.x, top, right - panel.x, edit.y + edit.h // 2 - top), vision)
+    if cards is None:
+        return _unread(name, "its cards can't be told apart")
+    for n, (card, shown, cut) in enumerate(cards, 1):
+        if _activate(screen, card):
+            unit = _super(screen, card, vision)  # (a super troop, not active)
+        else:
+            art, visible = A._shown_art(screen, card, shown)
+            unit = A._best(art, pictures, ("troop", "spell", "siege"), visible)
         if unit is None:
             return _unread(name, f"a card the bot has no picture for (the {A._ordinal(n)})")
         if unit in seen:
@@ -510,18 +676,21 @@ def read_panel(screen: np.ndarray, lines: list[tuple[Rect, str]], panel: Rect, p
         if count is None:
             return _unread(name, f"the count on a card can't be read (the {A._ordinal(n)}, {A._name(unit)})")
         entries.append({"id": unit, "count": count})
-    totals = _totals(lines, screen, vision, rect, edit)
-    if "troop" not in totals:
-        return _unread(name, "its totals can't be read")
+    totals, why = _totals(lines, screen, vision, rect, edit)
+    if totals is None:
+        return _unread(name, why)
+    if "siege" not in totals:  # (no Workshop, or one of the four missed: then its cards don't fit the other three)
+        if not entries or any(army.kind_of(e["id"]) == "siege" for e in entries):
+            return _unread(name, f"{len(totals) + 1} of its header's {len(TOTALS)} totals read")
+        totals["siege"] = 0
     for kind in ("troop", "spell", "siege"):
         mine_ = [e for e in entries if army.kind_of(e["id"]) == kind]
         sizes = [army.housing(e["id"]) for e in mine_]
         if any(size is None for size in sizes):
             continue  # (a unit whose space isn't known: this total can't be checked)
         total = sum(size * e["count"] for size, e in zip(sizes, mine_))
-        read = totals.get(kind, [0])
-        if total not in read:
-            return _unread(name, f"its {kind}s read {total} used, its header says {'/'.join(map(str, sorted(set(read))))}")
+        if total != totals[kind]:
+            return _unread(name, f"its {kind}s read {total} used, its header says {totals[kind]}")
     hero_top = edit.y + edit.h // 2
     heroes, icon = _heroes(screen, Rect(panel.x, hero_top, right - panel.x, panel.y + panel.h - hero_top), pictures,
                            rect.h)
@@ -533,13 +702,42 @@ def read_panel(screen: np.ndarray, lines: list[tuple[Rect, str]], panel: Rect, p
     return name, entries, False
 
 
+def _names(lines: list[tuple[Rect, str]], known: list[Rect] = ()) -> list[tuple[Rect, str]]:
+    """The recipes' names on screen, whole panels or not, top to bottom:
+    the leftmost line of each row with a total ("340/352") right of it,
+    and every line in their column (where the ``known`` names stand too):
+    the OCR can miss a name's totals. Under the window's tabs; a total
+    isn't one, nor a line without a letter (a card's count)."""
+    tab = _tab(lines)
+    below = tab.y + tab.h if tab is not None else 0
+    totals = [r for r, t in lines if _is_total(t)]
+    candidates = [(r, t) for r, t in lines if not _is_total(t) and re.search(r"[a-z]", plain(t)) and plain(t) not in (EDIT, ACTIVATE_WORD)
+                  and r.y >= below]
+    anchors = [r for r, _ in candidates
+               if any(abs((r.y + r.h / 2) - (o.y + o.h / 2)) <= max(r.h, o.h) / 2 and o.x > r.x + r.w for o in totals)]
+    anchors = sorted(anchors + list(known), key=lambda r: (r.y, r.x))
+    rows: list[Rect] = []
+    for r in anchors:
+        if not rows or abs(r.y - rows[-1].y) > r.h:
+            rows.append(r)  # (the row's leftmost is its name)
+    found = [(r, t) for r, t in candidates if r in rows
+             or any(abs(r.x - a.x) <= a.h and abs(r.y - a.y) > a.h for a in rows)]
+    out: list[tuple[Rect, str]] = []
+    for r, t in sorted(found, key=lambda f: (f[0].y, f[0].x)):
+        if not out or abs(r.y - out[-1][0].y) > r.h:
+            out.append((r, t))
+    return out
+
+
 def read_recipes(game: Game) -> list[tuple[str, list | None, bool]] | None:
     """Every saved recipe (Battle, Edit Army, Saved Recipes), in the game's
     order: (its name, its army, unreadable) as read_panel reads it, the
-    list scrolled down until a scroll shows no new name. A recipe read
-    unreadable is read again if it shows again. None if the window or the
-    tab didn't open, or the list didn't end. The army window is closed
-    after."""
+    list scrolled down until a scroll moves nothing or two in a row show no
+    new name (see _names). A recipe read unreadable is read again if it
+    shows again; one whose name showed but whose panel never showed whole
+    is (its name, None, True). None if the
+    window or the tab didn't open, the list didn't end, or names showed
+    but no panel ever did. The army window is closed after."""
     from farmbot.tasks import army as A
     from farmbot.tasks import clan
 
@@ -551,18 +749,34 @@ def read_recipes(game: Game) -> list[tuple[str, list | None, bool]] | None:
         pictures = A._library_pictures(game)
         vision = getattr(game, "vision", None)
         out: dict[str, tuple[str, list | None, bool]] = {}
+        tried: set[str] = set()  # (the recipes whose panel showed whole)
+        last, quiet = None, False
         for _ in range(LIST_SCROLLS + 1):
             lines = _read(game)
             new = False
-            for panel in panels(lines, game.screen):
-                found = _panel_name(lines, panel)
-                key = _alike(found[1]) if found else None
-                if key is None or (key in out and not out[key][2]):
-                    continue
-                new = new or key not in out
+            whole = [(panel, found) for panel in panels(lines, game.screen)
+                     if (found := _panel_name(lines, panel)) is not None and _alike(found[1])]
+            shown = [(r.y, _alike(t), t) for r, t in _names(lines, [found[0] for _, found in whole])]
+            shown += [(found[0].y, _alike(found[1]), found[1]) for _, found in whole]
+            for _, key, text in sorted(shown):
+                if key and key not in out:
+                    out[key] = (text, None, True)  # (until its panel shows whole)
+                    new = True
+            for panel, found in whole:
+                key = _alike(found[1])
+                if not out[key][2]:
+                    continue  # (read already)
+                tried.add(key)
                 out[key] = read_panel(game.screen, lines, panel, pictures, vision)
-            if not new:
+            seen = [plain(t) for _, t in lines]
+            if not new and (seen == last or quiet):  # (the list didn't move, or two scrolls showed nothing new)
+                if out and not tried:
+                    log.warning("Saved recipes: names show but no recipe shows whole: not read")
+                    return None
+                for key in out.keys() - tried:
+                    _unread(out[key][0], "it never showed whole")
                 return list(out.values())
+            quiet, last = not new, seen
             _scroll(game, lines)
         log.warning("Saved recipes: the list didn't end after %d scrolls: not read", LIST_SCROLLS)
         return None

@@ -1,6 +1,6 @@
 """Optional: a local AI model, run by Ollama.
 
-It explains what went wrong (Advanced → Bug report → Explain: the log,
+It explains what went wrong (Settings → Help → Explain: the log,
 scrubbed of player names and other personal details first, as for a bug
 report), changes settings from a sentence (``farmbot/aicommand.py``) and
 suggests what to do next between rounds (``farmbot/aiadvice.py``). All go
@@ -14,6 +14,7 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -54,6 +55,10 @@ def _url(base: str, path: str) -> str:
     parsed = urlparse(base)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise AIError("The Ollama address must be an http:// or https:// address")
+    if (parsed.hostname or "").lower() == "localhost":
+        # Windows tries ::1 first, where Ollama doesn't listen: every question waited 2 to 21 s for nothing
+        # (live, 24 Dec), longer than a battle gives a plan or an order.
+        base = base.replace(parsed.netloc, "127.0.0.1" + (f":{parsed.port}" if parsed.port else ""), 1)
     return base + path
 
 
@@ -89,14 +94,22 @@ def models(base: str) -> list[str]:
     return sorted(m.get("name", "") for m in answer.get("models", []) if m.get("name"))
 
 
-def pick_model(base: str, wanted: str) -> str:
-    """The model to use: ``wanted`` if set, else the first Ollama has."""
+# The models that read settings best (tests/compare_sentences.py, right of 28
+# sentences nothing was tuned on, 24 Dec 2026): 25, 24, 19 (but no wrong change), 21 (5 wrong changes).
+BEST_MODELS = ("qwen3-vl:8b", "qwen3.5:4b", "gemma3:4b", "granite4.1:3b")
+
+
+def pick_model(base: str, wanted: str, in_battle: bool = False) -> str:
+    """The model to use: ``wanted`` if set, else the best tested one Ollama
+    has, else its first. ``in_battle``: always its first (how soon the
+    tested ones answer there isn't measured)."""
     if wanted.strip():
         return wanted.strip()
     found = models(base)
     if not found:
-        raise AIError("Ollama has no model yet: download one first, e.g. \"ollama pull gemma3\"")
-    return found[0]
+        raise AIError("Ollama has no model yet: download one first, e.g. \"ollama pull qwen3.5:4b\"")
+    best = [m for b in BEST_MODELS for m in found if m == b or m.startswith(b + "-")]  # ("qwen3.5:4b-q4_K_M")
+    return best[0] if best and not in_battle else found[0]
 
 
 _THINKERS: dict[tuple[str, str], bool] = {}
@@ -113,21 +126,30 @@ def thinks(base: str, model: str) -> bool:
             shown = _call(base, "/api/show", {"model": model}, LIST_TIMEOUT)
             _THINKERS[key] = "thinking" in (shown.get("capabilities") or [])
         except AIError:
-            _THINKERS[key] = False
+            return False  # (not known: asked again next time)
     return _THINKERS[key]
 
 
-def chat(base: str, model: str, messages: list[dict], timeout: float, json_answer: bool = False,
+def chat(base: str, model: str, messages: list[dict], timeout: float, json_answer: bool | dict = False,
          context: int = CONTEXT, temperature: float = 0.1) -> str:
     """The model's answer to ``messages`` (Ollama's /api/chat), its
-    thoughts, if any, left out."""
+    thoughts, if any, left out. ``json_answer``: True for any JSON, or the
+    JSON schema the answer must keep to (it can't say anything else then)."""
     if thinks(base, model):
         messages = [*messages, {"role": "assistant", "content": NO_THOUGHTS}]
     body = {"model": model, "stream": False, "think": False, "keep_alive": KEEP_LOADED,
             "options": {"num_ctx": context, "temperature": temperature}, "messages": messages}
     if json_answer:
-        body["format"] = "json"
-    answer = _call(base, "/api/chat", body, timeout)
+        body["format"] = "json" if json_answer is True else json_answer
+    began = time.monotonic()
+    try:
+        answer = _call(base, "/api/chat", body, timeout)
+    except AIError as exc:
+        left = timeout - (time.monotonic() - began)
+        if "unexpectedly stopped" not in str(exc) or left < timeout / 2:
+            raise
+        log.info("%s: asking once more", exc)  # (Ollama starts the model anew by itself)
+        answer = _call(base, "/api/chat", body, left)
     text = ((answer.get("message") or {}).get("content") or "").strip()
     if "</think>" in text:
         text = text.rsplit("</think>", 1)[1].strip()
@@ -137,12 +159,27 @@ def chat(base: str, model: str, messages: list[dict], timeout: float, json_answe
 
 
 def explain(base: str, model: str, report: str) -> str:
-    """What the model makes of the report (see SYSTEM)."""
-    model = pick_model(base, model)
-    log.info("Asking %s (Ollama) about the log", model)
-    return chat(base, model, [{"role": "system", "content": SYSTEM},
-                              {"role": "user", "content": "What went wrong, and what should I try?\n\n" + report}],
-                ANSWER_TIMEOUT, temperature=0.2)
+    """What went wrong: what COCFARM knows for certain from the report
+    (``farmbot/knownfixes.py``), then what the model makes of it (see
+    SYSTEM). Known problems are told without the model too."""
+    from farmbot import knownfixes
+
+    found = knownfixes.find(report)
+    question = "What went wrong, and what should I try?\n\n" + report
+    if found:
+        question += ("\n\nThe player has already been told this, which is certain:\n" + knownfixes.told(found)
+                     + "\n\nDon't repeat it. Say only what else the log shows went wrong, or that it shows nothing else.")
+    try:
+        model = pick_model(base, model)
+        log.info("Asking %s (Ollama) about the log", model)
+        answer = chat(base, model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}],
+                      ANSWER_TIMEOUT, temperature=0.2)
+    except AIError as exc:
+        if not found:
+            raise
+        log.info("The AI didn't answer (%s): the known problems are told", exc)
+        return knownfixes.told(found)
+    return f"{knownfixes.told(found)}\n\n{answer}" if found else answer
 
 
 def json_object(text: str) -> dict | None:

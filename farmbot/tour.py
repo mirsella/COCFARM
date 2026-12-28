@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl
@@ -15,11 +16,11 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, IconWidget, LineE
 from qfluentwidgets import FluentIcon as FIF
 
 from farmbot import gui_lang, i18n, icons, instances, onboarding
-from farmbot.glyphs import Glyph
-from farmbot.gui import (ACCENT, BAD, DISCORD_BLURPLE, DISCORD_URL, GOOD, LINE, MUTED, ON_ACCENT, TEXT, WARN,
+from farmbot.gui import (ACCENT, BAD, GOOD, LINE, MUTED, ON_ACCENT, TEXT, WARN,
                          BelowTitleBar, WheelScroll, tint)
 
 if TYPE_CHECKING:
+    from farmbot.config import DeviceConfig
     from farmbot.gui import FarmbotWindow
 
 STEPS = ("Language", "Welcome", "Your emulator", "Check the game", "What to farm")
@@ -262,7 +263,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         rail.setFixedWidth(self.RAIL)
         rail.setStyleSheet(f"#rail {{ background: transparent; border-right: 1px solid {LINE}; }}")
         column = QVBoxLayout(rail)
-        column.setContentsMargins(22, 32, 18, 20)  # (Help on Discord level with the Next button)
+        column.setContentsMargins(22, 32, 18, 20)  # (Help level with the Next button)
         column.setSpacing(0)
         brand = QVBoxLayout()
         brand.setContentsMargins(6, 0, 0, 0)
@@ -305,9 +306,8 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
                                        "the window, and farming starts from there.")), MUTED)
         foot.setContentsMargins(6, 0, 0, 0)
         column.addWidget(foot)
-        help_link = TransparentPushButton(Glyph.DISCORD.icon(color=DISCORD_BLURPLE), "Help on Discord")
-        help_link.setToolTip("Get help, report a bug or suggest a new feature")
-        help_link.clicked.connect(self.open_discord)
+        help_link = TransparentPushButton(FIF.HELP, "Check the game")
+        help_link.clicked.connect(lambda: self.go(CHECK))
         column.addSpacing(18)
         column.addWidget(help_link, 0, Qt.AlignHCenter)
         return rail
@@ -344,7 +344,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         column.addSpacing(4)
         column.addLayout(_row(_icon(FIF.INFO, 16),
                               tint(_wrap(CaptionLabel("Words not translated yet show in English. To change it later: "
-                                                      "Advanced → App → Language.")), MUTED), stretch_at=-1))
+                                                      "Settings → App → Language.")), MUTED), stretch_at=-1))
 
     def show_languages(self) -> None:
         for code, tile in self.language_tiles.items():
@@ -395,24 +395,6 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
                      "Clash of Clans installed in it, and signed in to your account.",
                      "A couple of minutes for this tour."):
             inner.addLayout(_row(_icon(FIF.ACCEPT, 14), _wrap(BodyLabel(line)), stretch_at=-1))
-        column.addWidget(card)
-        card, inner = _card(6)
-        inner.setContentsMargins(18, 12, 18, 12)
-        logo = IconWidget(Glyph.DISCORD.icon(color=DISCORD_BLURPLE))
-        logo.setFixedSize(32, 32)
-        words = QVBoxLayout()
-        words.setSpacing(2)
-        words.addWidget(StrongBodyLabel("Join the COCFARM community on Discord"))
-        words.addWidget(tint(_wrap(CaptionLabel("Get help, report a bug or suggest a new feature, and meet other "
-                                                "farmers. Opens in your browser.")), MUTED))
-        join = PrimaryPushButton(Glyph.DISCORD, "Join the Discord")
-        join.clicked.connect(self.open_discord)
-        row = QHBoxLayout()
-        row.setSpacing(14)
-        row.addWidget(logo)
-        row.addLayout(words, 1)
-        row.addWidget(join, 0, Qt.AlignVCenter)
-        inner.addLayout(row)
         column.addWidget(card)
 
     def _emulator(self, column: QVBoxLayout) -> None:
@@ -551,7 +533,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         self.fix_card.hide()
         self.fix_text.hide()
         self.fix_button.hide()
-        column.addWidget(tint(_wrap(CaptionLabel("You can go on without it and check later: Advanced → Emulator.")),
+        column.addWidget(tint(_wrap(CaptionLabel("You can go on without it and check later: Settings → Emulator.")),
                               MUTED))
 
     def _farm(self, column: QVBoxLayout) -> None:
@@ -591,7 +573,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         column.addSpacing(4)
         column.addLayout(_row(_icon(FIF.RINGER, 16),
                               tint(_wrap(CaptionLabel("Want a Discord message when the bot stops or a storage "
-                                                      "fills? Advanced → Alerts.")), MUTED), stretch_at=-1))
+                                                      "fills? Settings → Alerts.")), MUTED), stretch_at=-1))
 
     # ------------------------------------------------------------ moving
     def go(self, index: int) -> None:
@@ -630,6 +612,8 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         """Done (or skipped): never shown again; to the Dashboard, where farming starts."""
         window = self.window_
         self.done_ = True
+        if EMULATOR not in self._visited:  # (skipped before it: Start still needs an emulator that's there)
+            self._use_installed()
         window._autosave()  # (first: a tour marked done whose choices weren't saved is never shown again)
         onboarding.finish(window.config_path)
         window.onboarding_dialog = None
@@ -672,6 +656,17 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         self._set("device.mode", mode)
         self._show_instances()
 
+    def _use_installed(self) -> str:
+        """The emulator to use: the one set, or (the starting settings say
+        BlueStacks) one that is installed instead."""
+        found = self.window_._found
+        mode = self.window_._value("device.mode")
+        if mode not in MODES or (mode != "manual" and not self._mode_picked and not found.get(mode)
+                                 and any(found.values())):
+            mode = next((k for k in MODES if found.get(k)), "bluestacks")
+            self._set("device.mode", mode)
+        return mode
+
     def show_emulators(self) -> None:
         window = self.window_
         found = window._found
@@ -690,15 +685,10 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
             status.setText("✓ On this PC" if mine else "")
             tint(status, GOOD, "font-weight: 600;")
             self.download_buttons[key].setVisible(not mine)  # (installed: nothing to download)
-        mode = window._value("device.mode")
-        if mode not in MODES or (mode != "manual" and not self._mode_picked and not found.get(mode)
-                                 and any(found.values())):
-            # The starting settings say BlueStacks: an emulator that is installed instead.
-            mode = next((k for k in MODES if found.get(k)), "bluestacks")
-            self._set("device.mode", mode)
+        mode = self._use_installed()
         # (Shown as they are: setting what's already set changes nothing.)
         self.mode_picker.setCurrentItem(mode)
-        self._set("device.launch_emulator", True)  # Start opens the emulator (Advanced → Emulator turns it off)
+        self._set("device.launch_emulator", True)  # Start opens the emulator (Settings → Emulator turns it off)
         for box, path in ((self.serial_box, "device.serial"), (self.adb_box, "device.adb_path")):
             if not box.text():
                 box.setText(str(window._value(path) or ""))
@@ -713,7 +703,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
             widget.setVisible(other)
         self._choices = [c for c in (window.hub or window).found if c.mode == mode]
         labels = [f"{c.emulator} · {c.label}" for c in self._choices]
-        current = instances.key_of(window.config.device) if window.config.device.mode == mode else None
+        current = self._device_shown()
         if labels != self._shown_choices:
             self._shown_choices = labels
             self.instance_picker.blockSignals(True)
@@ -721,7 +711,8 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
             self.instance_picker.addItems(labels)
             self.instance_picker.blockSignals(False)
         self.instance_picker.setEnabled(bool(labels))
-        pick = next((i for i, c in enumerate(self._choices) if c.key == current), 0)
+        pick = next((i for i, c in enumerate(self._choices)
+                     if instances.same_instance(c.device(current), current)), 0)
         if labels:
             self.instance_picker.blockSignals(True)
             self.instance_picker.setCurrentIndex(pick)
@@ -731,6 +722,14 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         else:
             self.instance_note.setText(f"None found yet: open {MODES.get(mode, 'it')} once, then Look again "
                                        "(or COCFARM uses its first).")
+
+    def _device_shown(self) -> DeviceConfig:
+        """The emulator instance the settings on show say (saved a moment later)."""
+        value = self.window_._value
+        shown = {key: str(value(f"device.{key}") or "").strip() for key in ("ldplayer_index", "mumu_index")}
+        return replace(self.window_.config.device, mode=value("device.mode"), ldplayer=value("device.ldplayer") or "",
+                       bluestacks_instance=value("device.bluestacks_instance") or "",
+                       **{key: int(text) - 1 if text.isdecimal() else 0 for key, text in shown.items()})  # (from 1)
 
     def _pick_instance(self, index: int) -> None:
         if not 0 <= index < len(self._choices):
@@ -743,10 +742,6 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
             if path.endswith("_index"):
                 value = str(value + 1)  # shown from 1, as the form does
             self._set(path, value)
-
-    def open_discord(self) -> None:
-        """The COCFARM Discord, in the browser: help, bug reports and ideas."""
-        QDesktopServices.openUrl(QUrl(DISCORD_URL))
 
     def download(self, url: str) -> None:
         """The browser downloads the installer (a direct link)."""
@@ -775,7 +770,7 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         self.window_._test_connection()
 
     def show_check(self) -> None:
-        """Mirror the window's own check (Advanced → Emulator), as it goes."""
+        """Mirror the window's own check (Settings → Emulator), as it goes."""
         window = self.window_
         for key, label in (("device", window.device_result), ("installed", window.game_installed),
                            ("signed_in", window.game_logged_in)):
@@ -868,7 +863,8 @@ def lock_window(window: FarmbotWindow, locked: bool) -> None:
         screen = (window.screen() or QGuiApplication.primaryScreen()).availableGeometry()
         size = TOUR_SIZE.boundedTo(screen.size()).expandedTo(window.minimumSize())  # a small screen: all of it
         window.resize(size)
-        window.move(screen.center() - QPoint(size.width() // 2, size.height() // 2))
+        corner = screen.center() - QPoint(size.width() // 2, size.height() // 2)
+        window.move(max(corner.x(), screen.left()), max(corner.y(), screen.top()))  # (too big for it: its top left)
     elif hasattr(window, "_before_tour"):
         geometry, maximised = window.__dict__.pop("_before_tour")
         window.setGeometry(geometry)

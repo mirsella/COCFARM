@@ -202,17 +202,3 @@ def groups(village: Village | None, now: float, idle: bool = False) -> list[Grou
             found.append(Group(title, slots[0], (min(len(rows), total), total) if total else None, rows,
                                slots, parts))
     return found
-
-
-def panel(village: Village | None, now: float) -> list[tuple[str, list[tuple[str, str]]]]:
-    """The Builders panel: (heading, [(upgrade, time left), ...]) for each
-    village's builders and each laboratory with something under way, then
-    B.O.B's progress (a heading with no rows) while it's being worked toward."""
-    from farmbot import bob
-
-    sections = [(g.title + (f" {g.busy[0]}/{g.busy[1]} busy" if g.busy else ""), list(g.rows))
-                for g in groups(village, now)]
-    progress = bob.progress(village)
-    if progress is not None:
-        sections.append((progress.summary(), []))
-    return sections

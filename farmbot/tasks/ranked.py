@@ -20,7 +20,7 @@ from typing import Callable
 
 import logging
 
-from farmbot import screens, starlog
+from farmbot import commander, screens, starlog
 from farmbot.config import Config
 from farmbot.game import Game, T
 from farmbot.tasks import attack, search
@@ -92,12 +92,13 @@ def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], Non
             prepare = None
             continue  # (the menu opened again)
         game.tap(button.x, button.y)
+        commander.warm(cfg, commander.RANKED)
         if not _to_battle(game):
             log.info("Ranked: Find a Match led to no battle (no attacks left, most likely)")
             break
         log.info("Ranked battle %d: attacking for stars", done + 1)
         with screens.battling(game):
-            attack.attack(game, cfg, for_stars=True)
+            attack.attack_for_keeps(game, cfg)
         starlog.record(game, cfg, "ranked")
         done += 1
         if screens.settle(game) is not screens.Screen.HOME:

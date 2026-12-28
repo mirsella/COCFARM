@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     private static final int PAGE_SIZE = 10;
     private LinearLayout setup;
     private LinearLayout runs;
+    private Dashboard dashboard;
     private Button more;
     private Button second;
     private Button first;
@@ -55,16 +56,22 @@ public final class MainActivity extends Activity {
         });
         int side = Ui.dp(this, 20);
 
-        TextView name = Ui.title(this, getString(R.string.app_name), 22);
-        name.setPadding(side, Ui.dp(this, 16), side, Ui.dp(this, 8));
-        Ui.line(page, name, 0);
+        LinearLayout heading = Ui.row(this);
+        heading.setPadding(side, Ui.dp(this, 10), side, Ui.dp(this, 4));
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.drawable.ic_marble);
+        Ui.cell(heading, logo, 36, 36, 0);
+        Ui.cell(heading, Ui.title(this, getString(R.string.app_name), 22), 0, 38, 8);
+        Ui.line(page, heading, 0);
+        dashboard = new Dashboard(this, this::showRuns);
+        Ui.line(page, dashboard.tabs, 0);
 
         LinearLayout content = Ui.stack(this);
         content.setPadding(side, 0, side, side);
         setup = Ui.stack(this);
-        Ui.line(content, setup, 0);
         runs = Ui.stack(this);
         Ui.line(content, runs, 0);
+        Ui.line(content, setup, 0);
         more = Ui.button(this, "Show more", false, v -> {
             wanted += PAGE_SIZE;
             showRuns();
@@ -72,6 +79,7 @@ public final class MainActivity extends Activity {
         more.setMinHeight(Ui.dp(this, 44));
         Ui.line(content, more, 24);
         ScrollView scroll = new ScrollView(this);
+        dashboard.scroll = scroll;
         scroll.addView(content);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -108,8 +116,8 @@ public final class MainActivity extends Activity {
         boolean overlay = Settings.canDrawOverlays(this);
         setup.removeAllViews();
         if (!overlay || rootMissing) {
-            Ui.line(setup, Ui.title(this, "Before the first run", 18), 16);
-            if (rootMissing) Ui.line(setup, Ui.text(this, "Give COCFARM root access in KernelSU.", 15, Ui.TEXT), 12);
+            Ui.line(setup, Ui.title(this, "Before playing", 18), 24);
+            if (rootMissing) Ui.line(setup, Ui.text(this, "Grant TwinHalls root access in your root manager.", 15, Ui.TEXT), 12);
             if (!overlay) {
                 LinearLayout row = Ui.row(this);
                 row.addView(Ui.text(this, "Let its controls show over the game.", 15, Ui.TEXT),
@@ -129,19 +137,22 @@ public final class MainActivity extends Activity {
     private void showRuns() {
         runs.removeAllViews();
         File[] files = Runs.newestFirst(this);
+        boolean history = dashboard.show(runs, files);
+        setup.setVisibility(files.length == 0 || dashboard.page == 0 ? View.VISIBLE : View.GONE);
         boolean endedFull = false;
         String day = "";
-        for (int n = 0; n < Math.min(files.length, wanted); n++) {
+        for (int n = 0; n < Math.min(files.length, history ? wanted : 1); n++) {
             JSONObject run = Runs.read(files[n]);
             if (run == null) continue;
             if (n == 0) endedFull = run.optBoolean("full");
+            if (!history) break;
             String on = day(run.optLong("start"));
             if (!on.equals(day)) Ui.line(runs, Ui.title(this, on, 20), day.isEmpty() ? 16 : 32);
             Ui.line(runs, run(run, n == 0 && RemoteService.playing), on.equals(day) ? 24 : 10);
             day = on;
         }
-        if (files.length == 0) Ui.line(runs, Ui.text(this, "What each run earns shows here.", 15, Ui.MUTED), 24);
-        more.setVisibility(wanted < files.length ? View.VISIBLE : View.GONE);
+        if (files.length == 0 && history) Ui.line(runs, Ui.text(this, "Your runs will appear here.", 15, Ui.MUTED), 24);
+        more.setVisibility(history && wanted < files.length ? View.VISIBLE : View.GONE);
 
         boolean playing = RemoteService.playing;
         first.setText(playing ? "Back to the game" : "Start");
@@ -170,6 +181,7 @@ public final class MainActivity extends Activity {
         Ui.line(shown, Ui.text(this, going ? "Playing now" : ended.isEmpty() ? "Cut short" : ended, 14,
                 going ? Ui.LIME : wrong ? Ui.WARN : Ui.MUTED), 0);
         Runs.show(shown, run);
+        dashboard.details(shown, run);
         return shown;
     }
 
@@ -188,7 +200,7 @@ public final class MainActivity extends Activity {
                     .putExtra(RemoteService.THEN, how));
         } catch (RuntimeException e) {
             Log.e(TAG, "Couldn't start the controls", e);
-            Toast.makeText(this, "Couldn't show the controls. Reopen COCFARM and try again.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Couldn't show the controls. Reopen TwinHalls and try again.", Toast.LENGTH_LONG).show();
             return;
         }
         openGame();

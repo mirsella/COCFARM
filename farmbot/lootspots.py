@@ -107,7 +107,8 @@ def find(screen: np.ndarray, outline: list[Point], exclude: list[list[int]] = ()
     width = screen.shape[1]
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     spots = _patches(hsv, inside, ELIXIR, ELIXIR_MIN_AREA, width, "elixir")
-    spots += [Spot("taught", p, TAUGHT_AREA) for p in taught if inside[p[1], p[0]]]
+    spots += [Spot("taught", p, TAUGHT_AREA) for p in taught
+              if 0 <= p[0] < inside.shape[1] and 0 <= p[1] < inside.shape[0] and inside[p[1], p[0]]]
     return spots
 
 

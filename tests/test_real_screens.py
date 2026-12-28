@@ -285,7 +285,7 @@ def test_reads_every_digit_on_the_troop_cards(real_vision):
 
 def test_a_six_on_a_spell_card_reads_six_not_eight(real_vision):
     # The spell cards' "6" is smaller than the troops' (the one 6 the font had): it read as the
-    # 8 of its size (7 Dec: Earthquake x6 logged as x8; BOB's Invisibility x6 too).
+    # 8 of its size (7 Dec: Earthquake x6 logged as x8; Max's Invisibility x6 too).
     from farmbot.game import Game
     from farmbot.tasks.attack import read_count
     from farmbot.cli import StillDevice

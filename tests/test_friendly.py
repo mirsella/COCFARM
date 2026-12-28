@@ -50,6 +50,13 @@ def test_storage_full_says_what_to_do():
     ("could not connect to 127.0.0.1:5555: failed to connect", "Can't connect to BlueStacks", "retry"),
     ("adb not found: 'adb'. Install Android platform-tools.",
      "A part COCFARM needs to talk to the emulator is missing", "setup"),
+    ("adb failed (1): error: device unauthorized.", "Android didn't let COCFARM in", "retry"),
+    ("BlueStacks' settings couldn't be changed: [Errno 13] Permission denied",
+     "COCFARM can't change BlueStacks's settings", "retry"),
+    ("BlueStacks couldn't be started: [WinError 740] The requested operation requires elevation",
+     "BlueStacks is set to run as administrator", "retry"),
+    ("can't tell which account's village this is, so it isn't farmed with another one's settings",
+     "COCFARM can't tell whose village this is", "retry"),
     ("couldn't get back to a village (saw: unknown, unknown)",
      "The game is stuck on a screen COCFARM doesn't recognise", "retry"),
     ("find-a-match button did not appear", "COCFARM lost its way in the game", "retry"),
@@ -75,6 +82,14 @@ def test_errors_get_plain_words_and_a_next_step(message, title, action):
     assert (problem.title, problem.action) == (title, action)
     assert problem.why and problem.action_text and problem.details == message
     assert "Traceback" not in problem.title + problem.why
+
+
+def test_failed_rounds_are_explained_by_what_made_them_fail():
+    failed = "3 rounds in a row failed, though the game was restarted after each: "
+    problem = explain(failed + "no cards found in the troop bar", "MuMu Player")
+    assert problem.title == "No army to attack with" and "Train an army" in problem.why
+    assert problem.details == failed + "no cards found in the troop bar"
+    assert explain(failed + "division by zero").title == "The bot kept getting stuck"  # nothing better to say
 
 
 @pytest.mark.parametrize("title, sentence", [

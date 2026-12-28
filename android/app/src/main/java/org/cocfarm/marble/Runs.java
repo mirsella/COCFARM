@@ -70,10 +70,39 @@ final class Runs {
         return minutes < 60 ? minutes + " min" : minutes / 60 + " h " + minutes % 60 + " min";
     }
 
+    static String amounts(long gold, long elixir, long dark, boolean builder) {
+        String basic = String.format(Locale.US, "%+,d gold  ·  %+,d elixir", gold, elixir);
+        return builder ? basic : basic + String.format(Locale.US, "  ·  %+,d dark", dark);
+    }
+
+    /** Totals include collections and both sides of conversions. Keep the battle rows for comparison. */
+    private static void totals(LinearLayout parent, JSONArray totals) {
+        Context context = parent.getContext();
+        int excluded = 0;
+        for (int i = 0; i < totals.length(); i++) {
+            JSONObject v = totals.optJSONObject(i);
+            if (v == null) continue;
+            boolean builder = "Builder Base".equals(v.optString("name"));
+            Ui.line(parent, Ui.title(context, v.optString("name") + " total", 16), 10);
+            Ui.line(parent, Ui.text(context, amounts(v.optLong("gold"), v.optLong("elixir"),
+                    v.optLong("dark"), builder), 14, Ui.TEXT), 2);
+            excluded += v.optInt("excluded");
+        }
+        String note = "Before upgrades and search fees";
+        if (excluded > 0) note += "  ·  " + excluded + " unverified changes excluded";
+        Ui.line(parent, Ui.text(context, note, 13, Ui.MUTED), 5);
+    }
+
     /** Lays out what the run did: its villages with their loot, then the rest. */
     static void show(LinearLayout parent, JSONObject run) {
         Context context = parent.getContext();
         JSONArray villages = run.optJSONArray("villages");
+        JSONArray sums = run.optJSONArray("totals");
+        if (sums != null && sums.length() > 0) {
+            totals(parent, sums);
+            if (villages != null && villages.length() > 0)
+                Ui.line(parent, Ui.title(context, "Battle loot", 15), 14);
+        }
         for (int n = 0; villages != null && n < villages.length(); n++) {
             JSONObject village = villages.optJSONObject(n);
             LinearLayout row = Ui.row(context);
@@ -83,9 +112,10 @@ final class Runs {
             figure(row, village.optLong("dark"), "dark elixir", R.drawable.ic_drop, 0xffa99bff);
             Ui.line(parent, row, 8);
             int battles = village.optInt("battles");
-            Ui.line(parent, Ui.text(context, battles + (battles == 1 ? " battle" : " battles") + (village.has("stars")
-                    ? ", " + village.optDouble("stars") + " stars and " + village.optInt("damage") + "% on average" : ""),
-                    13, Ui.MUTED), 0);
+            String summary = battles + (battles == 1 ? " battle" : " battles");
+            if (!village.isNull("stars")) summary += "  ·  " + village.optDouble("stars") + " stars";
+            if (!village.isNull("damage")) summary += "  ·  " + village.optInt("damage") + "% damage";
+            Ui.line(parent, Ui.text(context, summary, 13, Ui.MUTED), 0);
         }
         JSONObject games = run.optJSONObject("games");
         if (games != null && games.optInt("gained") > 0) {
@@ -95,6 +125,17 @@ final class Runs {
                     new LinearLayout.LayoutParams(Ui.dp(context, 3 * FIGURE_WIDTH), -2)); // under the loot
             Ui.line(parent, row, 8);
             Ui.line(parent, Ui.text(context, String.format(Locale.US, "%,d in total", games.optInt("score")), 13, Ui.MUTED), 0);
+        }
+        JSONObject progress = run.optJSONObject("progress");
+        JSONArray jobs = progress == null ? null : progress.optJSONArray("started");
+        if (jobs != null && jobs.length() > 0) {
+            Ui.line(parent, Ui.title(context, "Upgrade spending", 15), 12);
+            for (int i = 0; i < jobs.length(); i++) {
+                JSONObject job = jobs.optJSONObject(i);
+                if (job != null) Ui.line(parent, Ui.text(context, String.format(Locale.US, "%s  ·  %,d %s",
+                        job.optString("name"), job.optLong("cost"), job.optString("resource").replace("dark", "dark elixir")),
+                        14, Ui.TEXT), 4);
+            }
         }
         // "lines": how the runs before version 0.11 said all of it.
         for (String name : new String[]{"other", "lines"}) {

@@ -188,6 +188,7 @@ class Card:
 
 def test_the_card_tries_again_after_a_failure_and_quits_once_installing(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(recovery, "repository", lambda: "o/r")
     card = Card("Go back a version", "Download again")
     tries = []
 
@@ -205,7 +206,7 @@ def test_the_card_tries_again_after_a_failure_and_quits_once_installing(tmp_path
     assert tries == ["back", "again"]
     assert card.asked[0][0] == "COCFARM couldn't start: boom" and "farmbot.log" in card.asked[0][2]
     assert card.asked[1][:1] == ("That didn't work.",) and "no older" in card.asked[1][2]
-    assert "Downloading… 5 of 80 MB" in card.said and card.said[-1].startswith("Installing COCFARM 1.1.0")
+    assert "Downloading… 5 of 80 MB" in card.said and card.said[-1].startswith("Installing TwinHalls 1.1.0")
 
 
 def test_the_card_can_start_anyway_or_close(tmp_path, monkeypatch):
@@ -259,12 +260,13 @@ def test_updating_from_a_broken_version_installs_the_fix(tmp_path):
 
 def test_the_card_puts_the_fix_first_and_installs_it(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(recovery, "repository", lambda: "o/r")
     card, got = Card("Update to 1.2.0"), []
     assert recovery.offer("COCFARM couldn't start: boom", installable=True, ask=card.ask, say=card.say,
                           act={"again": lambda repo, progress: got.append(repo) or "1.2.0"},
                           look=lambda repo: "1.2.0") == 0
-    assert card.asked[0][1][0] == ("Update to 1.2.0", "A newer COCFARM is out, which may fix this.")
-    assert got == [recovery.DEFAULT_REPO] and card.said[0] == "Looking for a newer COCFARM…"
+    assert card.asked[0][1][0] == ("Update to 1.2.0", "A newer TwinHalls is out, which may fix this.")
+    assert got == ["o/r"] and card.said[0] == "Looking for a newer TwinHalls…"
 
 
 # -- The installer watches a new version start, and puts the old one back if it can't -------------
@@ -313,7 +315,7 @@ def test_a_new_version_that_closes_before_its_window_shows_is_rolled_back(tmp_pa
     log = (app / "_update/install.log").read_text()
     assert "exit code 2" in log and "Back on the old version" in log
     note = update.finished_install(app / "update.json", app / "_update", current="1.0.0")
-    assert note.startswith("COCFARM 1.1.0 couldn't start on this PC, so COCFARM 1.0.0 was put back.")
+    assert note.startswith("TwinHalls 1.1.0 couldn't start on this PC, so TwinHalls 1.0.0 was put back.")
 
 
 @windows_only
@@ -386,7 +388,7 @@ def test_restoring_puts_back_only_what_changed_and_keeps_the_ones_it_replaces(tm
 def test_settings_that_cant_be_read_put_restoring_them_first():
     offered = recovery.choices(False, "1.0.0", "o/r", newer="1.2.0", restore="13 Dec", broken=True)
     assert [what for what, _ in offered] == ["restore", "again", "back", "close"]
-    assert offered[0][1] == ("Restore settings from 13 Dec", "Puts back the settings COCFARM last started with. "
+    assert offered[0][1] == ("Restore settings from 13 Dec", "Puts back the settings TwinHalls last started with. "
                                                              "Yours now are kept in settings-broken.")
     offered = recovery.choices(False, "1.0.0", "o/r", restore="13 Dec")  # (they read, but changed)
     assert [what for what, _ in offered] == ["back", "restore", "again", "close"]

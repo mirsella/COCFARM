@@ -1,5 +1,5 @@
 """How long each part of a round takes, and what each human-like habit
-adds to it (see ``farmbot/human.py``), for the "Like a person" page.
+adds to it (see ``farmbot/human.py``), for the "Like a person" tab.
 
 The page shows typical times, measured on a live account (``DEFAULTS``):
 each part's time without the habits, what the ones picked add, and the

@@ -4,7 +4,7 @@ offline and the tired hand."""
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from farmbot import human, instances
 from farmbot.device import DeviceError
@@ -12,8 +12,47 @@ from farmbot.device import DeviceError
 log = logging.getLogger("farmbot.bot")  # (its lines keep the name they had in bot.py)
 
 
+def closed_reason(config, now: datetime) -> str | None:
+    """Why the schedule keeps a farm from playing all of this hour (a day off,
+    an hour that isn't one of its playing hours), or None. Needs only the
+    farm's settings, so it can be asked before its emulator is opened."""
+    sched = config.schedule
+    if human.day_off(str(instances.resolve(config, "farm").parent), now.date(), sched.day_off_every):
+        return "a day off today (plays again tomorrow)"
+    if not sched.enabled or now.hour in sched.active_hours:
+        return None
+    upcoming = next(((now.hour + i) % 24 for i in range(1, 25) if (now.hour + i) % 24 in sched.active_hours), None)
+    return "outside active hours" + (f" (resumes {upcoming:02d}:00)" if upcoming is not None else "")
+
+
+PLAYING_STEP = timedelta(minutes=15)  # playing_time looks at the schedule this often
+
+
+def playing_time(config, now: datetime, left: timedelta) -> timedelta:
+    """How much of the time ``left`` from ``now`` on the schedule lets a farm
+    play (playing hours and days off; not the daily limit)."""
+    plays = at = timedelta()
+    while at < left:
+        step = min(PLAYING_STEP, left - at)
+        if closed_reason(config, now + at) is None:
+            plays += step
+        at += step
+    return plays
+
+
+def last_hours_from(config, now: datetime, end: datetime, hours: timedelta) -> datetime:
+    """From when on only ``hours`` are left to play before ``end`` (as
+    :func:`playing_time` counts them), ``now`` at the earliest."""
+    plays, at = timedelta(), end
+    while plays < hours and at > now:
+        at -= PLAYING_STEP
+        if closed_reason(config, at) is None:
+            plays += PLAYING_STEP
+    return max(at, now)
+
+
 class ScheduleMixin:
-    """When to play (a part of :class:`farmbot.bot.Bot`)."""
+    """When it plays (a part of :class:`farmbot.bot.Bot`)."""
 
     def pause_reason(self) -> str | None:
         """Why the bot should not play right now, or ``None``."""
@@ -26,13 +65,9 @@ class ScheduleMixin:
         self._upgrades_done(now)
         if held := self.hold():
             return held
-        if human.day_off(self._seed(), now.date(), sched.day_off_every):
-            return "a day off today (plays again tomorrow)"
-        if not sched.enabled:
-            return None
-        if now.hour not in sched.active_hours:
-            upcoming = next(((now.hour + i) % 24 for i in range(1, 25) if (now.hour + i) % 24 in sched.active_hours), None)
-            return "outside active hours" + (f" (resumes {upcoming:02d}:00)" if upcoming is not None else "")
+        closed = closed_reason(self.config, now)
+        if closed or not sched.enabled:
+            return closed
         edge = self._off_the_hour(now)
         if edge:
             return edge

@@ -210,18 +210,63 @@ def _number_run(found: list[tuple[int, np.ndarray]]) -> list[tuple[int, np.ndarr
     return max(runs, key=len)
 
 
+STRAY_GAP = 1.25  # times the number's widest thousands space: a piece further off than that isn't its digit
+STRAY_HEIGHT = 0.8  # of the digits' height: a piece this short (and thin) isn't one of them
+STRAY_WIDTH = 0.35  # of a digit's width
+
+
+def _without_stray(found: list[tuple[int, np.ndarray]], known) -> list[tuple[int, np.ndarray]] | None:
+    """The number when what stands after its last digit spoils its grouping:
+    a bright bit of scenery (a rock beside "1 416 322") counted as digits of
+    one more group. That group is left out only when none of it can be a
+    digit: either past :data:`STRAY_GAP` of the number's own spaces and
+    ``known`` (whether a piece reads as a digit) for none of it, or one thin
+    piece shorter than the digits, after millions. ``None``: it may be a digit that reads badly."""
+    if len(found) < 5:  # ("1 234" and a stray: no number shorter has a space to go by)
+        return None
+    gaps = [x1 - (x0 + m0.shape[1]) for (x0, m0), (x1, _) in zip(found, found[1:])]
+    width = float(np.median([m.shape[1] for _, m in found]))
+    for cut in range(len(found) - 1, 3, -1):
+        number, stray = found[:cut], found[cut:]
+        if gaps[cut - 1] <= 0.5 * width:
+            continue  # (no space before it: in the same group)
+        groups = digit_groups([(x, m.shape[1]) for x, m in number])
+        if groups is None or len(groups) < 2 or sum(groups) != cut:
+            continue
+        ends = np.cumsum(groups)[:-1]
+        space = max(gaps[e - 1] for e in ends)
+        tall = float(np.median([m.shape[0] for _, m in number]))
+        far = gaps[cut - 1] >= STRAY_GAP * space and not any(known(m) for _, m in stray)
+        # (seven digits: a further group would make it billions, so the sliver isn't what's left of one)
+        sliver = len(stray) == 1 and cut >= 7 and stray[0][1].shape[0] <= STRAY_HEIGHT * tall \
+            and stray[0][1].shape[1] <= STRAY_WIDTH * width
+        return number if far or sliver else None
+    return None
+
+
 def _normalize(mask: np.ndarray) -> np.ndarray:
     resized = cv2.resize(mask, GLYPH_BOX, interpolation=cv2.INTER_AREA)
     return (resized >= 128).astype(np.float32)
 
 
+SURE = 0.7  # a digit seen this well is taken at its word where a doubtful one isn't (clear digits score 0.73 and up)
+SPECK = 0.0075  # of a character's box: an enclosed area this small may be noise rather than a hole
+
+
 def holes(mask: np.ndarray) -> int:
     """Enclosed background areas: 0 has one, 8 has two, 5 has none."""
+    return len(_holes(mask))
+
+
+def _holes(mask: np.ndarray) -> list[float]:
+    """Each enclosed background area's size, as a share of the character's box."""
     padded = cv2.copyMakeBorder((mask > 0).astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
-    _, hierarchy = cv2.findContours(padded, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    contours, hierarchy = cv2.findContours(padded, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     if hierarchy is None:
-        return 0
-    return int(sum(1 for h in hierarchy[0] if h[3] >= 0))
+        return []
+    inner = [c.reshape(-1, 2) for c, h in zip(contours, hierarchy[0]) if h[3] >= 0]
+    # (a hole's outline runs on the pixels round it: its own box is one less each way)
+    return [float(np.prod(np.ptp(c, axis=0) - 1)) / mask.size for c in inner]
 
 
 @dataclass
@@ -230,11 +275,13 @@ class Glyph:
     shape: np.ndarray  # normalized 0/1
     aspect: float  # width / height of the original
     holes: int
+    specks: int = 0  # of the holes, those so small they may be none (one dark pixel in a 2's bend)
 
     @classmethod
     def from_mask(cls, char: str, mask: np.ndarray) -> Glyph:
         """A glyph learned from ``mask``, a black and white picture of ``char``."""
-        return cls(char, _normalize(mask), mask.shape[1] / mask.shape[0], holes(mask))
+        inner = _holes(mask)
+        return cls(char, _normalize(mask), mask.shape[1] / mask.shape[0], len(inner), sum(a < SPECK for a in inner))
 
 
 class Font:
@@ -256,8 +303,9 @@ class Font:
             glyphs.append(Glyph.from_mask(char, mask))
         return cls(glyphs)
 
-    def classify(self, mask: np.ndarray) -> tuple[str, float]:
-        """The character ``mask`` looks most like, and how well (0 to 1)."""
+    def classify(self, mask: np.ndarray, specks: bool = False) -> tuple[str, float]:
+        """The character ``mask`` looks most like, and how well (0 to 1).
+        With ``specks``, an enclosed area of a pixel or so counts as a hole or not, whichever fits."""
         probe = Glyph.from_mask("", mask)
         best, best_score = "?", -1.0
         for g in self.glyphs:
@@ -266,7 +314,10 @@ class Font:
             # Squashed into the box, a "1" looks like a block, so a clearly
             # different width counts against a match, and so does a
             # different number of holes (9 vs 5, 8 vs 0).
-            score = iou - max(0.0, abs(probe.aspect - g.aspect) - 0.15) - 0.3 * abs(probe.holes - g.holes)
+            off = abs(probe.holes - g.holes)
+            if specks and off:
+                off = max(0, probe.holes - probe.specks - g.holes, g.holes - probe.holes)
+            score = iou - max(0.0, abs(probe.aspect - g.aspect) - 0.15) - 0.3 * off
             if score > best_score:
                 best, best_score = g.char, score
         return best, best_score
@@ -287,13 +338,27 @@ class Font:
         confidence: a character inside it isn't recognised, or the digit
         grouping is wrong. Unlike :meth:`read`, nothing is silently dropped,
         so a hard-to-see digit can't turn 241 953 into 24 953."""
+        doubt = min_score
         found = _number_run(_split_joined(pieces(screen, region, style)))
         groups = digit_groups([(x, mask.shape[1]) for x, mask in found])
         if groups is None:
-            return None
+            def known(mask: np.ndarray) -> bool:
+                char, score = self.classify(mask)
+                return score >= min_score and char.isdigit()
+
+            found = _without_stray(found, known)
+            if found is None:
+                return None
+            groups = digit_groups([(x, mask.shape[1]) for x, mask in found])
+            min_score = max(min_score, SURE)  # (part of what was seen is left out: the rest must be plain)
         digits = []
         for _, mask in found[:sum(groups)]:
             char, score = self.classify(mask)
+            if doubt <= score < SURE:
+                # (only a digit that would be taken: a speck never makes a number of what isn't one)
+                plain = self.classify(mask, specks=True)
+                if plain[1] >= SURE:
+                    char, score = plain
             if score < min_score or not char.isdigit():
                 return None
             digits.append(char)

@@ -44,12 +44,12 @@ from farmbot import __version__, update
 
 log = logging.getLogger(__name__)
 
-DEFAULT_REPO = "BilinP/COCFARM"  # (the settings' own default, bot.update_repo)
+DEFAULT_REPO = ""  # (the settings' own default, bot.update_repo)
 SETTINGS = Path("farmbot.toml")
 TAG_RE = re.compile(r"v\d+\.\d+\.\d+")  # COCFARM's releases: never a build of main or another tag
 LOG = "farmbot.log"
 ROOT = Path(".")  # COCFARM's folder (it runs in it)
-BACKUP = "settings-backup"  # the settings COCFARM last started with, the same paths inside
+BACKUP = "settings-backup"  # the settings TwinHalls last started with, the same paths inside
 BROKEN = "settings-broken"  # the settings a restore replaced
 # Every settings file: the main one, each profile's (farmbot/accounts.py), each other farm's (farmbot/instances.py).
 KEPT = ("farmbot.toml", "profiles/*.toml", "instances/*/farmbot.toml")
@@ -183,6 +183,34 @@ def relaunch() -> None:
     subprocess.Popen([sys.executable], cwd=Path(sys.executable).parent, close_fds=True)
 
 
+def writable(folder: Path) -> bool:
+    """COCFARM can write in ``folder`` (made, if it isn't there)."""
+    probe = folder / f".cocfarm-write-test{os.getpid()}"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as exc:
+        log.warning("TwinHalls can't write in %s: %s", folder, exc)
+        return False
+    return True
+
+
+def locked_folder(folder: Path, ask: Callable[[str, list[str], str], int | None] | None = None) -> bool:
+    """COCFARM's own folder can't be written in (Program Files, say, or one
+    Windows' ransomware protection guards): said on the loading card, with
+    what to do. Nothing could be saved there, the settings included, so it
+    doesn't start. False: it can be written in."""
+    global _asked
+    if writable(folder):
+        return False
+    _asked = True  # (going back a version wouldn't help: not offered)
+    (ask or _ask)("TwinHalls can't save anything in the folder it's in.", ["Close"],
+                  "Windows doesn't let it write there. Close this, move the whole TwinHalls folder to your Desktop or "
+                  f"Downloads folder, and open TwinHalls there. It's in {folder} now.")
+    return True
+
+
 def settled() -> bool:
     """Nothing left to ask: the window showed, or the card asked already."""
     return _up or _asked
@@ -200,7 +228,7 @@ def repository(settings: Path = SETTINGS) -> str:
         return DEFAULT_REPO
     if value == "":
         return ""
-    return value if isinstance(value, str) and update.REPO_RE.fullmatch(value) else DEFAULT_REPO
+    return value if isinstance(value, str) and update.source_allowed(value) else DEFAULT_REPO
 
 
 def kept(folder: Path | None = None, state_path: Path | None = None, current: str = __version__) -> str | None:
@@ -220,6 +248,8 @@ def kept(folder: Path | None = None, state_path: Path | None = None, current: st
 def releases(repo: str, get: Callable[[str, dict], update.Response] | None = None) -> list[update.Release]:
     """``repo``'s COCFARM releases (vX.Y.Z, not pre-releases), each with a
     checked zip on GitHub, newest first."""
+    if not update.source_allowed(repo):
+        return []
     url = f"https://api.github.com/repos/{repo}/releases?per_page=30"
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     try:
@@ -228,7 +258,7 @@ def releases(repo: str, get: Callable[[str, dict], update.Response] | None = Non
         log.info("Recovery: couldn't list releases: %s", exc)
         raise update.UpdateError("Couldn't reach GitHub. Check your internet connection.") from exc
     if status != 200:
-        raise update.UpdateError(f"GitHub didn't list COCFARM's releases (it answered {status}). Try again later.")
+        raise update.UpdateError(f"GitHub didn't list the TwinHalls releases (it answered {status}). Try again later.")
     found = []
     try:
         for data in json.loads(body):
@@ -265,7 +295,7 @@ def go_back(repo: str, progress: Callable[[int, int], None] | None = None, *, fo
             raise update.UpdateError("Update checks are off in the settings, so there's nowhere to get it from.")
         release = older(releases(repo, get), current)
         if release is None:
-            raise update.UpdateError("GitHub has no older COCFARM to go back to.")
+            raise update.UpdateError("GitHub has no older TwinHalls to go back to.")
         version = release.version
         staged = update.stage(release, app, folder, progress=progress, opener=opener)
     before = update._load(state_path)
@@ -288,7 +318,7 @@ def download_again(repo: str, progress: Callable[[int, int], None] | None = None
         raise update.UpdateError("Update checks are off in the settings, so there's nowhere to get it from.")
     found = releases(repo, get)
     if not found:
-        raise update.UpdateError("GitHub has no COCFARM release to download.")
+        raise update.UpdateError("GitHub has no TwinHalls release to download.")
     release = found[0]
     staged = update.stage(release, app, folder, progress=progress, opener=opener)
     update.install(staged, app, release.version, state_path, launch=launch)
@@ -314,12 +344,12 @@ def choices(stale: bool, back: str | None, repo: str, newer: str | None = None,
     line saying what it does; Close just a word."""
     offered: list = []
     restoring = (RESTORE, (f"Restore settings from {restore}",
-                           "Puts back the settings COCFARM last started with. Yours now are kept "
+                           "Puts back the settings TwinHalls last started with. Yours now are kept "
                            f"in {BROKEN}."))
     if restore and broken:
         offered.append(restoring)
     if newer and repo:
-        offered.append((AGAIN, (f"Update to {newer}", "A newer COCFARM is out, which may fix this.")))
+        offered.append((AGAIN, (f"Update to {newer}", "A newer TwinHalls is out, which may fix this.")))
     if stale:
         offered.append((START, ("Start anyway", "Try once more, as it is.")))
     if back:
@@ -329,7 +359,7 @@ def choices(stale: bool, back: str | None, repo: str, newer: str | None = None,
     if restore and not broken:
         offered.append(restoring)
     if repo and not newer:
-        offered.append((AGAIN, ("Download again", "Gets COCFARM from GitHub again and replaces any broken files.")))
+        offered.append((AGAIN, ("Download again", "Gets TwinHalls from GitHub again and replaces any broken files.")))
     return offered + [(CLOSE, "Close")]
 
 
@@ -365,8 +395,10 @@ def offer(problem: str, stale: bool = False, *, installable: bool | None = None,
     say = say or _say
     act = act or {GO_BACK: go_back, AGAIN: download_again}
     detail = f"What happened is in {Path(LOG).resolve()}."
-    say("Looking for a newer COCFARM…")
-    fix = (look or newer)(repo)  # (a release since this one: likely the fix)
+    fix = None
+    if update.source_allowed(repo):
+        say("Looking for a newer TwinHalls…")
+        fix = (look or newer)(repo)
     while True:
         offered = choices(stale, kept(), repo, fix, restorable(), settings_broken())
         picked = ask(problem, [answer for _, answer in offered], detail)
@@ -384,10 +416,10 @@ def offer(problem: str, stale: bool = False, *, installable: bool | None = None,
                 continue
             if stale:  # (not loaded yet: this start goes on with them)
                 return None
-            say("Settings put back. Opening COCFARM again…")
+            say("Settings put back. Opening TwinHalls again…")
             (again or relaunch)()
             return 0
-        say("Getting COCFARM ready…")
+        say("Getting TwinHalls ready…")
 
         def progress(done: int, total: int) -> None:
             if total:
@@ -399,8 +431,8 @@ def offer(problem: str, stale: bool = False, *, installable: bool | None = None,
             log.warning("Recovery: %s failed: %s", what, exc)
             problem, detail = "That didn't work.", str(exc)
             continue
-        log.info("Recovery: installing COCFARM %s; it opens again by itself", version)
-        say(f"Installing COCFARM {version}… It opens again by itself.")
+        log.info("Recovery: installing TwinHalls %s; it opens again by itself", version)
+        say(f"Installing TwinHalls {version}… It opens again by itself.")
         return 0
 
 
@@ -441,7 +473,7 @@ def _message_box(text: str, buttons: list, detail: str) -> int | None:
     if len(offered) < 3:
         lines.append("Cancel: Close" if len(offered) == 2 else "No: Close")
     style = (0x3 if len(offered) >= 2 else 0x4) | 0x30  # MB_YESNOCANCEL or MB_YESNO, with a warning icon
-    answer = ctypes.windll.user32.MessageBoxW(None, "\n".join(lines + ["", detail]), "COCFARM", style | 0x10000)
+    answer = ctypes.windll.user32.MessageBoxW(None, "\n".join(lines + ["", detail]), "TwinHalls", style | 0x10000)
     pressed = {6: 0, 7: 1, 2: 2}.get(answer)  # IDYES, IDNO, IDCANCEL
     if pressed is None or pressed >= len(offered):
         return buttons.index("Close") if "Close" in buttons else None

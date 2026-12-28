@@ -8,6 +8,7 @@ mode = "auto"
 auto_first = "home"
 # With building upgrades enabled, fund free builders after earning the bonuses.
 star_bonus_only = true
+mobile_learning = true
 farm_for_builders = true
 treasury_near_full = false
 # With star_bonus_only off, stop at 90% gold or elixir (finish_star_bonus: and the day's Star Bonus).
@@ -18,7 +19,7 @@ finish_star_bonus = false
 
 [upgrade]
 # Spending is opt-in. The phone controls only cover existing buildings,
-# lab research, pets and the two free helpers.
+# lab research, pets and unlocked helpers.
 enabled = false
 heroes = false
 town_hall = false
@@ -31,6 +32,7 @@ lab = true
 pets = true
 apprentice = true
 lab_assistant = true
+alchemist = true
 wait_for_town_hall = false
 
 [clan_games]

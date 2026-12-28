@@ -16,14 +16,14 @@ NAMES = (
     "COLOR_BGR2RGBA", "COLOR_GRAY2BGR", "COLOR_GRAY2RGBA", "COLOR_RGBA2BGR", "CV_32F", "FONT_HERSHEY_SIMPLEX",
     "GaussianBlur", "IMREAD_COLOR", "IMREAD_GRAYSCALE", "IMREAD_UNCHANGED", "IMWRITE_WEBP_QUALITY", "INTER_AREA",
     "INTER_CUBIC", "INTER_LINEAR", "INTER_NEAREST", "MARKER_CROSS", "MARKER_TILTED_CROSS", "MORPH_CLOSE",
-    "MORPH_ELLIPSE", "MORPH_OPEN", "MORPH_RECT", "NORM_HAMMING", "ORB_create", "RANSAC", "RETR_CCOMP",
+    "MORPH_ELLIPSE", "MORPH_OPEN", "MORPH_RECT", "NORM_HAMMING", "NORM_MINMAX", "ORB_create", "RANSAC", "RETR_CCOMP",
     "RETR_EXTERNAL", "Sobel",
     "TM_CCOEFF_NORMED", "absdiff", "blur", "boundingRect", "circle", "connectedComponentsWithStats",
     "contourArea", "convertScaleAbs", "convexHull", "copyMakeBorder", "countNonZero", "createCLAHE",
     "createHanningWindow", "cvtColor", "dilate", "drawMarker", "erode", "error", "estimateAffinePartial2D",
     "fillConvexPoly", "fillPoly", "filter2D", "findContours", "findNonZero", "getStructuringElement", "imdecode",
     "imencode", "imwrite", "inRange", "line", "matchTemplate", "max", "medianBlur", "merge", "minMaxLoc",
-    "moments", "morphologyEx", "phaseCorrelate", "pointPolygonTest", "putText", "rectangle", "resize", "split",
+    "moments", "morphologyEx", "normalize", "phaseCorrelate", "pointPolygonTest", "putText", "rectangle", "resize", "split",
     "subtract",
 )
 FORMATS = (".png", ".jpg", ".webp")  # read and written: screenshots, pictures, error shots

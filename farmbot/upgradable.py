@@ -129,14 +129,20 @@ def left_to_start(path: str | Path | None, village: townhall.Village | None, whi
                   choices: tuple[str, ...] | None, now: float) -> set[str] | None:
     """What could still be started of ``choices`` (None: anything in the
     list): in the list when it was last read through at these levels, less
-    what the export shows with every copy under way. None if the list
+    what the export shows with every copy under way still. None if the list
     wasn't read through at these levels."""
     seen = current(path, village, which)
     if seen is None:
         return None
     names = set(seen.names) if choices is None else set(choices) & seen.names
     under_way = busy(village, which, tuple(names), now)
-    return {n for n in names if n not in under_way or under_way[n][0] < under_way[n][1]}
+
+    def one_free(name: str) -> bool:
+        _, total, _ = under_way[name]
+        going = sum(t > now for i, n in _NAMES[which].items() if n == name for t in village.finishing.get(i, ()))
+        return not going or going < total  # (total 0: not known how many there are)
+
+    return {n for n in names if n not in under_way or one_free(n)}
 
 
 def item_levels(village: townhall.Village | None, which: str, choices: tuple[str, ...]) -> dict[str, int]:

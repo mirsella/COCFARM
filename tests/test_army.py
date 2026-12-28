@@ -66,7 +66,7 @@ def test_a_unit_the_bot_has_no_picture_for_is_dropped_and_named():
     army = [{"id": 4000008, "count": 10}, {"id": ICE_WIZARD, "count": 2}]
     kept, problems = fit(army, Have(units={4000008, ICE_WIZARD}, space=None), has_picture)
     assert kept == [{"id": 4000008, "count": 10}]
-    assert "Ice Wizard: the bot can't pick it yet (add its picture under Advanced → Pictures)" in problems
+    assert "Ice Wizard: the bot can't pick it yet (add its picture under Settings → Pictures)" in problems
     kept, problems = fit(army, Have(units={4000008}, space=None), has_picture)
     assert "No Ice Wizard (troop)" in problems and not any("can't pick" in p for p in problems)  # (said once)
 
@@ -123,7 +123,7 @@ def _army_bot(tmp_path, monkeypatch, results, export_ids=(4000008, 4000058)):
 
     built, used = [], []
 
-    def build_army(game, wanted, fit=None):
+    def build_army(game, wanted, fit=None, keep_rest=False, **notes):
         built.append(wanted)
         result = next(results)
         if isinstance(result, BaseException):
@@ -131,7 +131,7 @@ def _army_bot(tmp_path, monkeypatch, results, export_ids=(4000008, 4000058)):
         return result
 
     monkeypatch.setattr(army_build, "build_army", build_army)
-    monkeypatch.setattr(recipes, "use_recipe", lambda game, name: used.append(name) or True)
+    monkeypatch.setattr(recipes, "use_recipe", lambda game, name, **k: used.append(name) or True)
     village = tmp_path / "Ava.village.json"
     village.write_text(json.dumps({"read_on": "2026-12-07", "export": {
         "units": [{"data": i, "lvl": 1} for i in export_ids], "spells": [], "siege_machines": [], "heroes": []}}),
@@ -201,7 +201,7 @@ def test_the_army_is_fitted_to_the_space_my_army_shows_on_its_first_build(tmp_pa
     b, _, _ = _army_bot(tmp_path, monkeypatch, iter([]))
     fitted = []
 
-    def build_army(game, wanted, fit=None):  # (My Army read: 300 troop space)
+    def build_army(game, wanted, fit=None, **notes):  # (My Army read: 300 troop space)
         fitted.append(fit({"troop": 300, "spell": 11, "siege": 1}))
         return True, {"troop": 300, "spell": 11, "siege": 1}
 
@@ -365,3 +365,143 @@ def test_short_of_names_the_units_the_account_cant_take_all_of():
     assert short_of(wanted, [{"id": 1, "count": 5}, {"id": 2, "count": 1}]) == {2}
     assert short_of(wanted, [{"id": 2, "count": 1}]) == {1, 2}
     assert short_of(wanted, wanted) == set()
+
+
+def test_a_built_in_setups_army_is_built_with_the_army_switched_off(tmp_path, monkeypatch):
+    from farmbot import army, strategies
+    from farmbot.tasks import army_build
+
+    monkeypatch.setattr(army, "ENABLED", False)
+    b, _, used = _army_bot(tmp_path, monkeypatch, iter([]), export_ids=(4000000, 4000001))
+    calls = []
+
+    def build_army(game, wanted, fit=None, keep_rest=False, **notes):
+        calls.append((fit({"troop": 300, "spell": 11, "siege": 3}), keep_rest))
+        return True, {"troop": 300, "spell": 11, "siege": 3}
+
+    monkeypatch.setattr(army_build, "build_army", build_army)
+    b.config.attack.army = [{"id": 4000000, "count": 100}, {"id": 4000001, "count": 100}]
+    b._army()
+    assert calls == []  # an army read or shared: not until the feature is on
+    b.config.attack.army_name = strategies.named("TH13-15 Farming: Barch").name
+    b._army()
+    b._army()
+    # Sized to the camps My Army shows, not to what was kept when it was loaded; siege machines left alone.
+    assert calls == [([{"id": 4000000, "count": 150}, {"id": 4000001, "count": 150}], True)]
+    b._recipe_done = "War army"  # a war fought with its own recipe since: the farming army is made again
+    b._army()
+    b._army()
+    assert len(calls) == 2 and used == []
+
+
+def _own_army_bot(tmp_path, monkeypatch, my_army):
+    """A bot whose builds change ``my_army`` (My Army, in the game) as build_army does."""
+    from farmbot.tasks import army_build
+
+    b, _, _ = _army_bot(tmp_path, monkeypatch, iter([]))
+    ends = []  # (how each build ends: True unless said)
+
+    def build_army(game, wanted, fit=None, keep_rest=False, changing=None, changed=None):
+        end = ends.pop(0) if ends else True
+        if my_army == wanted:
+            return True, None
+        old = list(my_army)
+        changing(old)
+        my_army[:] = wanted
+        if isinstance(end, BaseException):
+            my_army[:] = wanted[:1]  # (half built)
+            raise end
+        if not end:
+            my_army[:] = old
+        changed(list(my_army), end)
+        return end, None
+
+    monkeypatch.setattr(army_build, "build_army", build_army)
+    return b, ends
+
+
+def test_the_army_you_had_is_kept_before_the_bot_first_changes_it(tmp_path, monkeypatch):
+    mine, first, second = ([{"id": 4000001, "count": 60}], [{"id": 4000008, "count": 5}], [{"id": 4000058, "count": 6}])
+    in_game = list(mine)
+    b, ends = _own_army_bot(tmp_path, monkeypatch, in_game)
+    file = tmp_path / "Ava.army.json"
+    b.config.attack.army = first
+    b._army()
+    assert in_game == first and armydata.load(file)["own"] == mine
+    b.config.attack.army = second
+    b._army()
+    assert armydata.load(file)["own"] == mine  # (the bot's own army before it: not taken for yours)
+    in_game[:] = [{"id": 4000012, "count": 9}]  # made by hand in the game since: that's yours now
+    b.config.attack.army = first
+    b._army()
+    assert armydata.load(file)["own"] == [{"id": 4000012, "count": 9}]
+
+
+def test_the_army_you_had_is_kept_before_a_recipe_replaces_it(tmp_path, monkeypatch):
+    from farmbot.tasks import recipes
+
+    mine, first = [{"id": 4000001, "count": 60}], [{"id": 4000008, "count": 5}]
+    in_game = list(mine)
+    b, _ = _own_army_bot(tmp_path, monkeypatch, in_game)
+
+    def use(game, name, using=None):
+        if using:
+            using(list(in_game))
+        in_game[:] = [{"id": 4000012, "count": 9}]
+        return True
+
+    monkeypatch.setattr(recipes, "use_recipe", use)
+    file = tmp_path / "Ava.army.json"
+    b.config.attack.recipe = "Army 1"
+    b._army()
+    assert armydata.load(file)["own"] == mine
+    b.config.attack.recipe = "Army 2"
+    b._army()
+    b.config.attack.recipe, b.config.attack.army = "", first
+    b._army()
+    assert in_game == first and armydata.load(file)["own"] == mine  # (never a recipe's army the bot put there)
+    monkeypatch.setattr("farmbot.army.ENABLED", False)  # (as released: nothing is kept, there's nowhere to pick it)
+    file.unlink()
+    b.config.attack.recipe, b.config.attack.army = "Army 3", []
+    b._army()
+    assert not file.exists()
+
+
+def test_an_army_left_half_built_is_never_kept_as_yours(tmp_path, monkeypatch):
+    mine = [{"id": 4000001, "count": 60}]
+    in_game = list(mine)
+    b, ends = _own_army_bot(tmp_path, monkeypatch, in_game)
+    file = tmp_path / "Ava.army.json"
+    b.config.attack.army = [{"id": 4000008, "count": 5}, {"id": 4000058, "count": 1}]
+    ends.append(RuntimeError("the emulator closed"))
+    with pytest.raises(RuntimeError):
+        b._army()
+    b._army()  # (the next visit: My Army is half built)
+    assert armydata.load(file)["own"] == mine and in_game == b.config.attack.army
+    # Couldn't be built and put back: yours is still yours, whichever build is next.
+    in_game[:] = [{"id": 4000012, "count": 9}]
+    ends.append(False)
+    b.config.attack.army = [{"id": 4000008, "count": 4}]
+    b._army()
+    b.config.attack.army = [{"id": 4000008, "count": 3}]
+    b._army()
+    assert armydata.load(file)["own"] == [{"id": 4000012, "count": 9}]
+
+
+def test_a_war_strategys_army_waits_until_the_village_is_read(tmp_path, monkeypatch, caplog):
+    from farmbot import strategies
+
+    b, built, _ = _army_bot(tmp_path, monkeypatch, iter([(True, None)]))
+    village = tmp_path / "Ava.village.json"
+    export = village.read_text(encoding="utf-8")
+    village.unlink()
+    b.config.attack.army = [{"id": 4000008, "count": 10}]
+    b.config.attack.army_name = "TH7-9 War: Mass Dragons"
+    with caplog.at_level(logging.WARNING):
+        b._army()
+        b._army()
+    assert built == [] and caplog.text.count("waits until") == 1  # (what isn't unlocked would leave the camps part empty)
+    village.write_text(export, encoding="utf-8")  # (has the Dragon)
+    b._army()
+    assert built == [[{"id": 4000008, "count": 10}]]
+    assert strategies.bringing(b.config.attack) is not None

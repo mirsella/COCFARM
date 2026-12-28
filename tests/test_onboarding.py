@@ -449,7 +449,7 @@ def test_the_check_shows_in_the_onboarding_with_its_fix(app, tmp_path):
         dialog = window.onboarding_dialog
         dialog.go(3)
         window.events.put(("device", (False, "BlueStacks is not running. Start it, or turn on 'Open the "
-                                             "emulator automatically' in Advanced → Emulator.")))
+                                             "emulator automatically' in Settings → Emulator.")))
         window._poll()
         assert dialog.check_lines["device"].text() == "✗ BlueStacks isn't open"
         assert dialog.fix_button.isVisibleTo(dialog) and dialog.fix_button.text() == "Open it automatically"
@@ -462,23 +462,119 @@ def test_the_check_shows_in_the_onboarding_with_its_fix(app, tmp_path):
         window.close()
 
 
-def test_the_tour_points_to_discord_for_help(app, tmp_path, monkeypatch):
-    from PySide6.QtGui import QDesktopServices
-    from qfluentwidgets import PrimaryPushButton, TransparentPushButton
+def test_the_tour_offers_local_diagnostics(app, tmp_path):
+    from qfluentwidgets import TransparentPushButton
+    from farmbot import tour
+    from farmbot.gui import FarmbotWindow
 
-    from farmbot.gui import DISCORD_URL, FarmbotWindow
-
-    opened = []
-    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         _pump(app, 0.6)
         dialog = window.onboarding_dialog
-        joins = [b for b in dialog.findChildren(PrimaryPushButton) if b.text() == "Join the Discord"]
-        links = [b for b in dialog.findChildren(TransparentPushButton) if b.text() == "Help on Discord"]
-        assert len(joins) == 1 and len(links) == 1  # on the Welcome step, and below the steps on every one
-        joins[0].click()
+        links = [b for b in dialog.findChildren(TransparentPushButton) if b.text() == "Check the game"]
+        assert len(links) == 1
         links[0].click()
-        assert opened == [DISCORD_URL, DISCORD_URL]
+        assert dialog.stack.currentIndex() == tour.CHECK
+    finally:
+        window.close()
+
+
+def test_a_check_that_cant_start_says_why(app, tmp_path):
+    """It stayed on "Checking…", its button greyed out, for good."""
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        _pump(app, 0.6)
+        dialog = window.onboarding_dialog
+        dialog.go(2)
+        dialog.mode_picker.items["manual"].click()
+        dialog.serial_box.setText("192.168.1.20")  # its port left out
+        dialog.go(3)
+        dialog.check_button.click()
+        assert dialog.check_button.isEnabled() and dialog.check_lines["device"].text() == "Not checked yet"
+        assert "needs its port too" in dialog.fix_text.text()
+        dialog.fix_button.click()
+        assert dialog.stack.currentIndex() == 2  # to the address
+    finally:
+        window.close()
+
+
+def test_a_check_whose_settings_cant_be_saved_says_so(app, tmp_path, monkeypatch):
+    from farmbot import accounts
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+
+    def refuse(*args):
+        raise PermissionError(13, "Permission denied")
+
+    try:
+        _pump(app, 0.6)
+        dialog = window.onboarding_dialog
+        dialog.go(3)
+        with monkeypatch.context() as patch:
+            patch.setattr(accounts, "save_active", refuse)
+            dialog.check_button.click()
+        assert dialog.check_button.isEnabled() and "couldn't save your settings" in dialog.fix_text.text()
+    finally:
+        window.close()
+
+
+def test_skipping_at_once_still_uses_the_emulator_thats_there(app, tmp_path):
+    from farmbot.config import load_config
+    from farmbot.gui import FarmbotWindow
+
+    path = tmp_path / "farmbot.toml"
+    window = FarmbotWindow(str(path))
+    try:
+        _pump(app, 0.6)
+        window._found = {"bluestacks": False, "ldplayer": False, "mumu": True}
+        window.onboarding_dialog.skip_button.click()
+        assert load_config(path).device.mode == "mumu"
+    finally:
+        window.close()
+
+
+def test_two_ldplayers_keep_the_instance_picked(app, tmp_path):
+    from farmbot import instances
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        _pump(app, 0.6)
+        dialog = window.onboarding_dialog
+        window._found = {"bluestacks": False, "ldplayer": True, "mumu": False}
+        window.found = [instances.Choice("0", "0: LDPlayer", "ldplayer", "LDPlayer 14"),
+                        instances.Choice("0", "0: LDPlayer", "ldplayer", "LDPlayer 9"),
+                        instances.Choice("1", "1: LDPlayer-1", "ldplayer", "LDPlayer 9")]
+        dialog.go(2)
+        dialog.instance_picker.setCurrentIndex(1)
+        dialog.refresh()  # (the emulators were listed again)
+        assert dialog.instance_picker.currentIndex() == 1 and window._value("device.ldplayer") == "LDPlayer 9"
+        dialog.go(1)
+        dialog.go(2)
+        assert dialog.instance_picker.currentIndex() == 1 and window._value("device.ldplayer") == "LDPlayer 9"
+    finally:
+        window.close()
+
+
+def test_the_check_says_what_keeps_the_village_away(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        _pump(app, 0.6)
+        dialog = window.onboarding_dialog
+        dialog.go(3)
+        for why, words in (("login", "login screen"), ("maintenance", "maintenance break"), ("language", "English"),
+                           ("display", "860 x 672 at 240 DPI"), ("", "play the tutorial to its end")):
+            window.events.put(("game", (True, False, why)))
+            window._poll()
+            assert words in dialog.fix_text.text() and dialog.check_button.isEnabled()
+        window.fix_card.hide()
+        window.events.put(("game", (None, None)))  # it couldn't say
+        window._poll()
+        assert "didn't answer" in dialog.fix_text.text()
     finally:
         window.close()

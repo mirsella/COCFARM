@@ -469,6 +469,55 @@ def test_a_full_account_waits_for_a_busy_one_then_switches_to_it(make_game, monk
     assert bot._account == "Ava" and not bot.storage_full
 
 
+def test_an_account_asked_for_by_hand_is_switched_to(make_game, monkeypatch):
+    bot, tried = _bot(make_game, monkeypatch, ["Ava"], ["Ava", "Max", "Kit"], switch_on=False)  # (by hand: always)
+    said = []
+    bot._on_play_next = lambda name, ok: said.append((name, ok))
+    assert not bot._play_asked() and not tried
+    bot._full_accounts.add("Kit")
+    bot.play_next.append("Kit")
+    assert bot._play_asked() and bot._account == "Kit" and tried == ["Kit"]
+    assert said == [("Kit", True)] and not bot.play_next and not bot._full_accounts
+    bot.play_next.append("Kit")  # on it already
+    assert not bot._play_asked() and tried == ["Kit"] and said[-1] == ("Kit", True)
+    bot.play_next.append("Zoe")  # not in the game's list: said, once
+    assert not bot._play_asked() and bot._account == "Kit" and said[-1] == ("Zoe", False) and not bot.play_next
+    monkeypatch.setattr(instances, "account_taken", lambda name: name == "Max")
+    bot.play_next.append("Max")  # another farm plays it
+    assert not bot._play_asked() and tried == ["Kit"] and said[-1] == ("Max", False)
+
+
+def test_an_account_asked_for_with_a_profile_of_another_name_worked(make_game, monkeypatch):
+    bot, tried = _bot(make_game, monkeypatch, ["Ava"], ["Ava", "Kit"])
+    names = bot._on_account
+    bot._on_account = lambda *a, **k: {"Kit": "Kit 2"}.get(names(*a, **k), names(*a, **k))
+    said = []
+    bot._on_play_next = lambda name, ok: said.append((name, ok))
+    bot.play_next.append("Kit")
+    assert bot._play_asked() and bot._account == "Kit 2" and said == [("Kit", True)]
+
+
+def test_the_accounts_are_listed_for_the_browser_page_too(make_game, monkeypatch):
+    bot, _ = _bot(make_game, monkeypatch, ["Ava"], ["Ava"], switch_on=False)
+    assert not bot._wants_list()
+    bot._list_accounts = lambda: True
+    assert bot._wants_list() and not bot._switching()  # (listed, but it still doesn't switch by itself)
+    bot._on_account = None  # Tell accounts apart by name off: it couldn't tell where a switch led
+    assert not bot._wants_list()
+
+
+def test_an_account_asked_for_from_the_builder_base_sails_home_first(make_game, monkeypatch):
+    from farmbot.tasks import builder
+
+    bot, tried = _bot(make_game, monkeypatch, ["Ava"], ["Ava", "Kit"])
+    monkeypatch.setattr(screens, "settle", lambda g, steps=None: screens.Screen.BUILDER)
+    sailed = []
+    monkeypatch.setattr(builder, "go_to_home_village", lambda g: sailed.append(1) or len(sailed) > 1)
+    bot.play_next.append("Kit")
+    assert not bot._play_asked() and bot.play_next == ["Kit"] and not tried  # (no way home yet: next round)
+    assert bot._play_asked() and bot._account == "Kit"
+
+
 def test_an_account_is_gone_back_to_once_its_upgrade_is_done(make_game, monkeypatch):
     from datetime import timedelta
 
@@ -695,6 +744,49 @@ def test_every_n_attacks_knows_an_emoji_named_account_by_its_card(make_game, mon
     assert bot._switch_after_attacks() and bot._account == "Ava"
 
 
+@pytest.mark.parametrize("every, builder_every, home, built, over", [
+    (5, 0, 3, 2, True), (5, 0, 2, 2, False),  # all counted together
+    (5, 2, 1, 2, True), (5, 2, 4, 1, False), (5, 2, 5, 1, True),  # each by its own number
+    (0, 2, 50, 1, False), (0, 2, 0, 2, True), (0, 0, 50, 50, False)])
+def test_builder_base_attacks_can_have_their_own_number(make_game, monkeypatch, every, builder_every, home, built, over):
+    bot, _ = _bot(make_game, monkeypatch, ["Ava"], ["Ava", "Max"])
+    _every(monkeypatch, every)
+    monkeypatch.setattr(instances, "switch_every_builder", lambda root=None: builder_every)
+    assert not bot._turn_over()
+    bot.attacks, bot._bb_attacks = home + built, built
+    assert bot._turn_over() is over
+
+
+def test_a_farm_playing_only_the_builder_base_switches_too(make_game, monkeypatch):
+    bot, tried = _bot(make_game, monkeypatch, ["Ava"], ["Ava", "Max"])
+    monkeypatch.setattr(bot.notifier, "send", lambda *a, **k: None)
+    _every(monkeypatch, 2)
+    did = []
+    for name in ("ensure_game_running", "_mend_pinch", "_tire", "_war_from_builder"):
+        monkeypatch.setattr(bot, name, lambda *a: None)
+    monkeypatch.setattr(bot, "_check_account_first", lambda: False)
+    monkeypatch.setattr(bot, "playing", lambda: "builder")
+    monkeypatch.setattr(bot, "check_account", lambda: False)
+    monkeypatch.setattr(bot, "_home_from_builder", lambda why: did.append("home") or sails[0])
+
+    def battle():
+        did.append(bot._account)
+        bot.attacks += 1
+        bot._bb_attacks += 1
+        return True
+
+    monkeypatch.setattr(bot, "builder_cycle", battle)
+    sails = [False]
+    for _ in range(3):
+        bot.cycle()
+    assert did == ["Ava", "Ava", "home", "Ava"]  # (no way home: played on, asked again after another 2)
+    sails[0] = True
+    did.clear()
+    for _ in range(4):
+        bot.cycle()
+    assert did == ["Ava", "home", "Max", "Max"] and tried == ["Max"]
+
+
 def test_switch_every_is_kept_beside_the_farms(tmp_path):
     assert instances.switch_every(tmp_path) == 0
     instances.save_switch_every(25, tmp_path)
@@ -717,3 +809,30 @@ def test_every_n_attacks_starts_a_new_round_without_a_wasted_look(make_game, mon
     assert bot._switch_after_attacks() and bot._account == "Max"
     bot.attacks = 2
     assert bot._switch_after_attacks() and bot._account == "Ava" and len(looks) == 2
+
+
+# ---- a dark elixir run that can't start (attack.dark_run): no attacks to count, so its turn is handed on
+
+
+def test_an_account_with_no_dark_run_to_make_hands_over_its_turn(make_game, monkeypatch):
+    bot, tried = _bot(make_game, monkeypatch, ["Ava"], ["Ava", "Max"])
+    sent, looks = [], []
+    monkeypatch.setattr(bot.notifier, "send", lambda title, text="", *a, **k: sent.append(text))
+    real = switch_account.switch
+    monkeypatch.setattr(switch_account, "switch", lambda g, avoid, seen=None: looks.append(1) or real(g, avoid, seen))
+    _every(monkeypatch, 3)
+    assert not bot._switch_after_attacks()  # (0 of 3, and no attack ever comes)
+    assert bot._no_dark_run() is False and bot._account == "Max"
+    assert len(sent) == 1 and "dark elixir" in sent[0] and "full" not in sent[0]
+    # Max can't make one either: the rest of the round goes on, the list not opened every round.
+    for _ in range(4):
+        assert bot._no_dark_run() is False
+    assert bot._account == "Max" and len(looks) == 2 and not bot.storage_full
+
+
+def test_with_no_dark_run_to_make_the_game_stays_open_for_the_rest(make_game, monkeypatch):
+    # (A full account closes the game till a busy one is free: this one still donates and upgrades.)
+    bot, _ = _bot(make_game, monkeypatch, ["Ava"], ["Ava", "Max"])
+    bot._busy_until["Max"] = bot._now().timestamp() + 3600
+    monkeypatch.setattr(bot, "_leave_until", lambda at: pytest.fail("the game was closed"))
+    assert bot._no_dark_run() is False and bot._account == "Ava"

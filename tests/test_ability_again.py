@@ -81,7 +81,7 @@ def test_a_card_that_greys_and_lights_up_again_is_tapped_again_up_to_three_uses(
 
 
 def test_its_grey_need_not_be_seen(monkeypatch):
-    # BOB, 12 Dec: the King's card greyed and lit again between two looks 13 s apart; his third use
+    # Max, 12 Dec: the King's card greyed and lit again between two looks 13 s apart; his third use
     # (the Blizzard Axe's counter at 1) went untaken while the bot waited to see it grey.
     # (After the first use only: once grey, it has an ability that comes back.)
     game, cfg, hero = _watched(monkeypatch, ["used", "ready", "ready"])

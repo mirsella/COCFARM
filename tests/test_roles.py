@@ -4,6 +4,7 @@ Rage with the troops, and a Freeze, Heal or Poison a while later."""
 
 import contextlib
 import math
+import sys
 from types import SimpleNamespace
 
 import cv2
@@ -61,9 +62,9 @@ def test_a_card_two_pictures_match_about_as_well_is_left_unknown():
     assert roles.identify(screen, cards, {"healing_spell": [near]}) == {}  # (not alike enough: unknown)
 
 
-def test_the_lightning_card_is_told_apart_whichever_way_its_bolts_are():
-    """The Lightning card's bolts move: live (7 Dec), one frame matched the first picture at only
-    0.77 and the card was played the old way. Its second look (lightning_spell/) names it."""
+def test_a_lightning_card_once_read_a_little_off_is_told_apart():
+    """Live (7 Dec), this card matched its picture at only 0.77 and was played the old way. Its box was 8 px
+    off (its bolts don't move): read by its header, the first picture alone names it."""
     from conftest import fixture
     from farmbot.vision import TemplateLibrary
     from test_plan import _bar_860
@@ -73,8 +74,8 @@ def test_the_lightning_card_is_told_apart_whichever_way_its_bolts_are():
     found = roles.identify(screen, spells, known)
     assert [found.get(c) for c in spells] == ["earthquake_spell", "healing_spell", "ice_block_spell",
                                               "lightning_spell", "freeze_spell"]
-    first = known["lightning_spell"][0]  # (the one look alone: not told apart)
-    assert roles.identify(screen, spells, {**known, "lightning_spell": [first]}).get(spells[3]) is None
+    first = known["lightning_spell"][0]
+    assert roles.identify(screen, spells, {**known, "lightning_spell": [first]}).get(spells[3]) == "lightning_spell"
 
 
 def test_a_spell_card_not_told_apart_logs_its_closest_pictures(caplog):
@@ -236,6 +237,39 @@ def test_auto_spells_play_each_spell_its_way_and_leave_the_troops_be(make_game, 
     assert poison_t - rage_t == pytest.approx(roles.LATER[roles.POISON], abs=2.5)
 
 
+PUSH_ARMY = [("troop", 12), ("spell", 4), ("spell", 2), ("spell", 1)]
+PUSH_NAMES = ["giant", "earthquake_spell", "rage_spell", "healing_spell"]
+
+
+@pytest.mark.parametrize("follow, ahead", [(False, False), (True, False), (True, True)])
+def test_farming_from_one_side_the_spells_can_follow_the_troops(make_game, monkeypatch, follow, ahead):
+    """25 Dec: behind the Earthquakes the army went in from one side, but the
+    Heal and the Rages went anywhere round the base."""
+    made = Config
+
+    def settings():
+        cfg = made()
+        cfg.attack.quake_aim, cfg.attack.spells_follow, cfg.attack.rage_ahead = "path", follow, ahead
+        return cfg
+
+    monkeypatch.setattr(sys.modules[__name__], "Config", settings)
+    monkeypatch.setattr(attack, "quakes_ready", lambda game, cfg, fits=None: setattr(game, "quake_screen", 0) or True)
+    monkeypatch.setattr(attack, "quake_cards", lambda game, spells: sorted(spells, key=lambda c: c.left)[:1])
+    drops, line = battle(make_game, monkeypatch, PUSH_ARMY, PUSH_NAMES, on=False, spells="auto")
+    side = one_side([p for card, p, _ in drops if card == 0], line)
+    assert side  # the army, from one side
+    rages, heals = ([(p, t) for card, p, t in drops if card == n] for n in (2, 3))
+    assert len(rages) == 2 and len(heals) == 1
+    if not follow:
+        assert len({facing(p, line) for p, _ in rages}) == 2  # either end of the base, as before
+        return
+    assert all(facing(p, line) == side for p, _ in rages + heals)
+    (first, at), (second, later) = sorted(rages, key=lambda r: r[1])
+    assert later - at > 3 and math.dist(first, second) > 10  # not both at once on one spot
+    first_troop = min(t for card, _, t in drops if card == 0)
+    assert sum(t < first_troop for _, t in rages) == (1 if ahead else 0)
+
+
 def test_auto_casts_every_spell_but_invisibility(monkeypatch):
     cards = [_card(100, "spell"), _card(200, "spell"), _card(300, "spell")]
     monkeypatch.setattr(attack, "_cards_like", lambda game, spells, name: [cards[2]]
@@ -364,6 +398,16 @@ def test_a_heroic_waits_for_a_hurt_hero(monkeypatch):
     health["now"] = 0.5
     attack.cast_due(game, Config())
     assert cast == [heroic] and roles.spell_role(heroic, {heroic: "heroic_spell"}) == roles.HEROIC
+
+
+def test_a_lightning_with_an_air_army_goes_on_the_nearest_air_defense():
+    edges = {"ne": [(1000, 200), (1100, 260)], "sw": [(300, 600), (400, 660)]}
+    near, far = (950, 300), (450, 520)
+    air = attack.BaseRead("air", air_defenses=[far, near])
+    assert attack.nearest_air_defense(air, edges, ["ne"]) == near
+    assert attack.nearest_air_defense(air, edges, ["sw"]) == far
+    assert attack.nearest_air_defense(attack.BaseRead("ground", air_defenses=[near]), edges, ["ne"]) is None
+    assert attack.nearest_air_defense(attack.BaseRead("air"), edges, ["ne"]) is None  # none found: the castle
 
 
 def _zapping(monkeypatch, make_game, spells, takes):
@@ -584,12 +628,13 @@ def _revive_battle(monkeypatch, heroes: dict[str, Card], count: int | None = 2):
     monkeypatch.setattr(attack, "name_heroes", lambda screen, cards, pictures: dict(heroes))
     monkeypatch.setattr(attack, "hero_likeness", lambda screen, card, pictures: 1.0)
     monkeypatch.setattr(armybar, "find_cards", lambda screen, bar: [])
-    monkeypatch.setattr(armybar, "hero_down", lambda screen, card, bar: by_card.get(id(card)) in down)
+    monkeypatch.setattr(armybar, "hero_down", lambda screen, card, bar, lit=False: by_card.get(id(card)) in down
+                        and (lit or not dims["on"] or not selected["on"]))
     monkeypatch.setattr(armybar, "is_spent", lambda screen, card, bar: False)
     monkeypatch.setattr(attack, "_wait", lambda *a, **k: None)
     monkeypatch.setattr(attack, "cast_at", lambda *a: pytest.fail("a Revive is never cast onto the field"))
 
-    selected = {"on": False}  # (the game selects a Revive only while someone is down)
+    selected, dims = {"on": False}, {"on": False}  # (the game selects a Revive only while someone is down)
     monkeypatch.setattr(armybar, "is_selected", lambda screen, card: card is revive and selected["on"])
 
     def tap(x, y, **k):
@@ -604,6 +649,7 @@ def _revive_battle(monkeypatch, heroes: dict[str, Card], count: int | None = 2):
     game = SimpleNamespace(clock=lambda: clock["now"], screen=np.zeros((4, 4, 3), np.uint8), tap=tap,
                            refresh=lambda: game.screen, bar_page=0, hero_cards={})
     game.later_spells = [attack.LaterSpell(revive, roles.REVIVE, math.inf, None, count, heroes=list(heroes.values()))]
+    game.selected, game.lights_up = selected, dims
     return game, revive, down, taps, clock
 
 
@@ -628,6 +674,25 @@ def test_a_revive_taps_its_card_then_the_fallen_hero_s(monkeypatch):
     assert taps[2:] == [revive.center, king.center] and game.later_spells == []  # the card's spent
 
 
+def test_two_heroes_down_are_brought_back_one_after_the_other(monkeypatch):
+    king, duke = _card(100, "single"), _card(200, "single")
+    game, revive, down, taps, clock = _revive_battle(monkeypatch, {"king": king, "duke": duke}, count=3)
+    down |= {"king", "duke"}
+    attack.cast_due(game, Config())  # one look
+    assert not down and taps == [revive.center, king.center, revive.center, duke.center]
+    assert game.later_spells[0].count == 1
+
+
+def test_a_revive_still_selected_isnt_tapped_again_and_the_next_to_fall_is_seen(monkeypatch):
+    """A ticket, 24 Dec: with the spell still selected after the first revive, the next one took very long."""
+    king = _card(100, "single")
+    game, revive, down, taps, clock = _revive_battle(monkeypatch, {"king": king}, count=3)
+    game.selected["on"] = game.lights_up["on"] = True  # (still selected; it lights the fallen's cards)
+    down.add("king")
+    attack.cast_due(game, Config())
+    assert taps == [king.center] and not down and game.later_spells[0].count == 2
+
+
 def test_a_revive_is_only_for_the_heroes_picked(monkeypatch):
     king, duke = _card(100, "single"), _card(200, "single")
     game, revive, down, taps, clock = _revive_battle(monkeypatch, {"king": king, "duke": duke})
@@ -646,7 +711,7 @@ def test_a_revive_the_game_won_t_select_taps_no_hero(monkeypatch):
     # game didn't select the Revive, and a tap on his card only said "You have used the ability already!".
     duke = _card(200, "single")
     game, revive, down, taps, clock = _revive_battle(monkeypatch, {"duke": duke})
-    monkeypatch.setattr(armybar, "hero_down", lambda screen, card, bar: True)  # (misread)
+    monkeypatch.setattr(armybar, "hero_down", lambda screen, card, bar, lit=False: True)  # (misread)
     attack.cast_due(game, Config())
     assert taps == [revive.center] and len(game.later_spells) == 1 and game.later_spells[0].tries == 0
     attack.cast_due(game, Config())
@@ -664,7 +729,7 @@ def test_a_revive_that_brings_no_one_back_is_given_up_on(monkeypatch):
     down.add("king")
     for _ in range(attack.REVIVE_TRIES + 2):
         attack.cast_due(game, Config())
-    assert len(taps) == 2 * attack.REVIVE_TRIES and game.later_spells == []
+    assert taps == [king.center] * attack.REVIVE_TRIES and game.later_spells == []
 
 
 def test_the_revive_card_is_kept_whatever_spells_are_cast(monkeypatch):
@@ -731,7 +796,7 @@ def test_a_later_spell_seen_further_on_is_looked_for_that_way_first(monkeypatch)
 
 
 def test_a_later_spell_whose_card_is_still_selected_is_found_where_it_was(monkeypatch):
-    # BOB, 7 Dec: one Heal of two cast, its card stays selected (a white frame, raised): the bar's
+    # Max, 7 Dec: one Heal of two cast, its card stays selected (a white frame, raised): the bar's
     # cards are found by their frames, so it wasn't one, and the second Heal was never cast.
     heal = _card(955, "spell")
     swipes = []

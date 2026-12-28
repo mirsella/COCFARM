@@ -20,6 +20,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Callable
 
+from farmbot import units
 from farmbot.geometry import Point
 
 if TYPE_CHECKING:
@@ -119,9 +120,38 @@ def nearest_point(edges: dict[str, list[Point]], side: str, place: Point) -> Poi
     return min(edges[side], key=lambda p: math.dist(place, p))
 
 
+# The troops that fly (their Super ones too). The Healer flies, but goes where the troops she heals go.
+FLYERS = {"balloon", "dragon", "baby_dragon", "electro_dragon", "dragon_rider", "minion", "lava_hound", "ice_hound",
+          "rocket_balloon", "super_dragon", "inferno_dragon", "super_minion"}
+SPACE = {units.slug(u.name): u.housing for u in units.TROOPS + units.SQUADS}
+MOST_SPACE = 360  # of housing in the biggest army there is (352: farmbot/tasks/recipes.py), and a little over
+
+
+def spaces(army: dict[str, int | None]) -> tuple[int, int]:
+    """The housing space of ``army`` (troops by name, with their counts) that
+    flies and that walks, Healers left out. An unread count is taken for one."""
+    taken = {n: SPACE.get(n, 0) * (c or 1) for n, c in army.items() if n != "healer"}
+    air = sum(v for n, v in taken.items() if n in FLYERS)
+    return air, sum(taken.values()) - air
+
+
+def kind_by_space(army: dict[str, int | None], unknown: int = 0) -> str | None:
+    """"air" or "ground": what more of the army's housing space does (cards
+    don't say: eleven Electro Dragons are one card, as two Wizards are).
+    ``unknown``: troop cards not told by name. None if it's even, or if what
+    isn't known (those cards, a count unread on the smaller side) could turn
+    it, filling all the room the biggest army has left."""
+    air, ground = spaces(army)
+    kind = "air" if air > ground else "ground"
+    unsure = unknown or any(n not in SPACE or c is None and (n in FLYERS) != (kind == "air")
+                            for n, c in army.items() if n != "healer")
+    left = max(0, MOST_SPACE - air - ground) if unsure else 0
+    return kind if max(air, ground) > min(air, ground) + left else None
+
+
 def army_kind(screen: np.ndarray, troops: list, air: list, ground: list,
               same: Callable[[np.ndarray, Card, str], bool]) -> str | None:
-    """"air" or "ground": what most of the ``troops`` cards are, by the
+    """For an army ``kind_by_space`` can't tell: "air" or "ground", what most of the ``troops`` cards are, by the
     ``air`` and ``ground`` card pictures (``same(screen, card, picture)``
     tells a card by a picture); None if no card is known or it's even.
     Air takes most of all the troop cards, not just more than the ground

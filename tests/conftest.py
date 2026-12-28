@@ -4,6 +4,7 @@ tests need no emulator. Real screenshots live in ``tests/fixtures``."""
 from __future__ import annotations
 
 import functools
+import os
 from pathlib import Path
 
 import random
@@ -36,7 +37,22 @@ def _no_console_windows() -> None:
     subprocess.Popen._tests_hidden = True
 
 
+def _enough_open_files() -> None:
+    """Without a screen, Qt keeps every font file it looks in open (Windows
+    has over 500), and Windows lets a program have 512 files open that way:
+    the tests after it in the same worker couldn't read or save a picture."""
+    import ctypes
+    import sys
+
+    if sys.platform == "win32":
+        ctypes.CDLL("ucrtbase")._setmaxstdio(4096)
+
+
 _no_console_windows()
+_enough_open_files()
+# Qt draws no real windows, whichever test makes the QApplication: a file run on
+# its own that didn't ask for this flashed its windows up on the screen.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture(autouse=True)
@@ -65,11 +81,44 @@ def _own_base_screens(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_log_and_screens(tmp_path, monkeypatch):
+    """The activity log, the crash log and the screens kept to look at go in the test's own folder: written beside
+    the code, the tests' made-up failures were taken for real ones, and pushed the real screens out."""
+    import logging
+
+    from farmbot import cli
+    from farmbot.tasks import attack, build_list, donate, search, village
+
+    monkeypatch.setattr(search, "UNREAD_SCREENS", tmp_path / "own_screens" / "loot_unread")
+    monkeypatch.setattr(build_list, "LIST_SCREENS", tmp_path / "own_screens" / "upgrade_list")
+    monkeypatch.setattr(cli, "LOG_FILE", str(tmp_path / "own_logs" / "farmbot.log"))
+    monkeypatch.setattr(attack, "RESULT_SCREENS", tmp_path / "own_screens" / "results")
+    monkeypatch.setattr(attack, "LOOT_SCREENS", tmp_path / "own_screens" / "loot_bases")
+    monkeypatch.setattr(donate, "ROOM_SCREENS", tmp_path / "own_screens" / "donate_room")
+    monkeypatch.setattr(village, "REWARD_SCREENS", tmp_path / "own_screens" / "rewards")
+    monkeypatch.setattr(village, "WALL_SCREENS", tmp_path / "own_screens" / "walls")
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for handler in [h for h in root.handlers if h not in before and isinstance(h, logging.FileHandler)]:
+        root.removeHandler(handler)  # (left on, the tests after it would go on writing there)
+        handler.close()
+
+
+@pytest.fixture(autouse=True)
 def _own_star_log(tmp_path, monkeypatch):
     """The star battles' log (farmbot/starlog.py) goes in the test's own folder, never beside attacks.csv."""
     from farmbot import starlog
 
     monkeypatch.setattr(starlog, "path", lambda cfg: tmp_path / starlog.NAME)
+
+
+@pytest.fixture(autouse=True)
+def _own_commander_log(tmp_path, monkeypatch):
+    """The commander's log (farmbot/commander.py) goes in the test's own folder, never beside attacks.csv."""
+    from farmbot import commander
+
+    monkeypatch.setattr(commander, "path", lambda cfg: tmp_path / commander.NAME)
 
 
 @pytest.fixture(autouse=True)

@@ -64,19 +64,17 @@ def test_time_left():
     assert tracker.left(tracker.Job("home", 1, 0, T + 30, "builders"), T) == "under a minute"
 
 
-def test_panel():
+def test_groups():
     v = _v(rising={1000009: ((18, T + 2 * 86400 + 4 * 3600),)}, finishing={4000001: (T + 3600,)},
            bb={1000055: ((8, T + 3 * 3600 + 5 * 60),)})
-    v.builders, v.builder_base_builders, v.bob_level = 6, 2, 2
-    v.bb_troop_max, v.bb_defense_max, v.bb_hero_total, v.gear_ups = 16, 8, 38, 3
-    assert tracker.panel(v, T) == [
-        ("Home village 1/6 busy", [("Archer Tower", "2d 4h")]),
-        ("Laboratory & Pet House", [("Archer", "1h 0m")]),
-        ("Builder Base 1/2 busy", [("Crusher", "3h 5m")]),
-        ("B.O.B: 1 of 4 done · Gear Up 3/3 · troop 16/18 · defense 8/9 · heroes 38/45", []),
+    v.builders, v.builder_base_builders = 6, 2
+    assert [(g.title, g.busy, g.rows) for g in tracker.groups(v, T)] == [
+        ("Home village", (1, 6), (("Archer Tower", "2d 4h"),)),
+        ("Laboratory & Pet House", None, (("Archer", "1h 0m"),)),
+        ("Builder Base", (1, 2), (("Crusher", "3h 5m"),)),
     ]
-    assert tracker.panel(None, T) == []
-    assert tracker.panel(_v(), T) == []
+    assert tracker.groups(None, T) == []
+    assert tracker.groups(_v(), T) == []
 
 
 def test_idle_builders_are_kept_for_the_card():
@@ -84,7 +82,7 @@ def test_idle_builders_are_kept_for_the_card():
     v.builders, v.builder_base_builders = 5, 2
     assert [(g.title, g.busy, g.rows) for g in tracker.groups(v, T, idle=True)] == [
         ("Home village", (0, 5), ()), ("Laboratory & Pet House", None, (("Archer", "1h 0m"),)), ("Builder Base", (0, 2), ())]
-    assert [g.title for g in tracker.groups(v, T)] == ["Laboratory & Pet House"]  # (the phone page: only what's under way)
+    assert [g.title for g in tracker.groups(v, T)] == ["Laboratory & Pet House"]  # (only what's under way)
     v.builder_base_builders = 0  # (no builder base yet)
     assert [g.title for g in tracker.groups(v, T, idle=True)] == ["Home village", "Laboratory & Pet House"]
 

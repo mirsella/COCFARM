@@ -78,6 +78,12 @@ def attack_of(data: dict) -> AttackConfig:
     return attack
 
 
+def put_back(path: Path, name: str, setup: dict) -> None:
+    """A setup just deleted, as it was (Undo); one saved under its name since stays."""
+    setups = load_all(path)
+    _write(path, {**setups, name: setups.get(name, setup)})
+
+
 def _write(path: Path, setups: dict[str, dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")

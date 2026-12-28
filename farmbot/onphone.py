@@ -73,7 +73,7 @@ class ThisPhone(phone.PhoneDevice):
 
     def _find(self) -> str:
         if root("id -u").strip() != b"0":
-            raise DeviceError("COCFARM isn't given root: allow it in KernelSU")
+            raise DeviceError("TwinHalls isn't given root: allow it in KernelSU")
         return "this phone"
 
     def _shell_command(self, script: str) -> list[str]:

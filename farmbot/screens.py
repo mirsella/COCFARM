@@ -135,6 +135,8 @@ def identify(game: Game, refresh: bool = True) -> Screen:
     _timed(time.monotonic() - start)
     try:
         game.last_seen = screen  # (said in a failed round's log line)
+        if screen in VILLAGES:
+            game.village_seen = True  # (since the game was connected to: gui.restart_wait asks)
     except AttributeError:  # (a stand-in game that takes no new attributes)
         pass
     return screen
@@ -293,6 +295,55 @@ class MaintenanceBreak(RuntimeError):
         super().__init__("Clash of Clans is on a maintenance break")
 
 
+MENU_STRIP = (0.127, 0.143)  # of the height: the battle menu's plain wood, between its tabs and its cards
+MENU_WOOD = 40  # a pixel column this far (any channel) from the wood's colour isn't the menu any more
+MENU_BESIDE = (0.035, 0.087)  # of the height: the spot tapped, this far right of the menu's edge and from the top (over the event's card)
+MENU_CLOSE_TRIES = 2  # taps at most
+MENU_CLOSE_WAIT = 2.0  # s for the menu to go after a tap
+
+
+def _beside_menu(game: Game) -> tuple[int, int] | None:
+    """A spot on the dimmed village right of the open battle menu, or None:
+    no menu shows (no Find a Match), or its edge isn't found."""
+    found = game.find(T.FIND_MATCH)
+    if found is None or game.screen is None:
+        return None
+    h, w = game.screen.shape[:2]
+    strip = np.median(game.screen[int(MENU_STRIP[0] * h):int(MENU_STRIP[1] * h)], axis=0)
+    off = np.abs(strip[found.x:] - strip[found.x]).max(axis=1) > MENU_WOOD
+    right, down = (int(share * h) for share in MENU_BESIDE)
+    edge = found.x + int(np.argmax(off))
+    if not off.any() or edge + 2 * right >= w:
+        return None
+    return edge + right, down
+
+
+def close_battle_menu(game: Game) -> bool:
+    """The battle menu closed by a tap beside it, on the dimmed village:
+    it has no X, and Android's Back is never pressed (with the menu gone
+    already, it asks to leave the game). Tapped only while the menu is
+    seen open. True once it's gone."""
+    for _ in range(MENU_CLOSE_TRIES):
+        game.refresh()
+        if game.find(T.FIND_MATCH) is None:
+            return True
+        spot = _beside_menu(game)
+        if spot is None:
+            log.info("The battle menu's edge isn't found: not tapping beside it")
+            return False
+        game.tap(*spot)
+        game.screen = None
+        waited = 0.0
+        while waited < MENU_CLOSE_WAIT:
+            game.wait(0.3)
+            waited += 0.3
+            game.refresh()
+            if game.find(T.FIND_MATCH) is None:
+                return True
+    log.info("The battle menu still shows after %d taps beside it", MENU_CLOSE_TRIES)
+    return False
+
+
 SETTLE_STEPS = 10
 UNKNOWN_WAIT = 3.0  # seconds: loading screens and animations pass by themselves
 UNKNOWN_BEFORE_WORDS = 2  # unknown looks in a row before its words are read (see wordbuttons)
@@ -346,11 +397,11 @@ def settle(game: Game, steps: int | None = None) -> Screen:
             game.click(T.CLOSE_CHAT)
             game.screen = None
             game.wait(1)
-        elif _seen(game, T.FIND_MATCH) and game.back():
-            # The battle menu, left open (by a stop, or a round that failed): it has no X; Back closes it.
+        elif _seen(game, T.FIND_MATCH):
+            # The battle menu, left open by a round that failed.
             log.info("Closing the battle menu")
-            game.screen = None
-            game.wait(1.5)
+            if not close_battle_menu(game):
+                game.wait(UNKNOWN_WAIT)
         elif seen[-UNKNOWN_BEFORE_WORDS:] == [Screen.UNKNOWN] * UNKNOWN_BEFORE_WORDS and wordbuttons.tap_safe_word(game):
             # Still unknown after a wait (not a loading screen): something new from an update,
             # got past by its button's words ("Skip", "Continue", "Close", ...).

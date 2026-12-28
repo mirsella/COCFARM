@@ -17,77 +17,61 @@ Locked" (the Town Hall, until the buildings it lists are built).
 
 from __future__ import annotations
 
+from farmbot import hud
+
 import logging
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Iterable
 
 import cv2
 import numpy as np
 
-from farmbot import hud
+from farmbot.buildlistparts.windows import POPUP_CENTRE
+from farmbot.buildlistparts.reading import _tab_strip, tab_scale
 from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
-from farmbot.text import fraction_by_digits, pieces
+from farmbot.text import pieces
 from farmbot.vision import Match
+# (What farmbot/buildlistparts holds, and what's imported here only for it, stays
+# farmbot.tasks.build_list.<name>: tests, the bot and other tasks reach it there)
+from farmbot.buildlistparts.counters import (_read_free, BUILDERS, BUILDERS_ALONE, free_builders, free_lab, GOBLINS,
+                                             goblins, LAB, SEPARATOR_SCORE, TAB_COUNTER, tab_free)
+from farmbot.buildlistparts.layout import (BUILDER, BuildList, COST_ICONS, COST_THRESHOLD, HOME, HUD_SHIFT,
+                                           HUD_SHIFT_PX, ICON_COLUMN, leaving_town_hall, LIST_BOTTOM_FROM_BOTTOM,
+                                           LIST_PAGE, LIST_PANEL_W, LIST_STEP, LIST_SWIPE_FROM_BOTTOM, LIST_SWIPE_TO_Y,
+                                           LIST_SWIPE_X, LIST_TOP, PRICE_LEFT, PRICE_WIDTH, RESOURCE_FILTER, Row,
+                                           ROW_TAP_ABOVE, ROW_TAP_FROM_RIGHT, SLOW_SWIPE_MS, TAB_FROM_BOTTOM, TABS,
+                                           WALL_ROW_BAND)
+from farmbot.buildlistparts.looks import (LOOK_ALIKE, LOOK_SHIFT, LOOK_SIZE, LOOK_X, LOOK_Y, passed_over, row_look,
+                                          same_look, skip_key)
+from farmbot.buildlistparts.reading import (_grey, _left_out, _lit, _median_hsv, busy, BUSY_SATURATION, BUSY_STRIP,
+                                            BUSY_VALUE, END_BAND, END_BAND_X, END_BRIGHTEST, END_SATURATION,
+                                            GREY_SATURATION, list_ends_here, LIST_STILL, list_still, LIT_SATURATION,
+                                            LIT_VALUE, price_affordable, PRICE_PIXELS, priced, RED_PRICE, TAB_LIGHTER,
+                                            tab_open, TAB_STRIP, TABS_ALIKE, WHITE_PRICE)
+from farmbot.buildlistparts.windows import (_green, asks_for_gems, CONFIRM_PICTURE_H, CONFIRM_SIZES, GEM_ABOVE_BUTTON,
+                                            GEM_BELOW_BUTTON, GEM_LIKENESS, GEM_SCALES, green_confirm, GREEN_HUE,
+                                            GREEN_SATURATION, GREEN_VALUE, pay_button, PAY_GREEN, PAY_HEIGHT, PAY_ICON,
+                                            PAY_ICON_PIXELS, PAY_SIZE, PLACE_GAP, PLACE_GREEN, PLACE_ROW,
+                                            PLACE_THRESHOLD, placing, POPUP_AREA, shows_gems)
 
 log = logging.getLogger(__name__)
 
-# The list hangs on the screen's right edge, so on wider screens it's
-# measured from there: x from the right edge, y from the bottom.
-LIST_SWIPE_X = 247
-LIST_SWIPE_FROM_BOTTOM = 220  # where a swipe starts
-LIST_SWIPE_TO_Y = 250  # where a long swipe ends
-LIST_STEP = 150  # a short swipe: under two rows
-LIST_TOP = 70  # the list's rows start under its title...
-LIST_BOTTOM_FROM_BOTTOM = 110  # ...and end above its tabs
-LIST_PAGE = 400  # a swipe in a sorted list: under the list's height, so no row is skipped
-SLOW_SWIPE_MS = 900
 MAX_SORTED_SCROLLS = 30  # the whole list, top to bottom
 # Sorted Cost Max, a page whose cheapest row costs this many times the
 # budget is followed by one swiped past unread (two swipes in a row); a
 # swipe too far, onto a page that starts with a row it covers, is undone
 # a page at a time, so the dearest row it covers is never passed.
 FAR_PRICE = 3
-LIST_PANEL_W = 360  # the list's panel, from the screen's right edge
-LIST_STILL = 4  # mean change in the panel under this: it didn't scroll (a scroll: 40+;
-                # its own shimmer, ~1; the village beside it animates, so it's left out)
-# While the list is open it pushes the resource bar this many "Wall x"
-# heights to the left (487 px at 860 x 672).
-HUD_SHIFT = 23.2
-HUD_SHIFT_PX = 487  # the same, for when no "Wall x" is on show to measure by
-
-# The tabs along the list's bottom, x from the screen's right edge.
-TABS = {"buildings": 433, "army": 309, "equipment": 187, "pets": 65}
-TAB_FROM_BOTTOM = 58
 
 # The filter menu's buttons, in groups: one of each group can be on.
 TYPE_BUTTONS = (T.FILTER_ARMY, T.FILTER_DEFENSE, T.FILTER_HERO, T.FILTER_RESOURCE, T.FILTER_NEW,
                 T.FILTER_PERMANENT, T.FILTER_TROOPS, T.FILTER_SPELLS, T.FILTER_SIEGE)
 SORT_BUTTONS = (T.SORT_COST_MAX, T.SORT_COST_MIN)
-RESOURCE_FILTER = {"gold": T.FILTER_GOLD, "elixir": T.FILTER_ELIXIR, "dark": T.FILTER_DARK}
-LIT_SATURATION, LIT_VALUE = 180, 190  # on (yellow): 218, 234; off (brown): 125, 148
-GREY_SATURATION = 40  # a grey button: nothing of that type to upgrade, so it can't be picked
-
-COST_ICONS = {"gold": T.COST_GOLD, "elixir": T.COST_ELIXIR, "dark": T.COST_DARK}
-ICON_COLUMN = 90  # the cost icons sit this far from the screen's right edge, at most
-# A price icon is found from this likeness (the Town Hall row's, under its green tag: 0.85; anything else
-# in that column: 0.71 at most)
-COST_THRESHOLD = 0.78
-# A row's price, in icon heights left of its icon.
-PRICE_LEFT, PRICE_WIDTH = 8.0, 7.4
-ROW_TAP_FROM_RIGHT = 280  # where a row is tapped: on its name, clear of the price
-ROW_TAP_ABOVE = 0.6  # ...this many icon heights above the price line
-WALL_ROW_BAND = (-50, 0)  # a "Wall x" (or "Town Hall") text this far above a price is its row
 FREE_TAP_ABOVE = 1.0  # a "FREE" row (a new wall) is tapped this many "FREE" heights above the word
-
-# Putting a new building down: the red cross sits left of the green tick, at
-# the same height, this many tick widths from it (middle to middle).
-PLACE_GAP = (1.2, 3.5)
-PLACE_ROW = 0.5  # ...and no more than this many tick heights above or below it
-PLACE_GREEN = (35, 85), 100  # the tick's hue (from, to) and saturation at least: it can be built there
 PLACE_TIMEOUT = 3
-PLACE_THRESHOLD = 0.7  # the two together are found at a lower likeness than one alone (the map shows through)
 
 # What tapping a row did (upgrade_row): the first two started something.
 UPGRADED, PLACED, LOCKED, FAILED = "upgraded", "placed", "locked", ""
@@ -110,166 +94,9 @@ def started(outcome: str) -> bool:
     """Whether ``outcome`` means the upgrade or building got going."""
     return outcome in (UPGRADED, PLACED)
 
-# The first row of a tab, on its own: a dark grey bar (an upgrade or research
-# under way) or a brown heading/row.
-BUSY_STRIP = (277, 117, 92, 108)  # x from the right edge (from, to), y (from, to)
-BUSY_SATURATION = (50, 100)  # under way: 74; a heading: 118
-BUSY_VALUE = (85, 125)  # under way: 103; a heading: 78
 
-GREEN_HUE, GREEN_SATURATION, GREEN_VALUE = (30, 60), 80, 150  # the resource Confirm (40, 111, 226)
 CONFIRM_TIMEOUT = 3
 BB_CONFIRM_TIMEOUT = 5
-
-# The builder counter ("3/5": free of all) above the Build button, in Build
-# text heights from its middle.
-BUILDERS = (-3.0, -6.8, 2.75, 1.2)  # x, y, width, height
-# Before the laboratory (town hall 1-2) there's one counter, wider, centred
-# over Build, its number beside the builder's face ("[face] 2/2"): from
-# the face, at the same height. Its pieces before the number are skipped.
-BUILDERS_ALONE = (-1.6, -6.8, 3.2, 1.2)
-# The laboratory's counter, right of the builders' (the builder base's Star Laboratory: "0/1").
-LAB = (0.2, -6.8, 3.2, 1.2)
-# Where a goblin shows over the counters, in Build text heights from its
-# middle: the builders' left of it, the laboratory's right.
-GOBLINS = (-4.0, 4.0, -9.0, -5.5)  # x from, to; y from, to
-SEPARATOR_SCORE = 0.65  # the "/" reads as a poor digit
-# A tab's own counter ("1/2": free of all) under its picture: x either side
-# of the tab's middle, y from the bottom (top, height).
-TAB_COUNTER = (45, 55, 30)
-# The open tab is lighter than the others (V ~155 to ~114, ~100 if locked;
-# a window over the list dims them all alike), in a strip beside its picture:
-TAB_STRIP = (52, 42, 100, 20)  # x left of the tab's middle (from, to), y above the bottom (from, to)
-TAB_LIGHTER = 15  # brighter than every other tab by at least this (seen: 21 dimmed, 41 or more)
-TABS_ALIKE = 25  # ...which differ by less than this (seen: 14, a locked tab beside an open one)
-
-# The builder base's upgrade windows have no Confirm: the price itself is a
-# big green button, with the resource's icon in it (a gem button never has
-# a gold or elixir icon).
-PAY_GREEN = ((35, 150, 170), (50, 255, 255))  # HSV low, high
-PAY_SIZE = (150, 5000)  # this wide, and this many pixels, at least
-PAY_ICON = {"gold": ((18, 150, 170), (32, 255, 255)), "elixir": ((125, 120, 120), (160, 255, 255))}
-PAY_ICON_PIXELS = 500
-PAY_HEIGHT = 50  # px at least: the button is ~86 tall, a window's stat bars 13-28
-
-
-@dataclass(frozen=True)
-class BuildList:
-    """What differs between the villages' lists."""
-
-    tabs: dict[str, int]  # x from the screen's right edge
-    tab_from_bottom: int
-    resource_filter: dict[str, str]  # resource -> filter menu button
-    cost_icons: dict[str, str]  # resource -> a row's price icon
-    builder_base: bool = False
-    # The rows the bot leaves alone, by the words on them: walls (upgraded
-    # on their own, see village.py), and the Town Hall when it's left to the
-    # player (see ``leaving_town_hall``).
-    left_out: tuple[str, ...] = (T.WALL_SUGGESTION,)
-    allow_placement: bool = True
-
-    @property
-    def resources(self) -> tuple[str, ...]:
-        """The resources the list's prices are in."""
-        return tuple(self.cost_icons)
-
-
-HOME = BuildList(TABS, TAB_FROM_BOTTOM, RESOURCE_FILTER, COST_ICONS)
-
-
-def leaving_town_hall(lst: BuildList) -> BuildList:
-    """``lst``, with the Town Hall's row left alone too."""
-    return replace(lst, left_out=(*lst.left_out, T.TOWN_HALL_ROW))
-# The builder base's tabs are tapped higher: low down, a tap can miss them.
-BUILDER = BuildList({"buildings": 371, "army": 124}, 75, {"gold": T.BB_FILTER_GOLD, "elixir": T.BB_FILTER_ELIXIR},
-                    {"gold": T.BB_COST_GOLD, "elixir": T.BB_COST_ELIXIR}, builder_base=True)
-
-
-@dataclass(frozen=True)
-class Row:
-    kind: str  # "gold", "elixir" or "dark"
-    price: int
-    x: int  # the cost icon's middle
-    y: int
-    h: int  # the cost icon's height
-    # Its name line as a small black and white picture (see row_look): tells
-    # apart rows of one price. Left out of comparing rows (and of hashing).
-    look: tuple = field(default=(), compare=False, repr=False)
-
-
-# A row's name line: this many icon heights from the screen's right edge
-# (from, to: clear of the timer) and above the price line (from, to).
-LOOK_X = (20.0, 5.0)
-LOOK_Y = (1.65, 0.6)
-LOOK_SIZE = (120, 12)  # the name line shrunk to this many pixels across, down
-LOOK_SHIFT = 3  # columns a look may slide either way and still be the same
-LOOK_ALIKE = 0.3  # how far apart two looks of one name are at most (rows seen: <0.1 alike, >0.6 not)
-
-
-def row_look(screen: np.ndarray, y: int, h: int) -> tuple:
-    """The name over the price at ``y`` (its icon ``h`` tall): how much
-    white lettering each column of it has, shrunk to LOOK_SIZE; () if off
-    the screen."""
-    height, width = screen.shape[:2]
-    x0, x1 = max(width - round(LOOK_X[0] * h), 0), width - round(LOOK_X[1] * h)
-    y0, y1 = max(y - round(LOOK_Y[0] * h), 0), y - round(LOOK_Y[1] * h)
-    if x1 <= x0 or y1 <= y0:
-        return ()
-    hsv = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
-    white = ((hsv[..., 2] >= 200) & (hsv[..., 1] <= 70)).astype(np.uint8) * 255
-    grid = cv2.resize(white, LOOK_SIZE, interpolation=cv2.INTER_AREA) >= 96
-    return tuple(int(n) for n in grid.sum(axis=0))
-
-
-def same_look(a: tuple, b: tuple) -> bool:
-    """Whether two rows' looks are one name (slid a little either way).
-    Either not known: as good as."""
-    if not a or not b or len(a) != len(b):
-        return True
-    va, vb = np.array(a, float), np.array(b, float)
-    n = len(va)
-    for s in range(-LOOK_SHIFT, LOOK_SHIFT + 1):
-        pa, pb = va[max(s, 0):n + min(s, 0)], vb[max(-s, 0):n + min(-s, 0)]
-        if np.abs(pa - pb).sum() <= LOOK_ALIKE * max(pa.sum(), pb.sum(), 1):
-            return True
-    return False
-
-
-def passed_over(row: Row, skip: Iterable[tuple] | None) -> bool:
-    """Whether ``row`` is one in ``skip``: (resource, price, look) of the
-    rows that wouldn't upgrade. Another row of the same price isn't."""
-    return any(kind == row.kind and price == row.price and same_look(look, row.look)
-               for kind, price, *rest in (skip or ()) for look in [rest[0] if rest else ()])
-
-
-def skip_key(row: Row) -> tuple:
-    """What tells a row apart, for remembering the ones to pass over."""
-    return row.kind, row.price, row.look
-
-
-def _median_hsv(screen: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> tuple[float, float, float] | None:
-    patch = screen[max(y0, 0):max(y1, 1), max(x0, 0):max(x1, 1)]
-    if patch.size == 0:
-        return None
-    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-    return tuple(float(np.median(hsv[:, :, i])) for i in range(3))
-
-
-def _lit(screen: np.ndarray, match) -> bool:
-    """Whether a filter menu button is on (yellow): the strip of button
-    just above its text, or (the builder base's resource buttons, whose
-    icons fill them nearly to the top) just left of it."""
-    left = match.x - match.w // 2
-    for hsv in (_median_hsv(screen, left, match.y - match.h, match.x + match.w // 2, match.y - match.h // 2 - 2),
-                _median_hsv(screen, left - 14, match.y - 4, left - 4, match.y + 4)):
-        if hsv is not None and hsv[1] >= LIT_SATURATION and hsv[2] >= LIT_VALUE:
-            return True
-    return False
-
-
-def _grey(screen: np.ndarray, match) -> bool:
-    hsv = _median_hsv(screen, match.x - match.w // 2, match.y - match.h, match.x + match.w // 2,
-                      match.y - match.h // 2 - 2)
-    return hsv is not None and hsv[1] < GREY_SATURATION
 
 
 # The filter menu is waited on by what shows, not for set times (it opens
@@ -421,58 +248,6 @@ def _set_filter(game: Game, resource: str | None, kind: str | None, sort: str | 
     return ok, grey
 
 
-TAB_SCALES = np.arange(0.85, 1.101, 0.005)  # tab strips as drawn: 1.0 on Windows, 0.92 on a wide phone
-TAB_BORDER_DARK = 60  # a border between two tabs: a dark column (tabs themselves: 100+)
-
-
-def tab_scale(screen: np.ndarray, lst: BuildList = HOME) -> float:
-    """How wide the list's tabs are drawn, against ``lst.tabs`` (measured on
-    Windows). A wide phone's are narrower (borders at 455/342/228 px from the
-    right, not 494/371/247), so each is found by the dark borders between
-    them; 1.0 if they can't be seen (no list)."""
-    h, w = screen.shape[:2]
-    centres = sorted(lst.tabs.values())
-    borders = [(a + b) / 2 for a, b in zip(centres, centres[1:])]
-    reach = round(max(borders) * TAB_SCALES[-1]) + 3
-    if not borders or reach >= w:
-        return 1.0
-    band = cv2.cvtColor(screen[h - 100:h - 20, w - reach:], cv2.COLOR_BGR2HSV)[..., 2]
-    column = np.median(band, axis=0)[::-1]  # [i]: i px from the right edge
-    best, scale = None, 1.0
-    for s in TAB_SCALES:
-        dark = max(float(column[round(b * s) - 2:round(b * s) + 3].min()) for b in borders)
-        if dark < TAB_BORDER_DARK and (best is None or dark < best - 1 or (dark <= best + 1 and abs(s - 1) < abs(scale - 1))):
-            best, scale = dark, float(s)
-    return scale
-
-
-def _tab_strip(game: Game, lst: BuildList) -> tuple[int, float]:
-    # The safe inset stays brown to the right of the tabs on hole-punch
-    # phones. Measure their borders from the actual end of the list.
-    right = game.size[0] - hud.inset(game, measure_now=False)
-    return right, tab_scale(game._current()[:, :right], lst)
-
-
-def tab_open(game: Game, tab: str, lst: BuildList = HOME) -> bool | None:
-    """Whether ``tab`` is the list's open tab, lighter than the others,
-    which all look alike; None if that isn't what's seen (no list, say)."""
-    _, h = game.size
-    x0, x1, y0, y1 = TAB_STRIP
-    screen = game._current()
-    w, s = _tab_strip(game, lst)
-    light = {}
-    for name, x in lst.tabs.items():
-        hsv = _median_hsv(screen, w - round(s * (x + x0)), h - y0, w - round(s * (x + x1)), h - y1)
-        if hsv is None:
-            return None
-        light[name] = hsv[2]
-    brightest = max(light, key=light.get)
-    rest = [v for n, v in light.items() if n != brightest]
-    if light[brightest] - max(rest) < TAB_LIGHTER or max(rest) - min(rest) >= TABS_ALIKE:
-        return None  # none lighter, or the others unalike: not the tabs
-    return brightest == tab
-
-
 def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
     """Open ``tab``, unless it's open already. A tap on a tab is sometimes
     missed, so it's tapped once more if the tab still isn't lit (or, when
@@ -481,6 +256,8 @@ def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
     game.refresh()
     if tab_open(game, tab, lst):
         game.list_tab = (lst.builder_base, tab)
+        if mobile := getattr(game, "mobile", None):
+            mobile.observe_tab(game, tab, lst)
         return
     w, h = game.size
     title = (slice(20, 50), slice(w - 377, w - 77))
@@ -493,26 +270,9 @@ def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
         lit = tab_open(game, tab, lst)
         if lit or (lit is None and float(np.abs(game.screen[title].astype(np.int16) - before).mean()) > 5):
             game.list_tab = (lst.builder_base, tab)
+            if mobile := getattr(game, "mobile", None):
+                mobile.observe_tab(game, tab, lst)
             return
-
-
-def busy(game: Game) -> bool:
-    """Whether the open tab's first row is an upgrade under way (the
-    laboratory's research, a pet's upgrade): its dark grey bar."""
-    w, _ = game.size
-    x0, x1, y0, y1 = BUSY_STRIP
-    hsv = _median_hsv(game._current(), w - x0, y0, w - x1, y1)
-    return (hsv is not None and BUSY_SATURATION[0] <= hsv[1] <= BUSY_SATURATION[1]
-            and BUSY_VALUE[0] <= hsv[2] <= BUSY_VALUE[1])
-
-
-def _left_out(game: Game, lst: BuildList = HOME) -> list[int]:
-    """Where the names of the rows ``lst`` leaves alone are. Walls and the
-    Town Hall are only ever in the buildings' tab: elsewhere "Wall" is a
-    Wall Breaker's research, never left out."""
-    if tab_open(game, "buildings", lst) is False:
-        return []
-    return [m.y for name in lst.left_out if game.has(name) for m in game.find_all(name)]
 
 
 def rows(game: Game, kinds: tuple[str, ...] = ("gold", "elixir", "dark"), lst: BuildList = HOME) -> list[Row]:
@@ -524,35 +284,6 @@ def rows(game: Game, kinds: tuple[str, ...] = ("gold", "elixir", "dark"), lst: B
     return [r for _, r in priced(game, kinds, lst) if r is not None]
 
 
-def priced(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME) -> list:
-    """Every cost icon on show, top to bottom, with its row: (icon, Row),
-    or (icon, None) when its price couldn't be read (drawn red, mostly;
-    see ``price_affordable``)."""
-    w, h = game.size
-    screen = game._current()
-    column = Rect(w - hud.inset(game, False) - ICON_COLUMN, LIST_TOP, ICON_COLUMN, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP)
-    walls = _left_out(game, lst)
-    found = []
-    for kind in kinds:
-        if not game.has(lst.cost_icons[kind]):
-            continue
-        for m in game.find_all(lst.cost_icons[kind], threshold=COST_THRESHOLD, region=column):
-            if any(WALL_ROW_BAND[0] <= y - m.y <= WALL_ROW_BAND[1] for y in walls):
-                continue
-            price = game.vision.read_number(screen, Rect(m.x - round(PRICE_LEFT * m.h), m.y - m.h // 2 - 2,
-                                                         round(PRICE_WIDTH * m.h), m.h + 4), T.LOOT_FONT)
-            found.append((m, Row(kind, price, m.x, m.y, m.h, row_look(screen, m.y, m.h)) if price else None))
-    return sorted(found, key=lambda f: f[0].y)
-
-
-# Under the list's last row is its plain dark brown background: when the
-# band just above the tabs is that, the whole list is on show and a swipe
-# can't bring more (rows: V p90 ~180, saturation ~109; the background: ~88,
-# ~130; a list dimmed by a window over it: 104, 109, so it's still swiped).
-END_BAND = (95, 5)  # y above the list's bottom (from, to)
-END_BAND_X = (340, 20)  # x from the right edge (from, to)
-END_BRIGHTEST = 120  # V's 90th percentile under this...
-END_SATURATION = 120  # ...and saturation's median at least this
 TOWN_HALL_SCROLLS = 3  # pages of a Cost Max list looked through for the Town Hall (it's among the dearest)
 
 
@@ -607,31 +338,6 @@ def town_hall_row(game: Game, kinds: tuple[str, ...] = ("gold",),
         if list_still(before, game.screen):
             return None, seen
     return None, seen
-
-
-def list_ends_here(game: Game) -> bool:
-    """Whether the list's last row is on show: below it, down to the tabs,
-    the list's empty background. Then there's nothing to scroll to."""
-    screen = game._current()
-    h, w = screen.shape[:2]
-    bottom = h - LIST_BOTTOM_FROM_BOTTOM
-    band = screen[bottom - END_BAND[0]:bottom - END_BAND[1], w - END_BAND_X[0]:w - END_BAND_X[1]]
-    if band.size == 0:
-        return False
-    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
-    return (float(np.percentile(hsv[..., 2], 90)) < END_BRIGHTEST
-            and float(np.median(hsv[..., 1])) >= END_SATURATION)
-
-
-def list_still(before: np.ndarray | None, after: np.ndarray | None) -> bool:
-    """Whether the list's panel looks the same in both screenshots: a swipe
-    didn't move it (its end). Only the panel is compared: the village
-    beside it never stops moving."""
-    if before is None or after is None or before.shape != after.shape:
-        return False
-    h, w = after.shape[:2]
-    area = (slice(LIST_TOP, h - LIST_BOTTOM_FROM_BOTTOM), slice(max(w - LIST_PANEL_W, 0), w))
-    return float(np.abs(after[area].astype(np.int16) - before[area].astype(np.int16)).mean()) < LIST_STILL
 
 
 def settle_list(game: Game, looks: int = 4) -> None:
@@ -921,6 +627,9 @@ def to_top(game: Game) -> None:
             return
 
 
+LIST_SCREENS = Path("screens/upgrade_list")  # lists with a row whose name couldn't be read, to learn it from
+
+
 @_swiping
 def _names_to_the_end(game: Game, lst: BuildList, which: str) -> set[str] | None:
     from farmbot.tasks import row_names
@@ -938,9 +647,18 @@ def _names_to_the_end(game: Game, lst: BuildList, which: str) -> set[str] | None
         named = row_names.match(found, lines)
         # (A row at the list's top edge may have its name cut off: read on the page before.)
         unread = [r for r in found if named[r] is None and r.y + WALL_ROW_BAND[0] >= LIST_TOP]
+        if unread:  # a "New" building's name is green, which reads worse: again with it made white
+            green = row_names.read(game, lst, which, green=True) or []
+            named = row_names.match(unread, green)
+            seen |= {n for n in named.values() if n}
+            unread = [r for r in unread if named[r] is None]
         if unread:
-            log.info("Upgrades: %d row(s) of the list without a name read: not sure what's left to upgrade",
-                     len(unread))
+            from farmbot.tasks.village import _keep_screen
+
+            log.info("Upgrades: %d row(s) of the list without a name read (at height %s; the screen is kept in "
+                     "%s): not sure what's left to upgrade", len(unread), ", ".join(str(r.y) for r in unread),
+                     LIST_SCREENS)
+            _keep_screen(LIST_SCREENS, game.screen)
             return None
         seen |= {n for _, n in lines if n}
         if list_ends_here(game):
@@ -951,11 +669,6 @@ def _names_to_the_end(game: Game, lst: BuildList, which: str) -> set[str] | None
         if list_still(before, game.screen):
             return seen
     return None
-
-
-RED_PRICE = ((8, 172), 120, 150)  # hue at most / at least, saturation, value: a price drawn red
-WHITE_PRICE = (50, 200)  # saturation at most, value at least: a price drawn white
-PRICE_PIXELS = 200  # of the one colour, the other next to none (a dimmed list has neither)
 
 
 def top_row_affordable(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME) -> bool | None:
@@ -975,102 +688,6 @@ def top_row_affordable(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME
     return price_affordable(game.screen, min(icons, key=lambda i: i.y))
 
 
-def price_affordable(screen: np.ndarray, m: Match) -> bool | None:
-    """Whether the price beside cost icon ``m`` is drawn white (can be paid)
-    or red (can't); ``None`` if it can't be told."""
-    x0, y0 = m.x - round(PRICE_LEFT * m.h), m.y - m.h // 2 - 2
-    area = cv2.cvtColor(screen[max(y0, 0):y0 + m.h + 4, max(x0, 0):x0 + round(PRICE_WIDTH * m.h)],
-                        cv2.COLOR_BGR2HSV)
-    (hue_low, hue_high), sat, val = RED_PRICE
-    red = int(np.count_nonzero(((area[..., 0] <= hue_low) | (area[..., 0] >= hue_high))
-                               & (area[..., 1] >= sat) & (area[..., 2] >= val)))
-    white = int(np.count_nonzero((area[..., 1] <= WHITE_PRICE[0]) & (area[..., 2] >= WHITE_PRICE[1])))
-    if red >= PRICE_PIXELS and white < PRICE_PIXELS // 4:
-        return False
-    if white >= PRICE_PIXELS and red < PRICE_PIXELS // 4:
-        return True
-    return None
-
-
-# Sizes the upgrade window's Confirm is looked for at when the window is
-# open but it isn't seen: a display at another density than the pictures'
-# draws the game's windows bigger or smaller than its HUD says.
-CONFIRM_SIZES = (0.8, 0.87, 0.94, 1.08, 1.15, 1.22, 1.29)
-CONFIRM_PICTURE_H = 20  # px tall the Confirm picture is: the green looked at goes by it
-
-
-def green_confirm(game: Game, any_size: bool = False) -> Match | None:
-    """The upgrade window's Confirm that pays in resources: green. (The grey
-    one next to it spends a Hammer magic item: never pressed.) ``any_size``:
-    looked for at CONFIRM_SIZES too (slow: only once the window is open)."""
-    found = game.find_all(T.UPGRADE_CONFIRM)
-    if not found and any_size:
-        found = game.find_any_size(T.UPGRADE_CONFIRM, CONFIRM_SIZES)
-        if found:
-            log.info("Upgrades: the upgrade window's Confirm is drawn at %.2fx its picture's size",
-                     found[0].h / CONFIRM_PICTURE_H)
-    for m in found:
-        k = m.h / CONFIRM_PICTURE_H  # the green under the word, at the button's size
-        hsv = _median_hsv(game.screen, m.x - round(60 * k), m.y + round(20 * k), m.x + round(60 * k),
-                          m.y + round(45 * k))
-        if (hsv and GREEN_HUE[0] <= hsv[0] <= GREEN_HUE[1] and hsv[1] >= GREEN_SATURATION
-                and hsv[2] >= GREEN_VALUE):
-            return m
-    return None
-
-
-def pay_button(game: Game, kind: str) -> tuple[int, int] | None:
-    """A builder base upgrade window's price button, if it pays in ``kind``
-    (gold or elixir): a wide bright green area, a button's height, with
-    that resource's icon in it. (Not just the biggest: a stat bar filled
-    green, as a Mine's "Effect tile range", can be bigger than the button.)"""
-    if kind not in PAY_ICON:
-        return None
-    hsv = cv2.cvtColor(game.screen, cv2.COLOR_BGR2HSV)
-    count, _, stats, centres = cv2.connectedComponentsWithStats(cv2.inRange(hsv, *PAY_GREEN))
-    found = []
-    for i in range(1, count):
-        x, y, w, h, area = (int(v) for v in stats[i])
-        if w >= PAY_SIZE[0] and area >= PAY_SIZE[1] and w >= 2 * h and h >= PAY_HEIGHT:
-            found.append((area, x, y, w, h, centres[i]))
-    for _, x, y, w, h, (cx, cy) in sorted(found, key=lambda f: -f[0]):
-        if np.count_nonzero(cv2.inRange(hsv[y:y + h, x:x + w], *PAY_ICON[kind])) >= PAY_ICON_PIXELS:
-            return round(cx), round(cy)
-    return None
-
-
-GEM_SCALES = (0.5, 0.6, 0.7, 0.85, 1.0, 1.2)  # gem icons in windows are drawn at many sizes
-GEM_LIKENESS = 0.8
-POPUP_AREA = (150, 1000)  # x range of a centred window: clear of the resource bar's own gem
-# (on a 1177-wide screen: the window is centred, so a wider one, a phone's, shifts it right)
-POPUP_CENTRE = 588
-GEM_BELOW_BUTTON = 80  # an upgrade window's price is this far below its button's label (home) or middle
-# And no further above it: higher up, with Buildings & Heroes open, is the
-# resource bar's own gem count (moved left, into the window's x range).
-GEM_ABOVE_BUTTON = 250
-
-
-def shows_gems(screen: np.ndarray, top: int, bottom: int, gem: np.ndarray) -> bool:
-    """True if a gem icon is anywhere in the window between ``top`` and
-    ``bottom`` (bot px)."""
-    shift = screen.shape[1] // 2 - POPUP_CENTRE  # 0 on a 1177-wide screen; a phone's window sits further right
-    area = screen[max(top, 0):bottom, POPUP_AREA[0] + shift:POPUP_AREA[1] + shift]
-    for scale in GEM_SCALES:
-        icon = cv2.resize(gem, None, fx=scale, fy=scale)
-        if area.shape[0] < icon.shape[0] or area.shape[1] < icon.shape[1]:
-            continue
-        if cv2.matchTemplate(area, icon, cv2.TM_CCOEFF_NORMED).max() >= GEM_LIKENESS:
-            return True
-    return False
-
-
-def asks_for_gems(game: Game, button_y: int) -> bool:
-    """True if the upgrade window whose pay button is at ``button_y`` shows
-    a gem near that button (or gems can't be looked for)."""
-    if not game.has(T.GEM):
-        return True  # can't check, so don't risk it
-    [(_, gem)] = game.vision.library.get(T.GEM)[:1]
-    return shows_gems(game.screen, max(120, button_y - GEM_ABOVE_BUTTON), button_y + GEM_BELOW_BUTTON, gem)
 
 
 LIST_X_CORNER = 120  # px: the list's own X is this near the screen's right edge, a window's X isn't
@@ -1173,8 +790,15 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     if confirm is not None and touch is not None and touch != game.device.player_touch:
         log.warning("Upgrades: player input since selecting this row; leaving it alone")
         confirm = None
+    if confirm is not None and phone_home and (mobile := getattr(game, "mobile", None)):
+        if not mobile.can_pay(game.list_tab[1]):
+            log.warning("Upgrades: payment no longer authorised; closing the window")
+            confirm = None
     if confirm is not None:
-        game.tap(*confirm)
+        if phone_home:
+            game.tap_once(*confirm)
+        else:
+            game.tap(*confirm)
         game.wait(UPGRADE_WAIT)
     elif locked:
         log.info("Upgrades: that upgrade is locked until other buildings are built; on to the next")
@@ -1190,27 +814,6 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     # was); a busy laboratory offers its Goblin Researcher for gems.
     close_windows(game, list_y)
     return UPGRADED if confirm is not None else LOCKED if locked else FAILED
-
-
-def placing(game: Game) -> tuple[Match, Match] | None:
-    """The green tick and red cross over a building being put down, if one
-    is: the tick with the cross just left of it, at the same height (either
-    alone could be something else on the map)."""
-    if not (game.has(T.PLACE_OK) and game.has(T.PLACE_CANCEL)):
-        return None
-    crosses = game.find_all(T.PLACE_CANCEL, threshold=PLACE_THRESHOLD)
-    for tick in game.find_all(T.PLACE_OK, threshold=PLACE_THRESHOLD):
-        for cross in crosses:
-            gap = (tick.x - cross.x) / max(tick.w, 1)
-            if PLACE_GAP[0] <= gap <= PLACE_GAP[1] and abs(tick.y - cross.y) <= PLACE_ROW * tick.h:
-                return tick, cross
-    return None
-
-
-def _green(screen: np.ndarray, m: Match) -> bool:
-    hsv = _median_hsv(screen, m.x - m.w // 2, m.y - m.h // 2, m.x + m.w // 2, m.y + m.h // 2)
-    (low, high), saturation = PLACE_GREEN
-    return hsv is not None and low <= hsv[0] <= high and hsv[1] >= saturation
 
 
 def place(game: Game) -> bool:
@@ -1279,108 +882,3 @@ def place_free(game: Game, m: Match) -> bool:
     game.wait(ROW_TAP_WAIT)
     game.refresh()
     return place(game)
-
-
-def free_builders(game: Game) -> int | None:
-    """Free builders, from the counter above the Build button ("3/5": 3).
-    With every builder busy the game offers its Goblin Builder (a goblin over
-    the counter, "1/7"), who costs gems: 0."""
-    if not game.has(T.BUILD):
-        return None
-    game.refresh()
-    build = game.find(T.BUILD)
-    if build is None:
-        return None
-    if "builder" in goblins(game, build):
-        return 0
-    h = build.h
-
-    def at(box: tuple[float, float, float, float]) -> Rect:
-        x, y, width, height = box
-        return Rect(build.x + round(x * h), build.y + round(y * h), round(width * h), round(height * h))
-
-    free = _read_free(game, at(BUILDERS))
-    if free is None:
-        # Nothing where the builders' counter is when there are two: one
-        # counter only, the number beside the face.
-        free = _read_free(game, at(BUILDERS_ALONE), lead=True)
-    return free
-
-
-def free_lab(game: Game) -> int | None:
-    """The laboratory's free count, from its counter above the Build button
-    beside the builders' ("0/1": busy). None if it can't be read."""
-    if not game.has(T.BUILD):
-        return None
-    game.refresh()
-    build = game.find(T.BUILD)
-    if build is None:
-        return None
-    if "lab" in goblins(game, build):
-        return 0
-    h = build.h
-    x, y, width, height = LAB
-    return _read_free(game, Rect(build.x + round(x * h), build.y + round(y * h), round(width * h),
-                                 round(height * h)))
-
-
-def goblins(game: Game, build: Match | None = None) -> set[str]:
-    """The counters above the Build button that show a goblin ("builder",
-    "lab"): the Goblin Builder or Goblin Researcher, offered for gems once
-    the real ones are busy."""
-    if not game.has(T.GOBLIN):
-        return set()
-    build = build or game.find(T.BUILD)
-    if build is None:
-        return set()
-    h = build.h
-    x0, x1, y0, y1 = GOBLINS
-    found = set()
-    threshold = 0.73 if hud.on_phone(game) else None
-    for goblin in game.vision.find_all(game._current(), T.GOBLIN, threshold=threshold, region=Rect(
-            build.x + round(x0 * h), build.y + round(y0 * h), round((x1 - x0) * h), round((y1 - y0) * h))):
-        found.add("builder" if goblin.x < build.x else "lab")
-    return found
-
-
-def tab_free(game: Game, tab: str, lst: BuildList = HOME) -> int | None:
-    """The free count under a tab's picture ("1/2": 1): builders under
-    Buildings & Heroes, researchers under the builder base's Army Upgrades."""
-    _, h = game.size
-    half, top, height = TAB_COUNTER
-    right, scale = _tab_strip(game, lst)
-    x = right - round(scale * lst.tabs[tab])
-    region = Rect(x - half, h - top, 2 * half, height)
-    if not lst.builder_base and hud.on_phone(game):
-        # A green Goblin Researcher counts as "1/2" even while the free
-        # lab is busy. The same offer changes six builders to seven.
-        pair = fraction_by_digits(game.screen[h - top:h - top + height, x - half:x + half], game.vision.font)
-        if not pair or pair[0] > pair[1]:
-            return None
-        if pair[1] > (6 if tab == "buildings" else 1):
-            return 0
-        if tab != "pets" and game.has(T.GOBLIN) and game.find(
-                T.GOBLIN, threshold=0.73, region=Rect(x - half, h - 110, 2 * half, 55)):
-            return 0
-        return pair[0]
-    return _read_free(game, region)
-
-
-def _read_free(game: Game, region: Rect, lead: bool = False) -> int | None:
-    """The number before the "/" in ``region``; with ``lead``, what comes
-    before the number (the builder's face) is skipped, and the "/" must
-    follow it."""
-    font = game.vision.font(T.LOOT_FONT)
-    digits = []
-    for _, mask in pieces(game._current(), region):
-        char, score = font.classify(mask)
-        if score < SEPARATOR_SCORE or not char.isdigit():
-            if lead and not digits:
-                continue  # (the face)
-            if lead:
-                return int("".join(digits))  # the "/" (or what ends the number)
-            break  # the "/": the free count is before it
-        digits.append(char)
-    if lead:
-        return None  # no "/" after it: not the counter
-    return int("".join(digits)) if digits else None

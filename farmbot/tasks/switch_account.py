@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 import cv2
@@ -35,6 +35,12 @@ CARD_HEIGHT = (0.08, 0.3)  # of the screen's height
 OCR_HEIGHT = 1344  # the list is read at this height: its small grey names are missed smaller
 NAME_SATURATION = 40  # above it a pixel is colour (emoji, icons), not the names' black and grey
 EMOJI_PAD = 2  # px around an emoji's coloured parts also made white
+NAME_GREY = 153  # the grey a village's name and Town Hall are written in (every letter; the ground is white)
+# How far off it a letter's darkest point is, at most, on screens of any size (measured: 124-173 for most
+# letters, up to 215 for an "l" or a dot, its stroke a pixel wide).
+GREY_DARKER, GREY_LIGHTER, GREY_THIN = 35, 25, 77
+THIN = 0.17  # of the line's height: no wider than this, it's an "l", an "i" or a dot
+EMOJI_TALLEST = 0.06  # of the screen's height: anything bigger isn't an emoji in a name
 MAX_SWIPES = 6  # the list scrolls with many accounts (Supercell ID keeps up to about 20)
 MORE_BELOW = 0.7  # the last account's card ends below this share of the screen: the list may go on
 # A card's lines sit in three rows (share of its height, at their middle): the
@@ -62,14 +68,15 @@ class Card:
     # Where each line sits on the card (its middle, as a share of the card's
     # height), or nothing (a card made without them: its lines in the usual order).
     rows: tuple[float, ...] = ()
+    beside: tuple[str, ...] = field(default=(), compare=False)  # the keys of the other cards on that screen
 
     @property
     def key(self) -> str:
         """What tells it apart across looks: its Supercell ID name (the top
         line, plain letters), letters OCR mixes up made one (:func:`same_key`).
         "" if the top line wasn't read."""
-        if self.rows and self.rows[0] >= TOP_ROW:
-            return ""
+        if self.rows:  # (every piece of it, as OCR may split it)
+            return same_key("".join(line for line, row in zip(self.lines, self.rows) if row < TOP_ROW))
         return same_key(self.lines[0])
 
     @property
@@ -137,9 +144,9 @@ def cards_in(boxes: list[tuple[int, int, int, int]], lines: list[tuple[int, int,
     for x, y, w, h in boxes:
         inside = [((ly + lh / 2 - y) / h, lx, text) for lx, ly, lw, lh, text in lines
                   if x <= lx + lw / 2 <= x + w and y <= ly + lh / 2 <= y + h]
-        # By row, then left to right in a row (a name OCR split at an emoji, in order).
-        inside.sort(key=lambda r: (0 if r[0] < TOP_ROW else 2 if r[0] > BOTTOM_ROW else 1, r[1] if
-                                   TOP_ROW <= r[0] <= BOTTOM_ROW else r[0]))
+        # By row, then left to right in a row (a name OCR split, in order).
+        inside.sort(key=lambda r: (0 if r[0] < TOP_ROW else 2 if r[0] > BOTTOM_ROW else 1,
+                                   r[1] if r[0] <= BOTTOM_ROW else r[0]))
         if len(inside) >= 2:
             cards.append(Card(x, y, w, h, tuple(text for _, _, text in inside),
                               tuple(round(row, 3) for row, _, _ in inside)))
@@ -160,6 +167,34 @@ def without_emoji(screen: np.ndarray) -> np.ndarray:
     _, _, stats, _ = cv2.connectedComponentsWithStats(colour)
     for x, y, w, h, _ in stats[1:]:  # (its grey parts too: a sword's blade, a cup's rim)
         plain[max(0, y - EMOJI_PAD):y + h + EMOJI_PAD, max(0, x - EMOJI_PAD):x + w + EMOJI_PAD] = 255
+    # What's grey of an emoji mostly grey sticks out of that box (a white cup round its brown coffee:
+    # read as an "e" one time and a "v" the next). It's one piece with the colour; a letter never is.
+    drawn = (cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY) < CARD_WHITE).astype(np.uint8)
+    _, pieces, stats, _ = cv2.connectedComponentsWithStats(drawn, connectivity=4)
+    tallest = EMOJI_TALLEST * screen.shape[0]
+    for piece in np.unique(pieces[(colour > 0) & (drawn > 0)]):
+        x, y, w, h, _ = stats[piece]
+        if piece and h <= tallest and w <= tallest:  # (not the list's own grey, nor the blue beside it)
+            plain[y:y + h, x:x + w][pieces[y:y + h, x:x + w] == piece] = 255
+    return plain
+
+
+def only_letters(line: np.ndarray, thin: float | None = None) -> np.ndarray:
+    """``line`` (a village's name on its card) with only what's written in
+    the letters' own grey left. Whatever else is drawn there is an emoji,
+    known or not: this asks what a letter looks like, never what an emoji does.
+    ``thin``: the width up to which a letter may be paler (px)."""
+    thin = THIN * line.shape[0] if thin is None else thin
+    level = cv2.cvtColor(line, cv2.COLOR_BGR2GRAY) if line.ndim == 3 else line
+    drawn = (level < CARD_WHITE).astype(np.uint8)
+    count, pieces, stats, _ = cv2.connectedComponentsWithStats(drawn, connectivity=8)
+    darkest = np.full(count, 255, np.int32)
+    np.minimum.at(darkest, pieces.ravel(), level.ravel())
+    palest = np.where(stats[:, cv2.CC_STAT_WIDTH] <= thin, GREY_THIN, GREY_LIGHTER)
+    other = (darkest < NAME_GREY - GREY_DARKER) | (darkest > NAME_GREY + palest)
+    other[0] = False
+    plain = line.copy()
+    plain[other[pieces]] = 255
     return plain
 
 
@@ -184,12 +219,16 @@ def read_cards(game: Game) -> list[Card]:
                  for x, y, w, h, text in accounts.read_lines(picture[:, left:], zoom)]
         return cards_in(boxes, [line for line in lines if line[4]])
 
-    cards = read(without_emoji(screen))
+    plain = without_emoji(screen)
+    for x, y, w, h in boxes:
+        rows, columns = slice(y + round(TOP_ROW * h), y + round(BOTTOM_ROW * h)), slice(x, x + w)
+        plain[rows, columns] = only_letters(plain[rows, columns])
+    cards = read(plain)
     if any(not c.whole or not c.village for c in cards):
         again = {(c.x, c.y): c for c in read(screen)}
         # Only a card already found (two lines or more) is completed: never "Log in" made one.
         cards = [_better(c, again.get((c.x, c.y))) for c in cards]
-    return cards
+    return [replace(c, beside=tuple(o.key for o in cards if o is not c and o.key)) for c in cards]
 
 
 def _better(card: Card, again: Card | None) -> Card:

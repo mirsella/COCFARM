@@ -71,7 +71,7 @@ def test_pictures_page_saves_a_crop(tmp_path):
     save_config(cfg, tmp_path / "farmbot.toml")
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
-        window.show_page("Advanced", "pictures")
+        window.show_page("Settings", "pictures")
         # Nothing is in place, so the first required picture is selected.
         assert window.selected_picture().name == T.BATTLE
         window.canvas.resize(1000, 460)

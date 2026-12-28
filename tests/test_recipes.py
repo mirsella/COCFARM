@@ -72,7 +72,7 @@ class _Game:
         if self.page >= 0:
             for name, y in self.pages[min(self.page, len(self.pages) - 1)]:
                 n, e = _row(screen, y)
-                self.lines += [(n, name.upper()), (e, "Edit")]
+                self.lines += [(n, name.upper()), (e, "Edit"), (Rect(685, y + 2, 50, 11), "0/352")]
         self.screen = screen
         return screen
 
@@ -116,6 +116,28 @@ def test_use_is_pressed_on_the_recipe_named_scrolling_to_it(game_window):
     assert closed == [True]
 
 
+@pytest.mark.parametrize("readable", ["all", "no heroes", "nothing", "breaks"])
+def test_the_army_there_is_told_right_before_use_and_a_read_that_fails_stops_nothing(game_window, monkeypatch, readable):
+    from farmbot.tasks import army as A
+
+    mine = [{"id": 4000001, "count": 60}]
+
+    def read(game, heroes=True):
+        if readable == "breaks":
+            raise IndexError("a card cut off at the window's edge")
+        if readable == "nothing" or heroes and readable == "no heroes":
+            raise A.ArmyReadError("a hero the bot has no picture for")
+        return mine, {}
+
+    monkeypatch.setattr(A, "read_army", read)
+    make, _ = game_window
+    game, told = make([[("Army 1", 273), ("Army 2", 473)]]), []
+    assert R.use_recipe(game, "Lavaloon", using=told.append) is False and told == []  # (nothing changes)
+    game = make([[("Army 1", 273), ("Army 2", 473)]])
+    assert R.use_recipe(game, "Army 2", using=lambda old: told.append((old, len(game.taps)))) is True
+    assert told == ([] if readable in ("nothing", "breaks") else [(mine, 1)]) and len(game.taps) == 2  # (after the tab, before Use)
+
+
 def test_a_recipe_not_there_is_looked_for_to_the_end_of_the_list_and_nothing_pressed(game_window):
     make, closed = game_window
     game = make([[("Army 1", 273), ("Army 2", 473)], [("Army 3", 283)]])
@@ -129,9 +151,10 @@ def test_the_bot_uses_the_recipe_once_each_time_it_changes(monkeypatch):
 
     used = []
     results = iter([True, None, None, None, False])
-    monkeypatch.setattr(R, "use_recipe", lambda game, name: used.append(name) or next(results))
+    monkeypatch.setattr(R, "use_recipe", lambda game, name, **k: used.append(name) or next(results))
     b = B.Bot.__new__(B.Bot)
     b.config, b.game, b._recipe_done, b._recipe_tries = Config(), None, None, 0
+    b._account, b._village_path = "Ava", lambda name: None
     b._army_recipe()
     assert used == []  # none set: the army is left as it is
     b.config.attack.recipe = " Army  2 "
@@ -171,6 +194,7 @@ CARD = 56  # px: a recipe's card (the list's cards are smaller than My Army's)
 FRAME = (235, 190, 110)  # BGR: a card's light blue frame
 ARCHER, GIANT, RAGE, SKY_WAGON, VALKYRIE = 4000001, 4000003, 26000002, 4000188, 4000012
 WARDEN, CHAMPION = 28000002, 28000004
+SNEAKY_GOBLIN, SUPER_WALL_BREAKER = 4000055, 4000028
 
 
 def _picture(slug):
@@ -192,22 +216,41 @@ def _card(screen, slug, x, y, count=None, size=CARD):
     art = Rect(x + int(size * left), y + int(size * top), int(size * (right - left)), int(size * (bottom - top)))
     screen[art.y:art.y + art.h, art.x:art.x + art.w] = cv2.resize(_picture(slug), (art.w, art.h))
     if count is not None:
-        gx = x + 1
-        for name in ["x"] + list(str(count).replace("11", "T")):
-            glyph = _glyph("11" if name == "T" else name)
-            h, w = glyph.shape
-            screen[y + 1:y + 1 + h, gx:gx + w] = cv2.cvtColor(glyph, cv2.COLOR_GRAY2BGR)
-            gx += w - 2
+        _count_glyphs(screen, x, y, count)
 
 
-def _panel(screen, top, cards=(), heroes=(), castle=(), header=(0, 0, 0, 0), name="Ava's army"):
+def _count_glyphs(screen, x, y, count):
+    gx = x + 1
+    for name in ["x"] + list(str(count).replace("11", "T")):
+        glyph = _glyph("11" if name == "T" else name)
+        h, w = glyph.shape
+        screen[y + 1:y + 1 + h, gx:gx + w] = cv2.cvtColor(glyph, cv2.COLOR_GRAY2BGR)
+        gx += w - 2
+
+
+def _super_card(screen, slug, x, y, count, size=CARD):
+    """A super troop's card when it isn't active: faded into the row's
+    brown, its art above a green Activate, its "xN" in the top left."""
+    screen[y:y + size, x:x + size] = (62, 78, 112)  # (about the row's own brown)
+    top, bottom, left, right = R.SUPER_ART
+    picture = cv2.imread(os.path.join(TEMPLATES, "army", "activate", f"{slug}.png"))
+    art = Rect(x + int(size * left), y + int(size * top), int(size * (right - left)), int(size * (bottom - top)))
+    screen[art.y:art.y + art.h, art.x:art.x + art.w] = cv2.resize(picture, (art.w, art.h), interpolation=cv2.INTER_AREA)
+    screen[y + int(size * 0.62):y + int(size * 0.85), x + int(size * 0.1):x + int(size * 0.9)] = GREEN  # Activate
+    _count_glyphs(screen, x, y, count)
+
+
+def _panel(screen, top, cards=(), heroes=(), castle=(), header=(0, 0, 0, 0), name="Ava's army", supers=()):
     """One recipe as the list shows it, its name at (145, top): the header's
-    totals (as the OCR reads them), the cards' row, the heroes' row (each
+    totals (as the OCR reads them), the cards' row (``supers``' first: super
+    troops not active), the heroes' row (each
     portrait with two equipment icons and a pet beside it), the castle icon
     and the Clan Castle's troops right of it, and Use, Edit, Share. Returns
     its OCR lines."""
     name_rect, edit = _row(screen, top)
-    for i, (slug, n) in enumerate(cards):
+    for i, (slug, n) in enumerate(supers):
+        _super_card(screen, slug, 116 + 61 * i, top + 29, n)
+    for i, (slug, n) in enumerate(cards, len(supers)):
         _card(screen, slug, 116 + 61 * i, top + 29, n)
     y = top + 97
     for i, slug in enumerate(heroes):
@@ -252,6 +295,22 @@ def test_a_recipe_panel_is_read_with_its_counts_and_heroes():
                     {"id": SKY_WAGON, "count": 1}, {"id": WARDEN, "count": 1}, {"id": CHAMPION, "count": 1}]
 
 
+def test_super_troops_not_active_are_read_by_their_own_art():
+    from farmbot.tasks import army as A
+
+    screen = _screen()
+    lines = _panel(screen, 273, supers=[("sneaky_goblin", 68), ("super_wall_breaker", 17)], cards=[("archer", 4)],
+                   heroes=("grand_warden",), header=(68 * 3 + 17 * 8 + 4, 0, 0, 0))
+    band = Rect(109, 291, 870, 66)
+    assert len(A._cards_in(screen, band)) != 3  # (the faded cards aren't told apart by their colour)
+    assert _read_one(lines, screen) == ("Ava's army", [
+        {"id": SNEAKY_GOBLIN, "count": 68}, {"id": SUPER_WALL_BREAKER, "count": 17}, {"id": ARCHER, "count": 4},
+        {"id": WARDEN, "count": 1}], False)
+    screen = _screen()  # (a card without an Activate isn't taken for a super troop's)
+    lines = _panel(screen, 273, cards=[("archer", 4)], header=(4, 0, 0, 0))
+    assert R._activate(screen, Rect(116, 302, CARD, CARD)) is False
+
+
 def test_a_panel_whose_totals_dont_add_up_is_kept_unread(caplog):
     screen = _screen()
     lines = _panel(screen, 273, cards=[("archer", 23), ("giant", 11)], header=(79, 0, 0, 0))
@@ -262,6 +321,40 @@ def test_a_panel_whose_totals_dont_add_up_is_kept_unread(caplog):
     lines = _panel(screen, 273, cards=[("archer", 23)], header=(23, 0, 0, 0))
     screen[302 + 20:302 + 40, 116 + 15:116 + 40] = (0, 0, 255)
     assert _read_one(lines, screen) == ("Ava's army", None, True)
+
+
+def test_a_total_read_two_ways_keeps_the_recipe_unread(monkeypatch, caplog):
+    screen = _screen()
+    lines = _panel(screen, 273, cards=[("archer", 23), ("giant", 11)], header=(78, 0, 0, 0))
+    digits = [(710.0, "79/352"), (810.0, "0/11"), (891.0, "0/3"), (958.0, "0/66")]  # (the OCR says 78)
+    monkeypatch.setattr(R, "_header_glyphs", lambda screen, vision, region, unit: digits)
+    with caplog.at_level("INFO"):
+        assert _read_one(lines, screen) == ("Ava's army", None, True)
+    assert "78 or 79" in caplog.text
+    digits[0] = (710.0, "78/352")  # (both say 78)
+    assert _read_one(lines, screen)[2] is False
+
+
+def test_a_missing_total_keeps_the_recipe_unread(caplog):
+    screen = _screen()
+    lines = _panel(screen, 273, cards=[("archer", 23), ("giant", 11), ("sky_wagon", 1)], header=(78, 0, 1, 0))
+    lines = [(r, t) for r, t in lines if r.x != 866]  # (the siege total not read, though it has a siege machine)
+    with caplog.at_level("INFO"):
+        assert _read_one(lines, screen) == ("Ava's army", None, True)
+    assert "3 of its header's 4 totals" in caplog.text
+
+
+def test_an_account_with_no_workshop_has_its_recipes_read(caplog):
+    # (its header has no siege total: troops, spells, the Clan Castle's)
+    def three(cards, header):
+        screen = _screen()
+        lines = _panel(screen, 273, cards=cards, header=header)
+        return _read_one([(r, t) for r, t in lines if r.x != 866], screen)
+
+    assert three([("archer", 23), ("rage_spell", 2)], (23, 4, 0, 0)) == (
+        "Ava's army", [{"id": ARCHER, "count": 23}, {"id": RAGE, "count": 2}], False)
+    assert three([("archer", 23)], (24, 0, 0, 0))[2] is True  # (still checked against the ones there)
+    assert three([], (0, 0, 0, 0))[2] is True  # (nothing found and a total missed: not taken for an empty recipe)
 
 
 def test_unknown_housing_doesnt_make_a_recipe_unread(monkeypatch):
@@ -324,6 +417,36 @@ def test_reading_stops_when_a_scroll_shows_nothing_new(monkeypatch, game_window)
     assert R.read_recipes(game) == [("ARMY 1", [], False), ("ARMY 2", [], False), ("ARMY 3", [], False)]
     assert reads == ["ARMY 1", "ARMY 2", "ARMY 3"]  # each once
     assert len(game.taps) == 1 and game.swipes == 2 and closed == [True]  # the tab; the swipes only
+
+
+def _fake_read_panel(screen, lines, panel, pictures, vision):
+    return next(t for r, t in lines if r.y == panel.y), [], False  # (a panel starts at its name's top)
+
+
+def test_a_recipe_never_shown_whole_is_kept_unread(monkeypatch, game_window):
+    make, closed = game_window
+    # Army 2's Share is below the screen's bottom, on both screens (the list ends there).
+    game = make([[("Army 1", 273), ("Army 2", 800)], [("Army 1", 263), ("Army 2", 790)]])
+    monkeypatch.setattr(R, "read_panel", _fake_read_panel)
+    monkeypatch.setattr("farmbot.tasks.army._library_pictures", lambda game: ())
+    assert R.read_recipes(game) == [("ARMY 1", [], False), ("ARMY 2", None, True)]
+    assert closed == [True]
+
+
+def test_names_with_no_whole_recipe_cant_be_read(monkeypatch, game_window):
+    make, closed = game_window
+    game = make([[("Army 1", 800)]])  # (its name shows, its panel never does)
+    monkeypatch.setattr(R, "read_panel", _fake_read_panel)
+    monkeypatch.setattr("farmbot.tasks.army._library_pictures", lambda game: ())
+    assert R.read_recipes(game) is None
+    assert closed == [True]
+
+
+def test_an_empty_list_is_no_recipes(monkeypatch, game_window):
+    make, closed = game_window
+    game = make([[]])
+    monkeypatch.setattr("farmbot.tasks.army._library_pictures", lambda game: ())
+    assert R.read_recipes(game) == []
 
 
 def test_the_recipes_cant_be_read_without_the_window(monkeypatch):

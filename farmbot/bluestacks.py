@@ -139,7 +139,7 @@ def find_install(registry: Callable[[str], tuple[Path, Path] | None] = _registry
     candidates = [d for d in (registry(k) for k in REGISTRY_KEYS) if d] + list(defaults)
     for install_dir, data_dir in candidates:
         conf = data_dir / "bluestacks.conf"
-        if not conf.is_file():
+        if not conf.is_file() or not (install_dir / PLAYER_EXE).is_file():  # (removed, its data folder left behind)
             continue
         adb_enabled, instances = parse_conf(conf.read_text(encoding="utf-8", errors="replace"))
         log.debug("BlueStacks at %s, data %s, instances %s", install_dir, data_dir, [i.name for i in instances])
@@ -228,9 +228,22 @@ def is_running(instance: str = "", main: str = "") -> bool:
         found = players()
         if found:
             return any(_shows(shown, instance, main) for _, shown in found)
-    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {PLAYER_EXE}", "/NH"],
-                         capture_output=True, text=True, **CONSOLE_TEXT, check=False, creationflags=NO_WINDOW).stdout
-    return PLAYER_EXE.lower() in out.lower() and not instance  # the listing failed: an instance's can't be told
+        return False  # (the listing failed, or shows no player: an instance's can't be told)
+    return PLAYER_EXE.lower() in _windows_tool(["tasklist", "/FI", f"IMAGENAME eq {PLAYER_EXE}", "/NH"]).lower()
+
+
+TOOL_TIMEOUT = 30  # seconds for tasklist or taskkill (usually under one)
+
+
+def _windows_tool(cmd: list[str]) -> str:
+    """What ``tasklist`` or ``taskkill`` prints. Windows can leave one waiting
+    for good (its management service stuck): then the farm says so and tries
+    again, rather than standing still until COCFARM is closed."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, **CONSOLE_TEXT, timeout=TOOL_TIMEOUT, check=False,
+                              creationflags=NO_WINDOW).stdout or ""
+    except subprocess.TimeoutExpired as exc:
+        raise DeviceError(f"Windows' {cmd[0]} didn't answer within {TOOL_TIMEOUT}s") from exc
 
 
 def stop_player(sleep: Callable[[float], None] = time.sleep, running: Callable[[], bool] | None = None,
@@ -250,12 +263,10 @@ def stop_player(sleep: Callable[[float], None] = time.sleep, running: Callable[[
     elif instance:
         for pid, shown in players():
             if _shows(shown, instance, main):
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False,
-                               creationflags=NO_WINDOW)
+                _windows_tool(["taskkill", "/PID", str(pid), "/F"])
         running = running or (lambda: is_running(instance, main))
     else:
-        subprocess.run(["taskkill", "/IM", PLAYER_EXE, "/F"], capture_output=True, check=False,
-                       creationflags=NO_WINDOW)
+        _windows_tool(["taskkill", "/IM", PLAYER_EXE, "/F"])
         running = running or is_running
     for _ in range(30):
         if not running():
@@ -272,13 +283,26 @@ def turn_on_adb(install: Install, sleep: Callable[[float], None] = time.sleep,
     log.warning("ADB is off in BlueStacks; turning it on and restarting BlueStacks")
     if running():
         stop(sleep, running)
-    conf = install.data_dir / "bluestacks.conf"
-    data = conf.read_bytes()
+    data = _read_conf(install)
     new, count = re.subn(rb'^bst\.enable_adb_access="[^"]*"', b'bst.enable_adb_access="1"', data, flags=re.M)
     if not count:  # not written yet: add it, keeping the file's line endings
         newline = b"\r\n" if b"\r\n" in data else b"\n"
         new = data.rstrip(b"\r\n") + newline + b'bst.enable_adb_access="1"' + newline
-    conf.write_bytes(new)
+    _save_conf(install, new)
+
+
+def _read_conf(install: Install) -> bytes:
+    try:
+        return (install.data_dir / "bluestacks.conf").read_bytes()
+    except OSError as exc:
+        raise DeviceError(f"BlueStacks' settings couldn't be changed: {exc}") from exc
+
+
+def _save_conf(install: Install, data: bytes) -> None:
+    try:
+        (install.data_dir / "bluestacks.conf").write_bytes(data)
+    except OSError as exc:  # (held by BlueStacks' own programs, or not this Windows user's to write)
+        raise DeviceError(f"BlueStacks' settings couldn't be changed: {exc}") from exc
 
 
 DISPLAY_KEYS = ("fb_width", "fb_height", "dpi")
@@ -392,8 +416,7 @@ def _not_kept(install: Install, instance: Instance, wanted: dict[str, int]) -> d
 
 
 def _write_conf(install: Install, instance: Instance, wanted: dict[str, int]) -> None:
-    conf = install.data_dir / "bluestacks.conf"
-    data = conf.read_bytes()
+    data = _read_conf(install)
     newline = b"\r\n" if b"\r\n" in data else b"\n"
     for key, value in wanted.items():
         # (a whole "bst." key is every instance's: WANTED_GLOBAL)
@@ -402,13 +425,17 @@ def _write_conf(install: Install, instance: Instance, wanted: dict[str, int]) ->
         data, count = re.subn(rb"^" + re.escape(name) + rb'="[^"]*"', line, data, flags=re.M)
         if not count:
             data = data.rstrip(b"\r\n") + newline + line + newline
-    conf.write_bytes(data)
+    _save_conf(install, data)
 
 
 def launch(install: Install, instance: Instance) -> None:
     log.info("Starting BlueStacks (%s)", instance.display_name)
     args = [str(install.player_exe), "--instance", instance.name]
-    _owned_players[instance.name.lower()] = subprocess.Popen(args, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    try:
+        player = subprocess.Popen(args, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    except OSError as exc:
+        raise DeviceError(f"BlueStacks couldn't be started: {exc}") from exc
+    _owned_players[instance.name.lower()] = player
 
 
 def _other_adbs() -> list[Path]:
@@ -467,7 +494,7 @@ def open_device(cfg: DeviceConfig, sleep: Callable[[float], None] = time.sleep,
         return device
 
     if install is None:
-        raise DeviceError("BlueStacks 5 was not found. Install it, or pick another emulator in Advanced → Emulator.")
+        raise DeviceError("BlueStacks 5 was not found. Install it, or pick another emulator in Settings → Emulator.")
     instance = install.instance(cfg.bluestacks_instance)
     if instance is None:
         names = ", ".join(i.display_name for i in install.instances) or "none"
@@ -499,7 +526,7 @@ def open_device(cfg: DeviceConfig, sleep: Callable[[float], None] = time.sleep,
 
     if not running():
         if not cfg.launch_emulator and install.adb_enabled:
-            raise DeviceError("BlueStacks is not running. Start it, or turn on 'Open the emulator automatically' in Advanced → Emulator.")
+            raise DeviceError("BlueStacks is not running. Start it, or turn on 'Open the emulator automatically' in Settings → Emulator.")
         start(install, instance)
 
     deadline = clock() + cfg.launch_timeout

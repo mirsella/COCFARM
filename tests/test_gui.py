@@ -151,17 +151,17 @@ def test_each_picker_group_shows_its_chips_and_the_order_fits(app, tmp_path):
         window.close()
 
 
-def test_dependent_settings_are_disabled(app, tmp_path):
+def test_dependent_settings_are_hidden(app, tmp_path):
     from farmbot.gui import FarmbotWindow
 
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         window.bindings["attack.hero_abilities"].set(False)
         app.processEvents()
-        assert not window.bindings["attack.hero_ability_delay"].widgets[0].isEnabled()
+        assert window.cards["attack.hero_ability_delay"].isHidden()
         window.bindings["attack.hero_abilities"].set(True)
         app.processEvents()
-        assert window.bindings["attack.hero_ability_delay"].widgets[0].isEnabled()
+        assert not window.cards["attack.hero_ability_delay"].isHidden()
     finally:
         window.close()
 
@@ -281,6 +281,10 @@ def test_builders_to_use_shows_once_the_village_says_how_many(app, tmp_path):
         townhall.save(tmp_path / "village.json", _export(th=12, huts=5, bob=True), "2026-11-05")
         window._village_for = ()
         window._changed(save=False)
+        assert not card.isVisibleTo(card.parentWidget())  # known, but upgrades are off
+        window.bindings["upgrade.enabled"].set(True)
+        window.bindings["builder.upgrade"].set(True)
+        window._changed(save=False)
         slider = binding.widgets[0]
         assert card.isVisibleTo(card.parentWidget())
         assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 6, 5)  # all but one
@@ -377,7 +381,7 @@ def test_every_setting_has_a_home_and_an_explanation(app, tmp_path):
 
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
-        assert 5 <= len(PAGES) <= 8 and [p for p in window.pages if p != "Farms"] == list(PAGES)
+        assert 5 <= len(PAGES) <= 8 and list(window.pages) == list(PAGES)
         # ...and the other way round: a switch on a page with no field is never saved (attack.end_when_full
         # was shown off while the bot played with it on, 1.12.2 to 1.13.0)
         unsaved = sorted(set(window.bindings) - {f.path for f in FIELDS})
@@ -387,11 +391,12 @@ def test_every_setting_has_a_home_and_an_explanation(app, tmp_path):
             assert binding is not None, f"{field.path} isn't on any page"
             widget = binding.widgets[0]
             assert any(page.isAncestorOf(widget) for page in window.pages.values()), field.path
-            # The hour grid sits right under the switch that explains it.
             # The hour grid and the donation lists sit right under the switch that explains them.
             card = window.cards.get({"schedule.active_hours": "schedule.enabled",
                                      "clan.donate_army": "clan.donate_by",
                                      "clan.donate_presets": "clan.donate_by",
+                                     "war.donate_army": "war.donate_by",
+                                     "war.donate_presets": "war.donate_by",
                                      "upgrade.only": "upgrade.first",
                                      "upgrade.research_only": "upgrade.lab",
                                          "upgrade.equipment_only": "upgrade.equipment"}.get(field.path, field.path))
@@ -411,7 +416,7 @@ def test_a_failed_check_says_what_to_do(app, tmp_path):
                                              "emulator automatically' in Setup.")))
         window._poll()
         assert window.device_result.text() == "✗ BlueStacks isn't open"
-        assert window.fix_card.isVisibleTo(window.pages["Advanced"])
+        assert window.fix_card.isVisibleTo(window.pages["Settings"])
         assert window.fix_button.text() == "Open it automatically" and window.fix_action == "autostart"
     finally:
         window.close()
@@ -441,11 +446,9 @@ def test_the_dashboard_leaves_start_to_the_title_bar_and_lists_the_plan(app, tmp
         assert window.status_now.state == "ready" and window.big_primary.text() == "Start"
         assert window.big_primary.isHidden() and window.big_secondary.isHidden()  # Start is in the title bar
         assert window.big_state.isHidden()  # (the state's word too)
-        left, right = window.big_detail.text().splitlines(), window.big_detail2.text().splitlines()
-        assert left[0] == "Plays the home village."
-        # (a plan of 4 lines or more fills two columns, the first one the longer; a shorter one, one)
-        assert len(left) - len(right) in (0, 1) if len(left + right) >= 4 else not right
-        assert window.big_hint.text() == "Press Start (F5)." and "Press Start" not in "".join(left + right)
+        shown = [(name.text(), what.text()) for box, name, what in window.big_fact if not box.isHidden()]
+        assert shown[0] == ("Village", "Home village") and [name for name, _ in shown][-1] == "When"
+        assert window.big_hint.text() == "Press Start (F5)." and window.big_detail.isHidden()
     finally:
         window.close()
 
@@ -498,6 +501,7 @@ def test_paused_for_another_device_shows_resume(app, tmp_path, monkeypatch):
 def test_light_and_dark_theme(app, tmp_path):
     from qfluentwidgets import isDarkTheme
 
+    from farmbot import look
     from farmbot.gui import MUTED, FarmbotWindow
 
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
@@ -505,6 +509,7 @@ def test_light_and_dark_theme(app, tmp_path):
         window.bindings["bot.theme"].set("light")
         window._changed(save=False)
         _pump(app)
+        assert window.getBackgroundColor().name() == look.WINDOW.light  # the frame with the page, not after it
         assert not isDarkTheme() and str(MUTED) == MUTED.light
         assert MUTED.light in window.total_note.styleSheet()  # recoloured for the new theme
         window.bindings["bot.theme"].set("dark")
@@ -527,14 +532,41 @@ def _contrast(a: str, b: str) -> float:
 
 
 def test_text_colours_meet_wcag_aa_in_both_themes():
-    from farmbot.gui import BAD, GOOD, MUTED, RESOURCE_COLOURS, STATES, TEXT, WARN
+    from farmbot import look
+    from farmbot.gui import PET, RESOURCE_COLOURS, STATES
+    from farmbot.look import ACCENT, BAD, GOOD, INK, MUTED, ON_ACCENT, TEXT, WARN
 
-    dark_card, light_card = "#2b2b2b", "#fbfbfb"  # Fluent's card backgrounds
-    for tone in (GOOD, BAD, WARN, MUTED, TEXT, *RESOURCE_COLOURS.values()):
-        assert _contrast(tone.dark, dark_card) >= 4.5, tone.dark
-        assert _contrast(tone.light, light_card) >= 4.5, tone.light
+    for behind in (look.WINDOW, look.PAGE, look.PANEL):
+        for tone in (GOOD, BAD, WARN, MUTED, TEXT, INK, PET, ACCENT, *RESOURCE_COLOURS.values()):
+            assert _contrast(tone.dark, behind.dark) >= 4.5, (tone.dark, behind.dark)
+            assert _contrast(tone.light, behind.light) >= 4.5, (tone.light, behind.light)
+    assert min(_contrast(ON_ACCENT.dark, ACCENT.dark), _contrast(ON_ACCENT.light, ACCENT.light)) >= 4.5
     for fg, bg in STATES.values():
-        assert _contrast(fg, bg) >= 4.5, (fg, bg)
+        if bg != "transparent":  # (the quiet ones: MUTED on the window)
+            assert _contrast(fg, bg) >= 4.5, (fg, bg)
+
+
+def _over(fill: str, card: str) -> str:
+    """An ``rgba(r,g,b,a)`` fill as it shows on ``card``."""
+    *rgb, alpha = (float(v) for v in fill[fill.index("(") + 1:-1].split(","))
+    back = (int(card[i:i + 2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{round(c * alpha + b * (1 - alpha)):02x}" for c, b in zip(rgb, back))
+
+
+def test_pills_meet_wcag_aa_on_their_fill_in_both_themes():
+    """A pill's 12 px text on its own tinted fill: the Farms page's account
+    and "Emulator open" pills and the upgrade tags, on either card shade."""
+    from farmbot.gui import OPEN_FILL, OPEN_TEXT, RESOURCE_TAGS, here_colours
+
+    cards = {"dark": ("#2b2b2b", "#323232"), "light": ("#fbfbfb", "#fcfdfe")}
+    pills = [here_colours(True), here_colours(False), (OPEN_TEXT, OPEN_FILL),
+             *((tone, fill) for _, tone, fill in RESOURCE_TAGS.values())]
+    for tone, fill in pills:
+        for theme, shades in cards.items():
+            text = getattr(tone, theme)
+            back = getattr(fill, theme, fill)
+            for card in shades:
+                assert _contrast(text, _over(back, card)) >= 4.5, (theme, text, back, card)
 
 
 def test_no_technical_words_outside_advanced(app, tmp_path):
@@ -549,7 +581,7 @@ def test_no_technical_words_outside_advanced(app, tmp_path):
     try:
         found = []
         for name, page in window.pages.items():
-            if name == "Advanced":
+            if name == "Settings":
                 continue
             for w in page.findChildren(QLabel) + page.findChildren(QAbstractButton):
                 if jargon.search(w.text()):
@@ -591,11 +623,11 @@ MAPPING = {
                            "search.sound_on_match", "search.min_own_gold_share",
                            "search.maintain_only", "search.max_searches",
                            "search.lower_after", "search.lower_by", "search.min_loot_reach"],
-    "Home village/attacking": ["attack.sides", "attack.placement", "attack.waves", "attack.troop_speed", "attack.wave_speed",
-                               "attack.speed_up", "attack.league_bonus", "attack.league_bonus_damage", "attack.star_bonus",
+    "Home village/attacking": ["attack.sides", "attack.placement", "attack.dark_run", "attack.dark_lightning", "attack.dark_leave", "attack.waves", "attack.troop_speed", "attack.wave_speed",
+                               "attack.speed_up", "attack.league_bonus", "attack.league_bonus_damage", "attack.star_bonus", "bot.learn_attacks",
                                "attack.reward_first", "attack.reward_second", "attack.reward_final", "attack.end_when_no_loot", "attack.no_loot_seconds",
                                "attack.end_at_loot_share", "attack.end_at_damage", "attack.end_at_stars", "attack.end_when_full", "redline.enabled", "zone.enabled"],
-    "Home village/army": ["attack.recipe", "attack.spell_placement", "attack.spells", "attack.unit_roles", "attack.quakes_per_spot", "attack.quake_aim", "attack.funnel", "attack.push_lead", "attack.rage_ahead", "attack.totem_reach", "attack.spell_spot", "attack.use_siege",
+    "Home village/army": ["attack.recipe", "attack.spell_placement", "attack.spells", "attack.unit_roles", "attack.quakes_per_spot", "attack.quake_aim", "attack.funnel", "attack.push_lead", "attack.rage_ahead", "attack.zap_air_defenses", "attack.lightning_target", "attack.totem_reach", "attack.spell_spot", "attack.use_siege",
                           "attack.super_troops", "attack.hero_abilities", "attack.hero_ability_delay",
                           "attack.ability_health", "attack.ability_max_wait", "attack.hero_walk",
                           "attack.walk_time", "attack.walk_invisibility_health", "attack.walk_fox",
@@ -622,14 +654,15 @@ MAPPING = {
                           "clan.request_troops", "clan.request_every_minutes", "clan.empty_castle",
                           "clan_games.enabled", "clan_games.goal", "clan_games.trade_in", "clan_games.clear_out", "clan_games.stuck_after", "clan_games.fight_on",
                           "clan_games.rewards"],
-    "Wars & raids/wars": ["war.enabled", "war.target", "war.max_stars", "war.strategy"],
+    "Wars & raids/wars": ["war.enabled", "war.target", "war.max_stars", "war.strategy",
+                          "war.donate", "war.donate_by", "war.donate_army", "war.donate_presets"],
     "Wars & raids/ranked": ["ranked.enabled", "ranked.strategy"],
     "Wars & raids/raids": ["capital.raid", "capital.pick_army", "capital.miner_heal_at", "capital.fortress_heal_at", "capital.district_order", "capital.late_heal", "capital.heal_lead", "capital.spells_near_drop", "capital.lightning_near_drop"],
     "Builder base/attacking": ["builder.corner", "builder.drop_distance", "builder.use_hero", "builder.troop_delay", "builder.troop_speed", "builder.first_hero",
                                "builder.switch_hero", "builder.switch_below", "builder.hero_ability",
                                "builder.hero_ability_after", "builder.troop_abilities", "builder.ability_delay",
                                "builder.speed_up", "builder.second_base", "builder.stage_delay", "builder.ability_batch",
-                               "builder.end_at_damage", "builder.end_at_stars"],
+                               "builder.end_at_damage", "builder.end_at_stars", "builder.return_home_after"],
     "Builder base/village": ["builder.collect_resources", "builder.collect_minutes", "builder.collect_cart", "builder.cart_every_min",
                              "builder.cart_every_max", "builder.clock_tower", "builder.remove_obstacles", "storage.builder_gold", "storage.builder_elixir",
                              "storage.builder_read"],
@@ -637,27 +670,30 @@ MAPPING = {
                               "builder.upgrade", "builder.upgrade_order", "builder.upgrade_heroes", "builder.upgrade_lab",
                               "builder.upgrade_buildings", "builder.upgrade_first", "builder.toward_bob",
                               "builder.upgrade_builders"],
-    "When to play": ["schedule.enabled", "schedule.active_hours", "schedule.breaks", "schedule.break_by",
+    "How it plays/hours": ["schedule.enabled", "schedule.active_hours", "schedule.close_emulator", "schedule.breaks", "schedule.break_by",
                      "schedule.break_every_min", "schedule.break_every_max", "schedule.break_play_min",
                      "schedule.break_play_max", "schedule.break_minutes_min", "schedule.break_minutes_max",
-                     "schedule.day_off_every", "bot.other_device", "bot.other_device_wait", "bot.stop_when_full", "bot.keep_on_when_full", "bot.stop_at_gold", "bot.stop_at_elixir",
+                     "schedule.day_off_every", "bot.other_device", "bot.other_device_wait", "bot.manual_pause",
+                     "bot.manual_wait"],
+    "How it plays/stop": ["bot.stop_when_full", "bot.keep_on_when_full", "bot.stop_at_gold", "bot.stop_at_elixir",
                      "bot.stop_at_dark", "schedule.daily_attacks_min",
-                     "schedule.daily_attacks_max", "builder.return_home_after"],
-    "Like a person/person": ["human.enabled"],
-    "Like a person/touch": ["human.tap_spread", "human.tap_hold", "human.waits", "human.swipes",
-                                "human.curved_swipes", "human.fatigue"],
-    "Like a person/village": ["human.chore_order", "human.odd_hours", "human.offline_breaks", "human.uneven_days",
-                                  "human.distracted", "human.browse"],
-    "Like a person/battle": ["human.battle_rhythm", "human.look_at_bases", "human.result_pause", "human.end_spread",
+                     "schedule.daily_attacks_max"],
+    "How it plays/person": ["human.enabled", "human.tap_spread", "human.tap_hold", "human.waits", "human.swipes",
+                                "human.curved_swipes", "human.fatigue",
+                                "human.chore_order", "human.odd_hours", "human.offline_breaks", "human.uneven_days",
+                                  "human.distracted", "human.browse",
+                                "human.battle_rhythm", "human.look_at_bases", "human.result_pause", "human.end_spread",
                                  "human.scout_look", "human.near_misses", "human.few_sides", "human.hold_deploy"],
-    "Advanced/alerts": ["notify.discord_webhook", "notify.telegram_token", "notify.telegram_chat_id",
+    "Settings/alerts": ["notify.discord_webhook", "notify.telegram_token", "notify.telegram_chat_id",
                         "notify.desktop", "notify.on_storage_full", "notify.on_stopped",
                         "notify.on_emulator_restart", "notify.daily_summary", "notify.on_raids", "notify.progress_every",
                         "notify.on_critical_error", "notify.on_deploy_failed", "notify.on_upgrade_done",
                         "notify.on_upgrade_started", "notify.alert_cooldown_minutes"],
-    "Advanced/app": ["bot.theme", "bot.language", "bot.check_updates", "web.enabled", "web.port", "web.lan"],
-    "Advanced/report": ["ai.enabled", "ai.ollama_url", "ai.model", "ai.suggest_every"],
-    "Advanced/settings": ["device.mode", "device.bluestacks_instance", "device.launch_emulator", "device.enable_adb", "device.mute",
+    "Settings/app": ["bot.theme", "bot.language", "bot.check_updates", "web.enabled", "web.port", "web.lan", "web.control",
+                     "web.control_lan"],
+    "Settings/report": ["ai.enabled", "ai.ollama_url", "ai.model", "ai.suggest_every", "ai.commander",
+                        "ai.commander_by", "ai.commander_war", "ai.commander_ranked", "ai.commander_farming"],
+    "Settings/settings": ["device.mode", "device.bluestacks_instance", "device.launch_emulator", "device.enable_adb", "device.mute",
                           "device.ldplayer", "device.ldplayer_index", "device.mumu_index", "device.serial",
                           "device.adb_path"],
 }
@@ -675,6 +711,207 @@ def test_settings_are_where_the_mapping_says(app, tmp_path):
             container = window.pages[name].tab_pages[tab] if tab else window.pages[name]
             for path in paths:
                 assert container.isAncestorOf(window.bindings[path].widgets[0]), f"{path} isn't on {place}"
+    finally:
+        window.close()
+
+
+def test_every_setting_can_be_reached(app, tmp_path):
+    """Each setting's link opens its page, tab and folds and ends on its card
+    in view, or on the switch that shows it; switched on, its own."""
+    from farmbot.form import FIELDS
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        lost = []
+        for field in FIELDS:
+            card = window._card_of(field.path)
+            if card is None or not window.go_to_card(card):
+                lost.append(field.path)
+                continue
+            seen, hops = card, 0
+            while (switch := window._switch_hiding(seen)) is not None and hops < 5:
+                seen, hops = switch, hops + 1
+            page, tab = window._place_of(seen)
+            body = window.pages[page].tab_pages[tab] if tab else window.pages[page]
+            known = getattr(seen, "hidden_for", set()) - {"switch"}  # (the builders to use: once the village is read)
+            if not known and not seen.isVisibleTo(body):
+                lost.append(f"{field.path}: hidden")
+        assert not lost, lost
+    finally:
+        window.close()
+
+
+def test_a_setting_behind_a_switch_shows_once_its_on(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        breaks, every, play = (window.cards[p] for p in ("schedule.break_by", "schedule.break_every_min",
+                                                         "schedule.break_play_min"))
+        assert breaks.isHidden() and every.isHidden() and play.isHidden()
+        window.bindings["schedule.break_by"].set("minutes")  # two switches on one card: it needs both
+        window.bindings["schedule.breaks"].set(True)
+        window._changed(save=False)
+        assert not breaks.isHidden() and every.isHidden() and not play.isHidden()
+        window.bindings["schedule.breaks"].set(False)
+        window._changed(save=False)
+        assert breaks.isHidden() and play.isHidden()
+        # Either village's upgrades use what it does with every builder busy; the default shows as picked.
+        busy = window.cards["upgrade.wake_up"]
+        assert busy.isHidden() and window.bindings["upgrade.wake_up"].widgets[0].currentRouteKey() == "farm"
+        window.bindings["builder.upgrade"].set(True)
+        window._changed(save=False)
+        assert not busy.isHidden() and window.cards["upgrade.order"].isHidden()
+    finally:
+        window.close()
+
+
+def _made(app, window, seconds=30.0):
+    """Go on until what the window is making is made, and what waited for it done."""
+    import time
+
+    end = time.monotonic() + seconds
+    _pump(app, 0.05)
+    while window.is_making() and time.monotonic() < end:
+        app.processEvents()
+    assert not window.is_making()
+    _pump(app, 0.05)
+
+
+def test_the_search_box_finds_settings_on_pages_not_opened_yet(app, tmp_path, monkeypatch):
+    from farmbot.gui import _folded_in
+
+    window, _ = _lazy_window(tmp_path, monkeypatch)
+    try:
+        window.show()
+        find = window.find_setting
+        find.box.setText("funnel")
+        find.box.returnPressed.emit()
+        _made(app, window)
+        _pump(app, 0.4)
+        card = window.cards["attack.funnel"]
+        assert window.current_page() == "Home village" and card.isVisible() and not _folded_in(card)
+        find.box.setText("wall keep gold")  # hidden while walls are off: it goes to their switch
+        find.search("wall keep gold")
+        _made(app, window)
+        label = next(k for k in find.found if "Home village" in k)
+        find._picked(label)
+        _made(app, window)
+        assert window.pages["Home village"].tabs.currentRouteKey() == "upgrades"
+        assert window.cards["walls.enabled"].isVisible()
+        find.box.setText("wall")  # the list is wide enough for each setting and its place
+        find.search("wall")
+        find.box._showCompleterMenu()
+        view = find.box._completerMenu.view
+        assert view.width() >= max(view.fontMetrics().horizontalAdvance(label) for label in find.found) + 20
+        find.box._completerMenu.close()
+        find.search("zzzz")
+        assert not find.found
+    finally:
+        window.close()
+
+
+def test_the_search_box_works_from_the_keyboard(app, tmp_path, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window, _ = _lazy_window(tmp_path, monkeypatch)
+    try:
+        window.show()
+        window.build_all_pages()
+        _pump(app, 0.3)  # (a window just shown opens its side bar)
+        went = []
+        monkeypatch.setattr(window, "go_to_card", went.append)
+        find = window.find_setting
+        window.navigationInterface.panel.collapse()  # collapsed: Ctrl+F opens the side bar
+        for _ in range(100):  # (animated: longer on a busy PC)
+            if find.isCompacted:
+                break
+            _pump(app, 0.05)
+        assert find.isCompacted
+        window.activateWindow()
+        QTest.keyClick(window, Qt.Key_F, Qt.ControlModifier)
+        _pump(app, 0.3)
+        assert not find.isCompacted and find.box.isVisible() and find.box.hasFocus()
+
+        for downs, row in ((2, 1), (0, 0)):  # the one picked with the arrows, else the first: that one alone
+            QTest.keyClicks(find.box, "wall")
+            _pump(app, 0.3)
+            menu, cards = find.box._completerMenu, list(find.found.values())
+            assert menu.isVisible()
+            for _ in range(downs):
+                QTest.keyClick(menu, Qt.Key_Down)
+            QTest.keyClick(menu, Qt.Key_Return)
+            _pump(app, 0.3)
+            assert went == [cards[row]] and not menu.isVisible() and find.box.text() == ""
+            went.clear()
+        find.search("also switch every")  # hidden while Farms' switching is off: nowhere to go
+        assert window.farms_page.every_card not in find.found.values()
+    finally:
+        window.close()
+
+
+def test_a_setting_with_a_mistake_stays_in_view_with_its_switch_off(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("Home village", "attacking")
+        card = window.cards["attack.no_loot_seconds"]
+        window.bindings["attack.no_loot_seconds"].set("lots")
+        window.bindings["attack.end_when_no_loot"].set(False)
+        window._changed(save=False)
+        assert window.has_errors and not card.isHidden()
+        window.bindings["attack.no_loot_seconds"].set("20")
+        window._changed(save=False)
+        assert not window.has_errors and card.isHidden()
+    finally:
+        window.close()
+
+
+def test_picking_a_mode_shows_what_it_uses(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        names = [window.mode_box.itemText(i) for i in range(window.mode_box.count())]
+        for mode, hidden in (("Donate only", True), ("Farm", False)):
+            window.mode_box.setCurrentIndex(names.index(mode))
+            assert window.cards["search.min_gold"].isHidden() is hidden, mode
+    finally:
+        window.close()
+
+
+def test_links_to_the_pages_of_before_still_open(app, tmp_path, monkeypatch):
+    from farmbot import diag
+
+    window, _ = _lazy_window(tmp_path, monkeypatch)
+    try:
+        for name, tab, now, now_tab in (("Advanced", "pictures", "Settings", "pictures"),
+                                        ("When to play", None, "How it plays", "hours"),
+                                        ("Like a person", None, "How it plays", "person")):
+            window.go_to_setting(diag.page(name, tab))
+            assert (window.current_page(), window.pages[now].tabs.currentRouteKey()) == (now, now_tab)
+    finally:
+        window.close()
+
+
+def test_the_dashboard_says_what_it_looks_for(app, tmp_path, monkeypatch):
+    window, _ = _lazy_window(tmp_path, monkeypatch, _far_from_default)
+    try:
+        assert "gold 777,000" in window.loot_row.contentLabel.text()
+        window.show_page("Home village", "army")
+        window.bindings["attack.recipe"].set("Hogs")
+        window.show_page("Home village", "bases")
+        window.bindings["search.min_gold"].set("1m")
+        window._changed(save=False)
+        assert "gold 1,000,000" in window.loot_row.contentLabel.text()
+        assert "Hogs" in window.army_row.contentLabel.text()
+        window.bindings["bot.mode"].set("builder")  # nothing to look for there
+        window._changed(save=False)
+        assert window.loot_row.isHidden() and window.army_row.isHidden()
     finally:
         window.close()
 
@@ -773,14 +1010,63 @@ def test_what_to_give_shows_one_way_at_a_time_and_keeps_the_other(app, tmp_path)
     window = _donation_window(app, tmp_path, donate_by="same", donate_army=["Dragon"])
     try:
         by, army, presets = (window.bindings[p] for p in ("clan.donate_by", "clan.donate_army", "clan.donate_presets"))
+        window.bindings["clan.donate"].set(True)
+        _pump(app)
         army_card, levels_card = _fold(army.widgets[0]), _fold(presets.widgets[0])
         assert army_card.isVisible() and levels_card.isHidden()
         by.set("level")
+        window._changed(save=False)
         _pump(app)
         assert army_card.isHidden() and levels_card.isVisible()
         assert army.get() == ["Dragon"]  # kept, for switching back
         from farmbot.castle import PRESETS
         assert presets.get()["13"] == ", ".join(PRESETS["13"])
+    finally:
+        window.close()
+
+
+def test_what_to_give_war_bases_shows_one_way_at_a_time(app, tmp_path):
+    from farmbot.gui import CastleArmies, next_count
+
+    window = _donation_window(app, tmp_path)
+    try:
+        window.build_all_pages()
+        on, by, army, presets = (window.bindings[f"war.{p}"] for p in ("donate", "donate_by", "donate_army",
+                                                                       "donate_presets"))
+        army_card, sizes_card = _fold(army.widgets[0]), _fold(presets.widgets[0])
+        assert army_card.isHidden() and sizes_card.isHidden()  # off: nothing to pick
+        on.set(True)
+        window._changed(save=False)
+        _pump(app)
+        start = ["1 Ice Golem", "1 Furnace", "1 Ice Golem", "Archer"]
+        assert army.get() == start
+        one = next(w for w in window.findChildren(CastleArmies) if w.single)
+        one._add("Furnace")  # (a unit twice; before the Archers, which take all the room left)
+        assert army.get() == [*start[:3], "1 Furnace", "Archer"]
+        assert _fold(one).card.contentLabel.text() == "1 Ice Golem, 1 Furnace, 1 Ice Golem, 1 Furnace, Archer"
+        one._remove(one.list.item(3))
+        assert army.get() == start and window._value("war.donate_army") == start
+        assert not army_card.isHidden() and sizes_card.isHidden()
+        by.set("room")
+        window._changed(save=False)
+        _pump(app)
+        assert army_card.isHidden() and not sizes_card.isHidden()
+        sizes = next(w for w in window.findChildren(CastleArmies) if w.by_room and not w.single)
+        sizes.show_level("45")
+        assert "45 troop space" in sizes.room.text()
+        sizes._add("Wizard")
+        sizes._copy_up()
+        assert presets.get()["45"] == presets.get()["60"] == "1 Ice Golem, 1 Furnace, 1 Ice Golem, 1 Wizard, Archer"
+        assert presets.get()["40"] == ", ".join(start)
+        # A click on a count: 1 to 5 at most, then all that fit (clan chat's: 1, or all).
+        from PySide6.QtWidgets import QPushButton
+        item = sizes.list.item(0)
+        seen = []
+        for _ in range(6):
+            sizes._count_clicked(item, QPushButton())
+            seen.append(presets.get()["45"].split(",")[0])
+        assert seen == ["2 Ice Golem", "3 Ice Golem", "4 Ice Golem", "5 Ice Golem", "Ice Golem", "1 Ice Golem"]
+        assert [next_count(c, 1) for c in (None, 1, 2)] == [1, None, None]
     finally:
         window.close()
 
@@ -792,7 +1078,7 @@ def test_armies_by_level_add_count_remove_and_copy_up(app, tmp_path):
 
     window = _donation_window(app, tmp_path, donate_by="level", donate_presets={str(n): [] for n in range(1, 16)})
     try:
-        levels = window.findChild(CastleArmies)
+        levels = next(w for w in window.findChildren(CastleArmies) if not w.by_room)
         presets = window.bindings["clan.donate_presets"]
         levels.show_level("12")
         assert "Level 12: room for 50 troop space, 3 spell space, 2 siege machines" in levels.room.text()
@@ -863,7 +1149,7 @@ def test_update_card_follows_the_update(app, tmp_path, monkeypatch):
 
 
 def test_update_now_scrolls_down_to_the_update(app, tmp_path, monkeypatch):
-    """The update's progress is at the bottom of Advanced → Settings: pressing
+    """The update's progress is at the bottom of Settings → App: pressing
     Update now in the corner bar shows it, not the top of that tab."""
     import time
 
@@ -883,8 +1169,8 @@ def test_update_now_scrolls_down_to_the_update(app, tmp_path, monkeypatch):
         end = time.monotonic() + 1
         while time.monotonic() < end:
             app.processEvents()
-        body = window.pages["Advanced"].tab_pages["app"]  # (the App tab, shown by itself)
-        assert window.pages["Advanced"].stack.currentWidget() is body
+        body = window.pages["Settings"].tab_pages["app"]  # (the App tab, shown by itself)
+        assert window.pages["Settings"].stack.currentWidget() is body
         card = window.update_card
         top = card.mapTo(body.viewport(), card.rect().topLeft()).y()
         assert 0 <= top and top + card.height() <= body.viewport().height()
@@ -1212,12 +1498,12 @@ def test_rarely_changed_settings_are_folded_and_a_mistake_unfolds_them(app, tmp_
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         window.show_page("Home village", "attacking")
-        for path in ("attack.wave_speed", "attack.ability_health", "attack.no_loot_seconds"):
-            assert _folded_in(window.cards[path]) is not None, path
-        assert _folded_in(window.cards["attack.waves"]) is None
+        for path in ("attack.waves", "attack.wave_speed", "attack.ability_health", "attack.no_loot_seconds"):
+            assert _folded_in(window.cards[path]), path
+        assert not _folded_in(window.cards["attack.sides"])
         window.bindings["attack.no_loot_seconds"].set("lots")
         app.processEvents()
-        assert window.has_errors and _folded_in(window.cards["attack.no_loot_seconds"]) is None
+        assert window.has_errors and not _folded_in(window.cards["attack.no_loot_seconds"])
     finally:
         window.close()
 
@@ -1237,7 +1523,7 @@ def test_whats_new_shows_once_after_an_update_and_never_to_a_new_player(app, tmp
         assert len(shown) == 1
         window._whats_new()  # once only
         assert len(shown) == 1
-        window._whats_new(force=True)  # Advanced → Updates → What's new
+        window._whats_new(force=True)  # Settings → App → Updates → What's new
         assert len(shown) == 2
     finally:
         window.close()
@@ -1572,7 +1858,7 @@ def test_what_isnt_unlocked_is_greyed_out_with_a_notice(app, tmp_path):
         spells = w.bindings["attack.spells"].widgets[0]
         assert not spells.isEnabled() and spells.graphicsEffect() is not None
         assert not w.stop_full_buttons["dark"].isEnabled() and w.stop_full_buttons["gold"].isEnabled()
-        assert "Dark" in w.pages["When to play"].banner.label.text()
+        assert "Dark" in w.pages["How it plays"].tab_pages["stop"].banner.label.text()
         # a Town Hall 16 with everything: all back, no notices
         townhall.save(tmp_path / "village.json", _export(th=16, lab=True, castle=True, heroes=4, pets=2),
                       "2026-11-06")
@@ -1672,7 +1958,7 @@ def test_start_shows_the_scouted_base_session_and_log(app, tmp_path):
 
 
 # ---------------------------------------------------------------- pages built when first opened
-LAZY = ("Home village", "Builder base", "Wars & raids", "When to play", "Like a person")
+LAZY = ("Home village", "Builder base", "Wars & raids", "How it plays")
 
 
 def _lazy_window(tmp_path, monkeypatch, change=None):
@@ -1694,9 +1980,8 @@ def _lazy_window(tmp_path, monkeypatch, change=None):
 
 
 def test_pages_built_while_idle_leave_the_mouse_arrow_alone(app, tmp_path, monkeypatch):
-    """Built ahead while nobody uses the window, a page shows no busy
-    cursor (it flickered over the window, one build every few hundred ms);
-    one opened by a click, still unbuilt, does."""
+    """Neither a page made ahead while nobody uses the window nor one opened
+    by a click shows a busy cursor: the window goes on answering."""
     from PySide6.QtWidgets import QApplication
 
     window, _ = _lazy_window(tmp_path, monkeypatch)
@@ -1707,12 +1992,16 @@ def test_pages_built_while_idle_leave_the_mouse_arrow_alone(app, tmp_path, monke
         window.show()
         window.IDLE_BEFORE_PAGES = 0
         window.last_input = 0.0
-        waiting = len(window._lazy)
         window._build_pages_idle()
-        assert len(window._lazy) == waiting - 1 and busy == []
+        for _ in range(200):
+            _pump(app, 0.02)
+            if "search.min_gold" in window.bindings:
+                break
+        assert "Home village" in window.pages and "search.min_gold" in window.bindings and busy == []
         window.IDLE_BEFORE_PAGES = 1e9
-        window.show_page(next(iter(window._lazy)))
-        assert busy
+        window.show_page("How it plays")
+        _made(app, window)
+        assert "schedule.breaks" in window.bindings and busy == []
     finally:
         window.close()
 
@@ -1736,9 +2025,11 @@ def test_pages_not_opened_yet_are_not_built_and_open_when_asked(app, tmp_path, m
         window.show_page("Home village", "attacking")
         assert window.current_page() == "Home village" and "Home village" in window.pages
         assert window.bindings["attack.waves"].get() == "3"
+        assert "search.min_gold" not in window.bindings  # (only the tab asked for)
+        window.show_page("Home village", "bases")
         assert window.bindings["search.min_gold"].get() == "777,000"
         assert list(window.pages)[:3] == ["Dashboard", "Home village", "History"]  # (the side bar's order)
-        window.switchTo(window._shells["When to play"])  # a click in the side bar
+        window.switchTo(window._shells["How it plays"])  # a click in the side bar
         assert window.bindings["schedule.break_every_min"].get() == "31"
     finally:
         window.close()
@@ -2106,19 +2397,62 @@ def test_stop_cancels_the_restart_wait(app, tmp_path):
     assert not window._wait_to_restart(threading.Event(), 600, RuntimeError("boom"))
 
 
-def test_the_war_star_slider_is_greyed_out_while_clan_wars_is_off(app, tmp_path):
-    from PySide6.QtWidgets import QGraphicsOpacityEffect
+def test_waiting_after_a_problem_says_what_to_do_meanwhile(app, tmp_path):
+    import threading
 
+    from farmbot import gui
+    from farmbot.config import save_config, Config
+
+    save_config(Config(), tmp_path / "farmbot.toml")
+    window = gui.FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        assert window._wait_to_restart(threading.Event(), 0.05, RuntimeError("no cards found in the troop bar"))
+        window._poll()
+        assert window.status_now.state == "waiting" and "No army to attack with" in window.big_detail.text()
+        assert not window.big_trouble.isHidden() and "Train an army" in window.big_trouble.text()
+        window.events.put(("status", "Searching"))
+        window._poll()
+        assert window.big_trouble.isHidden()
+    finally:
+        window.close()
+
+
+def test_start_with_settings_that_cant_be_saved_doesnt_blame_a_mistake(app, tmp_path, monkeypatch):
+    from farmbot import accounts, gui
+    from farmbot.config import save_config, Config
+
+    save_config(Config(), tmp_path / "farmbot.toml")
+    window = gui.FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    said = []
+
+    def refuse(*args):
+        raise PermissionError(13, "Permission denied")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(accounts, "save_active", refuse)
+            patch.setattr(gui, "notice", lambda icon, title, text, **k: said.append(text))
+            window.start()
+            assert len(said) == 1 and "couldn't save your settings" in said[0]
+            # One only the settings as a whole tell of (no red text): a mistake, not a file held open.
+            window.config.device.package = "not a package"
+            window.start()
+            assert len(said) == 2 and "A setting has a mistake" in said[1]
+    finally:
+        window.close()
+
+
+def test_the_war_star_slider_shows_while_clan_wars_is_on(app, tmp_path):
     from farmbot import gui
     from farmbot.config import Config, save_config
 
     save_config(Config(), tmp_path / "farmbot.toml")
     window = gui.FarmbotWindow(str(tmp_path / "farmbot.toml"))
     slider, label = window.bindings["war.max_stars"].widgets
-    assert not slider.isEnabled() and isinstance(slider.graphicsEffect(), QGraphicsOpacityEffect)
-    assert isinstance(label.graphicsEffect(), QGraphicsOpacityEffect)
+    assert window.cards["war.max_stars"].isHidden()
     window.bindings["war.enabled"].set(True)
     app.processEvents()
+    assert not window.cards["war.max_stars"].isHidden()
     assert slider.isEnabled() and slider.graphicsEffect() is None and label.graphicsEffect() is None
 
 
@@ -2156,7 +2490,7 @@ def test_the_log_is_copied_for_github_without_personal_details(app, tmp_path, mo
         window._append_log(logging.ERROR, "10:00:01  Couldn't save")
         window._append_log(logging.INFO, "10:00:02  Searching")
         assert window.error_ticker.text() == "1 error" and window.report_errors.text() == "1 error"
-        assert window.copy_logs_button.window() is window  # (in Advanced → Bug report)
+        assert window.copy_logs_button.window() is window  # (in Settings → Help)
         window.copy_logs_button.click()
         copied = app.clipboard().text()
         assert "profile <player>" in copied and "C:\\Users\\<user>\\cocfarm" in copied
@@ -2189,8 +2523,8 @@ def _error_window(tmp_path, *shots):
             shutil.copy(Path(__file__).parent / "fixtures" / source, path)
         else:
             imagefile.write(str(path), np.full((920, 1177, 3), 200, np.uint8))
-    window.show_page("Advanced")
-    window.pages["Advanced"].show_tab("report")
+    window.show_page("Settings")
+    window.pages["Settings"].show_tab("report")
     return window, folder
 
 
@@ -2309,7 +2643,7 @@ def test_the_bug_report_tab_and_its_check_fit_the_smallest_window(app, tmp_path)
             assert not hasattr(window, gone)
         row = [window.copy_screen_button, window.remove_box_button, window.undo_block_button,
                window.reset_boxes_button]
-        page = window.pages["Advanced"].tab_pages["report"]
+        page = window.pages["Settings"].tab_pages["report"]
         right = page.mapTo(window, QPoint(page.viewport().width(), 0)).x()
         assert all(b.mapTo(window, QPoint(b.width(), 0)).x() <= right for b in row)  # none cut off at the side
         _, screen, found = window._error_shot
@@ -2331,8 +2665,27 @@ def test_the_bug_report_tab_and_its_check_fit_the_smallest_window(app, tmp_path)
         window.hide()
 
 
+@pytest.mark.parametrize("why, shown", [("", "the next upgrade"), ("battle day", "the clan war")])
+def test_closed_between_upgrades_it_says_until_when_and_for_what(app, tmp_path, monkeypatch, why, shown):
+    from datetime import datetime
+
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    closed = []
+    monkeypatch.setattr(window, "_close_for_wake", lambda: closed.append(1))
+    try:
+        window.events.put(("left", (datetime(2026, 12, 25, 18, 2), why)))
+        window.events.put(("finished", None))
+        window._poll()
+        assert "18:02" in window.big_headline.text() and window.big_headline.text().endswith(shown)
+        assert window._left_until is None
+    finally:
+        window.close()
+
+
 def test_closing_between_upgrades_opens_the_emulator_itself_too(app, tmp_path, monkeypatch):
-    """Turned on with Advanced not built yet: Open the emulator automatically goes on (kept for its page)."""
+    """Turned on with Settings not built yet: Open the emulator automatically goes on (kept for its page)."""
     from farmbot import wakeup
     from farmbot.config import load_config
 
@@ -2432,9 +2785,9 @@ def test_a_new_folder_brings_the_farms_over_from_the_last_one(app, tmp_path, mon
 
 
 
-def test_the_walls_row_in_what_to_upgrade_first_is_the_walls_switch(app, tmp_path):
-    # Walls take a place in "What to upgrade first" (both villages); their
-    # row's switch is the same setting as the Walls card's, both ways.
+def test_walls_take_a_place_in_what_to_upgrade_first_and_one_switch(app, tmp_path):
+    # Walls take a place in "What to upgrade first" (both villages); they're
+    # switched on by the Walls card alone, so their row has no switch.
     from farmbot.config import load_config
     from farmbot.gui import FarmbotWindow
 
@@ -2450,13 +2803,7 @@ def test_the_walls_row_in_what_to_upgrade_first_is_the_walls_switch(app, tmp_pat
                 rows = rows.parent()
             assert rows.order[-1] == "walls"  # last, as by default
             row = rows.switches["walls"]
-            assert row.isChecked() is False and window.bindings[setting].get() is False
-            row.setChecked(True)
-            app.processEvents()
-            assert window.bindings[setting].get() is True  # the Walls card's switch follows
-            window.bindings[setting].set(False)
-            app.processEvents()
-            assert row.isChecked() is False  # ...and the row follows it
+            assert row.isHidden() and window.bindings[setting].get() is False
             rows.move("walls", -1)
             app.processEvents()
         assert window._autosave()
@@ -2541,7 +2888,7 @@ def test_a_switched_off_kind_greys_out_its_picks_card(app, tmp_path):
             assert card.isEnabled(), path
             window.bindings["upgrade.enabled"].set(False)  # (upgrades as a whole off: the same)
             window._changed()
-            assert not card.isEnabled(), path
+            assert not card.isVisibleTo(window), path  # (hidden, with the fold it's in)
             window.bindings["upgrade.enabled"].set(True)
             window._changed()
             assert card.isEnabled(), path
@@ -2597,7 +2944,7 @@ def test_settings_changed_in_words_are_previewed_then_applied(app, tmp_path):
     try:
         window.show()
         window.build_all_pages()
-        window.show_page("Advanced", "report")
+        window.show_page("Settings", "report")
         _pump(app)
         offered = {s.path: s for s in window.ai_settings()}
         assert "search.min_gold" in offered and "attack.placement" in offered
@@ -2686,7 +3033,7 @@ def test_settings_that_mean_nothing_now_are_hidden_not_greyed(app, tmp_path):
         window.bindings["attack.spells"].set("auto")
         window._changed(save=False)
         assert not cards["attack.quakes_per_spot"].isHidden()
-        window.show_page("When to play")
+        window.bindings["schedule.breaks"].set(True)
         window.bindings["schedule.break_by"].set("minutes")
         window._changed(save=False)
         assert cards["schedule.break_every_min"].isHidden() and not cards["schedule.break_play_min"].isHidden()
@@ -2717,33 +3064,21 @@ def test_resting_between_upgrades_is_one_choice(app, tmp_path, monkeypatch):
         window.close()
 
 
-def test_discord_is_under_help_not_in_the_side_bar(app, tmp_path):
-    from farmbot.gui import FarmbotWindow
-
-    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
-    try:
-        assert "discord" not in window.navigationInterface.panel.items
-        window.show_page("Advanced", "report")
-        help_tab = window.pages["Advanced"].tab_pages["report"]
-        assert any(c.titleLabel.text() == "COCFARM on Discord" for c in help_tab.findChildren(type(window.cards["bot.theme"])))
-        assert help_tab.isAncestorOf(window.see_button)  # the vision check, with the other troubleshooting
-    finally:
-        window.close()
-
-
-def test_discord_sits_beside_the_title(app, tmp_path, monkeypatch):
+def test_help_opens_the_local_report_and_vision_checks(app, tmp_path, monkeypatch):
     import webbrowser
-
-    from farmbot.gui import DISCORD_URL, FarmbotWindow
+    from farmbot.gui import FarmbotWindow
 
     opened = []
     monkeypatch.setattr(webbrowser, "open", opened.append)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         layout = window.titleBar.hBoxLayout
-        assert layout.indexOf(window.discord_button) == layout.indexOf(window.titleBar.titleLabel) + 1
-        window.discord_button.click()
-        assert opened == [DISCORD_URL]
+        assert layout.indexOf(window.help_button) == layout.indexOf(window.titleBar.titleLabel) + 1
+        window.help_button.click()
+        help_tab = window.pages["Settings"].tab_pages["report"]
+        assert help_tab.isAncestorOf(window.see_button)
+        assert help_tab.isAncestorOf(window.copy_logs_button)
+        assert not opened
     finally:
         window.close()
 
@@ -2764,7 +3099,7 @@ def _log_links() -> list[tuple[str, str]]:
                 for pair in node.args:
                     if isinstance(pair, ast.Tuple) and isinstance(pair.elts[0], ast.Constant):
                         target = pair.elts[1]
-                        if isinstance(target, ast.Call):  # diag.page("Advanced", "pictures")
+                        if isinstance(target, ast.Call):  # diag.page("Settings", "pictures")
                             target = ast.Constant("page:" + "/".join(a.value for a in target.args))
                         found.append((pair.elts[0].value, target.value))
     acfg = Config().attack
@@ -2787,7 +3122,7 @@ def test_a_setting_named_in_the_log_is_a_link_that_opens_it(app, tmp_path):
     why, links = end_reason(Config().attack, stalled=True, no_loot=15)
     html = linked_log_line("10:00:00  Ending battle: " + why, links)
     assert html.count('href="setting:') == 2 and 'href="setting:attack.no_loot_seconds">' not in html
-    assert '<a href="setting:attack.no_loot_seconds" style=' in html and ">No loot for</a>" in html
+    assert '<a href="setting:attack.no_loot_seconds" style=' in html and ">Leave after no loot for</a>" in html
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         window._append_log(logging.INFO, "10:00:00  Ending battle: " + why, links)
@@ -2796,7 +3131,7 @@ def test_a_setting_named_in_the_log_is_a_link_that_opens_it(app, tmp_path):
         window.go_to_setting("attack.no_loot_seconds")
         card = window.cards["attack.no_loot_seconds"]
         page, tab = window._place_of(card)
-        assert window.current_page() == page and _folded_in(card) is None
+        assert window.current_page() == page and not _folded_in(card)
         window.build_all_pages()
         for title, target in _log_links():  # each link opens what the window has, under the title it's linked by
             if target.startswith("page:"):
@@ -2889,7 +3224,7 @@ def test_the_read_army_fills_the_setting(app, tmp_path):
     from farmbot.config import load_config
 
     window = gui.FarmbotWindow(str(tmp_path / "farmbot.toml"))
-    assert window.army_card.contentLabel.text().startswith("None: the army is left as it is")
+    assert window.army_card.contentLabel.text().startswith("The army is left as it is")
     path = window.army_file(None)
     read = [{"id": 4000000, "count": 20}, {"id": 4000001, "count": 5}]
     armydata.save(path, army=read, space={"troop": 300}, today=date(2026, 12, 7))
@@ -2938,7 +3273,7 @@ def test_read_my_army_never_starts_anything(app, tmp_path, monkeypatch):
     window._read_my_army()
     window._poll()
     assert done == ["open", "close"] and window.config.attack.army == read
-    assert said[-1] == "Read: share codes carry it now" and window.read_army_button.isEnabled()
+    assert said[-1] == "Read: it's in the list and picked now" and window.read_army_button.isEnabled()
 
     monkeypatch.setattr(window, "_running", lambda: True)  # a farm playing: its bot reads it
     window._read_my_army()
@@ -3017,7 +3352,7 @@ def test_read_my_army_checks_the_account_by_its_name_picture(app, tmp_path, monk
     monkeypatch.setattr(window, "_army_game", lambda: game)
     window._read_my_army()
     window._poll()
-    assert "Read and kept for profile Ava" in shown[-1]
+    assert "Read for profile Ava and kept" in shown[-1]
     assert window.config.attack.army == [{"id": 4000001, "count": 7}]
 
 
@@ -3107,7 +3442,7 @@ def test_loading_a_code_lists_what_the_bot_cant_pick(app, tmp_path, monkeypatch)
     theirs.attack.army = [{"id": 4000030, "count": 2}, {"id": 4000000, "count": 10}]  # Ice Wizard: no picture
     QApplication.clipboard().setText(sharing.make_code(theirs, "attack"))
     window._paste_share_code()
-    assert asked[0]["problems"] == ["Ice Wizard: the bot can't pick it yet (add its picture under Advanced → "
+    assert asked[0]["problems"] == ["Ice Wizard: the bot can't pick it yet (add its picture under Settings → "
                                     "Pictures)"]
 
 
@@ -3134,35 +3469,75 @@ def test_a_read_the_running_bot_couldnt_do_is_said(app, tmp_path, monkeypatch):
     armydata.save(path, army=[{"id": 4000001, "count": 7}], space={"troop": 300}, today=date(2026, 12, 7))
     window._army_read(path, "", True, None)
     window._tick()
-    assert said[-1] == "Read: share codes carry it now"  # (and no warning after it)
+    assert said[-1] == "Read: it's in the list and picked now"  # (and no warning after it)
     assert window.config.attack.army == [{"id": 4000001, "count": 7}]
 
 
-def test_while_the_army_is_switched_off_the_army_tab_has_no_army_card(app, tmp_path, monkeypatch):
+def test_while_the_army_is_switched_off_the_army_card_shows_only_a_built_in_setups_army(app, tmp_path, monkeypatch):
     from farmbot import army, gui
 
     monkeypatch.setattr(army, "ENABLED", False)
     window = gui.FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         window.show_page("Home village", "army")
-        assert getattr(window, "army_card", None) is None
+        assert window.army_card.isHidden() and getattr(window, "read_army_button", None) is None
+        window.config.attack.army = [{"id": 4000000, "count": 9}]  # (one read or shared: not built, so not shown)
+        window._show_army()
+        assert window.army_card.isHidden() and window.bindings["attack.recipe"].widgets[0].isEnabled()
+        window.config.attack.army_name = "TH13-15 Farming: Barch"
+        window._show_army()
+        assert not window.army_card.isHidden() and not window.bindings["attack.recipe"].widgets[0].isEnabled()
+        assert "TH13-15 Farming: Barch: 9 Barbarian" in window.army_card.contentLabel.text()
+        window._clear_army()
+        assert window.army_card.isHidden() and window.config.attack.army_name == ""
         assert "attack.recipe" in window.bindings  # (the saved recipe by its name stays)
         window._tick()  # (no army file watched)
     finally:
         window.close()
 
 
-def test_a_short_plan_stays_in_one_column(app, tmp_path):
+def test_the_plan_gives_way_to_what_is_happening_and_says_whats_wrong_with_it(app, tmp_path):
     from farmbot.gui import FarmbotWindow
     from farmbot.friendly import Status
 
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
-        window._show_status(Status("ready", "Ready to farm", "Plays the home village.\n"
-                                   "Attacks bases with 300k gold and 300k elixir.\nCollects.\nPress Start (F5)."))
-        assert window.big_detail.text().splitlines()[-1] == "Collects."  # (not alone mid-card)
-        assert window.big_detail2.text() == "" and window.big_detail2.isHidden()
-        assert window.big_hint.text() == "Press Start (F5)."
+        window.bindings["search.min_gold"].set("10000000")
+        window._changed(save=False)
+        assert "No base offers" in window.big_detail.text() and not window.big_facts.isHidden()
+        window.bindings["search.min_gold"].set("300000")
+        window._changed(save=False)
+        assert window.big_detail.isHidden() and not window.big_facts.isHidden()
+        window._show_status(Status("running", "Looking for a base", "Skips the poor ones."))
+        assert window.big_facts.isHidden() and window.big_hint.isHidden()
+        assert window.big_detail.text() == "Skips the poor ones."
+    finally:
+        window.close()
+
+
+def test_the_dashboard_fits_the_smallest_window_with_the_side_bar_open(app, tmp_path):
+    """B.O.B's four tasks stood on one line, wider than the page: its right side was cut off."""
+    from PySide6.QtWidgets import QLabel
+
+    from farmbot import townhall
+    from farmbot.gui import FarmbotWindow
+    from test_village_data import _export
+
+    townhall.save(tmp_path / "village.json", _export(th=12, huts=5, bob=2), "2026-11-05")
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window._village_for = ()
+        window._changed(save=False)
+        window.resize(window.minimumSize())
+        window.show()
+        window.navigationInterface.panel.expand(useAni=False)
+        for _ in range(5):
+            app.processEvents()
+        page = window.pages["Dashboard"]
+        labels = [label.text() for label in window.upgrades_card.findChildren(QLabel)]
+        assert any("Heroes' levels" in text for text in labels) and window.navigationInterface.width() >= 200
+        assert page.widget().minimumSizeHint().width() <= page.viewport().width()
+        assert page.horizontalScrollBar().maximum() == 0
     finally:
         window.close()
 
@@ -3190,7 +3565,7 @@ def _review(monkeypatch, answer=True, meanwhile=None):
     shown = []
 
     class Review:
-        def __init__(self, title, rows, army, short, problems, root, parent):
+        def __init__(self, title, rows, army, short, problems, root, parent, brings=None, recipe=""):
             shown.append({"title": title, "rows": rows, "army": army, "short": short, "problems": problems})
 
         def exec(self):
@@ -3460,11 +3835,86 @@ def test_a_page_whose_build_failed_is_built_again_next_time(app, tmp_path, monke
 
         window._lazy[name] = once_broken
         with pytest.raises(RuntimeError):
-            window.build_page(name, loading=False)
-        window.build_page(name, loading=False)
+            window.build_page(name)
+        window.build_page(name)
         assert len(tries) == 2 and name in window.pages and name not in window._lazy
     finally:
         window.close()
+
+
+def test_a_tab_that_couldnt_be_made_says_so_and_can_be_tried_again(app, tmp_path, monkeypatch):
+    from farmbot.gui import FarmbotWindow
+    from qfluentwidgets import PushButton
+
+    real, tries = FarmbotWindow._army_tab, []
+
+    def once_broken(self, page):
+        tries.append(1)
+        steps = real(self, page)
+        for _ in range(4):
+            yield next(steps)
+        if len(tries) == 1:
+            raise RuntimeError("a widget library hiccup")
+        yield from steps
+
+    monkeypatch.setattr(FarmbotWindow, "_army_tab", once_broken)
+    window, _ = _lazy_window(tmp_path, monkeypatch)
+    try:
+        window.show()
+        window.show_page("Home village", "army")
+        _made(app, window)
+        body = window.pages["Home village"].tab_pages["army"]
+        again = [b for b in body.findChildren(PushButton) if b.isVisible() and b.text() == "Try again"]
+        assert len(again) == 1 and "attack.recipe" not in window.bindings  # nothing half made is left
+        again[0].click()
+        _made(app, window)
+        assert len(tries) == 2 and window.cards["attack.recipe"].isVisible()
+        assert not [b for b in body.findChildren(PushButton) if b.isVisible() and b.text() == "Try again"]
+    finally:
+        window.close()
+
+
+def test_a_page_opened_by_a_click_answers_while_its_made(app, tmp_path, monkeypatch):
+    """The click only opens the page: its settings are made after, a few at a
+    time, so nothing holds the window up; the ones asked for last come first."""
+    window, _ = _lazy_window(tmp_path, monkeypatch)
+    try:
+        window.show()
+        _pump(app, 0.1)
+        window.show_page("Home village", "upgrades")
+        assert window.current_page() == "Home village" and "upgrade.enabled" not in window.bindings
+        _pump(app, 0.02)
+        window.pages["Home village"].tabs.items["clan"].click()
+        _made(app, window)
+        assert window.pages["Home village"].current == "clan" and window.cards["clan.donate"].isVisible()
+        assert "upgrade.enabled" in window.bindings and window._autosave()
+    finally:
+        window.close()
+
+
+def test_the_page_previews_match_the_real_pages(app, tmp_path, monkeypatch):
+    """farmbot/assets/skeletons.json is measured from the window: run
+    ``python tools/skeletons.py`` after changing a page."""
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    from farmbot import army
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.setattr(army, "ENABLED", False)  # (as released; the tests turn it on)
+    root = Path(__file__).parent.parent
+    spec = importlib.util.spec_from_file_location("skeletons", root / "tools" / "skeletons.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.build_all_pages()
+        found = json.loads(json.dumps(tool.measure(window)))
+    finally:
+        window.close()
+    saved = json.loads((root / "farmbot" / "assets" / "skeletons.json").read_text("utf-8"))
+    assert tool.outline(found) == tool.outline(saved), "run python tools/skeletons.py"
 
 
 def test_a_game_check_that_couldnt_finish_frees_the_test_button(app, tmp_path):
@@ -3522,6 +3972,72 @@ def test_closing_the_window_stops_its_bot_rather_than_pausing_it(app, tmp_path):
         release.set()
 
 
+def test_likely_copies_of_a_profile_are_named_once_and_kept(app, tmp_path, monkeypatch):
+    # Discord, 24 Dec: up to four profiles for one account. The one in use goes on; the others are
+    # named, once, and nothing is deleted.
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_accounts import village
+
+    from farmbot import accounts, gui
+    from farmbot.config import Config
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        mask, said = accounts.name_mask(village("Ava")), []
+        for name in ("Ava", "Ava 2", "Kit"):
+            window.profiles.create(name, Config(), mask if name != "Kit" else accounts.name_mask(village("Kit")))
+        window._use_profile("Ava 2")
+        monkeypatch.setattr(gui, "notice", lambda kind, title, text, **kw: said.append(text))
+        for _ in range(2):
+            assert window._account_seen(mask, None) == "Ava 2"
+        assert len(said) == 1 and said[0].startswith("Ava may be the same account as Ava 2")
+        assert window.profiles.names() == ["Ava", "Ava 2", "Kit"]
+        assert window._account_seen(mask, None, card=("Ava", "Ava", "avaid", ("kitid",))) == "Ava"
+    finally:
+        window.close()
+
+
+def test_the_bot_asks_the_window_for_an_account_by_its_player_tag(app, tmp_path):
+    # Discord, 24 Dec: a name with emoji, read another way each time, got a profile each time.
+    import sys
+    import threading
+    import time
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_accounts import village
+
+    from farmbot import accounts
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    window.stop_event = threading.Event()
+
+    def asked(*args, **kw):  # (from the bot's thread, as it does; the window's answers)
+        got = []
+        bot = threading.Thread(target=lambda: got.append(window._account_from_bot(*args, **kw)))
+        bot.start()
+        end = time.monotonic() + 30
+        while bot.is_alive() and time.monotonic() < end:
+            window._poll()
+            time.sleep(0.01)
+        return got[0]
+
+    try:
+        assert asked(None, None, card=(None, "AvaeKit", "avaid", ()), ask=True) == accounts.ASK
+        assert window.profiles.names() == [] and window.config.profiles.active == ""  # (nothing made, nothing changed)
+        assert asked(None, None, card=(None, "AvaeKit", "avaid", ()), tag="#2PP") == "AvaeKit"
+        assert asked(accounts.name_mask(village("Ava vKit")), None, tag="#2PP") == "AvaeKit"
+        assert asked(None, None, create=False, tag="#2PP") == "AvaeKit"  # (no name in view at all)
+        assert asked(None, None, create=False, tag="#9QJ8") is None
+        assert window.profiles.names() == ["AvaeKit"] and window.config.profiles.active == "AvaeKit"
+    finally:
+        window.stop_event = None
+        window.close()
+
+
 def test_the_window_picks_an_account_by_its_switch_id_card(app, tmp_path):
     # Names with emoji (Discord ticket, Dec): the bot switched with a card and couldn't read
     # the name in the village. The window picks the profile by the card, makes one once, and a
@@ -3546,5 +4062,1208 @@ def test_the_window_picks_an_account_by_its_switch_id_card(app, tmp_path):
         assert sorted(window.profiles.names()) == sorted({first, "Kit"})
         assert window._account_seen(ava, None, create=False) == first
         assert window.config.profiles.active == first
+    finally:
+        window.close()
+
+
+def test_a_whole_switch_row_turns_its_switch(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.show_page("Home village", "army")
+        card, siege = window.cards["attack.use_siege"], window.bindings["attack.use_siege"]
+        before = siege.get()
+        QTest.mouseClick(card, Qt.LeftButton, pos=QPoint(60, card.height() // 2))
+        assert siege.get() != before
+        siege.widgets[0].setEnabled(False)  # greyed out: nothing to turn
+        QTest.mouseClick(card, Qt.LeftButton, pos=QPoint(60, card.height() // 2))
+        assert siege.get() != before
+        waves = window.cards["attack.recipe"]  # not a switch: a click beside its box does nothing
+        QTest.mouseClick(waves, Qt.LeftButton, pos=QPoint(60, waves.height() // 2))
+        assert window.bindings["attack.recipe"].get() == ""
+    finally:
+        window.close()
+
+
+def test_a_closed_fold_says_whats_set_in_it(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.show_page("Home village", "attacking")
+        fold = window.more_battle
+        assert fold.card.contentLabel.text() == fold.help_text  # all as usual: what's in it
+        window.bindings["attack.waves"].set("3")
+        window._changed()
+        said = fold.card.contentLabel.text()
+        assert said.endswith(": 3") and window.cards["attack.waves"].titleLabel.text() in said
+        window.bindings["attack.waves"].set(str(window._usual["attack.waves"]))
+        window._changed()
+        assert fold.card.contentLabel.text() == fold.help_text
+    finally:
+        window.close()
+
+
+def test_clearing_the_storage_sizes_can_be_undone(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+    from qfluentwidgets import InfoBar, PushButton
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.show_page("Home village", "village")
+        gold = window.bindings["storage.gold"]
+        gold.set("4,000,000")
+        clear = next(b for b in window.pages["Home village"].tab_pages["village"].findChildren(PushButton)
+                     if b.text() == "Clear")
+        clear.click()
+        assert gold.get() == ""
+        undo = [b for bar in window.findChildren(InfoBar) for b in bar.findChildren(PushButton) if b.text() == "Undo"]
+        undo[-1].click()
+        assert gold.get() == "4,000,000"
+    finally:
+        window.close()
+
+
+def _press_undo(window) -> None:
+    from qfluentwidgets import InfoBar, PushButton
+
+    [b for bar in window.findChildren(InfoBar) for b in bar.findChildren(PushButton) if b.text() == "Undo"][-1].click()
+
+
+def test_deleting_a_setup_can_be_undone(app, tmp_path):
+    from farmbot import setups
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("Home village", "attacking")
+        file = window._setups_file()
+        window.config.attack.waves = 3
+        setups.save(file, "Three", window.config.attack)
+        before = file.read_text(encoding="utf-8")
+        window.setup_name.setText("Three")
+        window._delete_setup()
+        assert "Three" not in setups.load_all(file)
+        _press_undo(window)
+        assert file.read_text(encoding="utf-8") == before
+    finally:
+        window.close()
+
+
+def test_deleting_a_mode_can_be_undone(app, tmp_path):
+    from farmbot import playmodes
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        file = window._modes_file()
+        before = playmodes.load(file)
+        name = next(n for n in before.modes if n != before.active)
+        window._delete_mode(name)
+        assert name not in playmodes.load(file).modes
+        _press_undo(window)
+        after = playmodes.load(file)
+        assert list(after.modes) == list(before.modes) and after.modes[name] == before.modes[name]
+        assert after.active == before.active
+    finally:
+        window.close()
+
+
+def test_clearing_the_army_can_be_undone(app, tmp_path):
+    from farmbot.config import clean_army
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("Home village", "army")
+        army = window.config.attack.army = clean_army([{"id": 4_000_008, "count": 10}])
+        assert army
+        window._clear_army()
+        assert window.config.attack.army == []
+        _press_undo(window)
+        assert window.config.attack.army == army
+    finally:
+        window.close()
+
+
+def test_removing_an_upgrade_plan_can_be_undone(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+    from qfluentwidgets import ComboBox, PushButton
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("Home village", "upgrades")
+        card = window.cards["upgrade.plans"]
+        level = next(w for w in card.controls if isinstance(w, ComboBox))
+        from farmbot import thplans
+
+        number = str(level.currentIndex() + thplans.LEVELS.start)
+        plans = thplans.with_plan({}, int(number), ["Cannon"], [])
+        window.bindings["upgrade.plans"].set(plans)
+        kept = window.bindings["upgrade.plans"].get()
+        assert number in kept
+        next(b for b in card.controls if isinstance(b, PushButton) and "Remove" in b.text()).click()
+        assert number not in window.bindings["upgrade.plans"].get()
+        _press_undo(window)
+        assert window.bindings["upgrade.plans"].get() == kept
+    finally:
+        window.close()
+
+
+def test_a_group_is_one_panel_its_cards_draw_no_box(app, tmp_path):
+    from farmbot import look
+    from farmbot.gui import FarmbotWindow
+    from PySide6.QtCore import QPoint
+    from qfluentwidgets import isDarkTheme
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1160, 860)
+        window.show()
+        window.show_page("Home village", "attacking")
+        _pump(app, 0.2)
+        first, second = window.cards["attack.sides"], window.cards["attack.placement"]
+        group = first.parentWidget()
+        assert group is second.parentWidget() and second.y() == first.geometry().bottom() + 1  # no gap
+        seen = group.grab().toImage()
+        scale = seen.devicePixelRatio()
+        at = lambda x, y: seen.pixelColor(round(x * scale), round(y * scale)).name()  # noqa: E731
+        dark = isDarkTheme()
+        # the panel's own colour on both sides of the line between them, and the line
+        middle = second.y()
+        assert at(300, middle - 4) == at(300, middle + 4) == look.PANEL.of(dark).name()
+        assert at(300, middle - 1) == look.DIVIDER.of(dark).name()
+        assert at(8, middle - 1) == look.PANEL.of(dark).name()  # (it starts where the text does)
+        assert group.mapTo(window, QPoint(0, 0)).x() > 0
+    finally:
+        window.close()
+
+
+def test_controls_go_under_the_text_when_theres_no_room_beside_it(app):
+    from farmbot.gui import Card
+    from qfluentwidgets import FluentIcon, PushButton
+
+    buttons = [PushButton(f"A long button {n}") for n in range(3)]
+    card = Card(FluentIcon.SAVE, "Saved attacks", "What it does, in a sentence that takes some room.", *buttons)
+    card.show()
+    try:
+        card.resize(900, card.height())
+        _pump(app)
+        beside, wide = card.height(), card.titleLabel.width()
+        assert buttons[0].y() < card.contentLabel.geometry().bottom() and wide > 190
+        card.resize(480, card.height())
+        _pump(app)
+        assert all(b.y() > card.contentLabel.geometry().bottom() and b.geometry().right() < 480 for b in buttons)
+        assert card.titleLabel.width() > 190 and card.height() > beside
+        card.resize(900, card.height())
+        _pump(app)
+        assert card.height() == beside and card.titleLabel.width() == wide
+        assert [b.x() for b in buttons] == sorted(b.x() for b in buttons)
+    finally:
+        card.close()
+
+
+def test_a_tabs_mistake_badge_is_whole(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.show_page("Home village", "bases")
+        window.bindings["search.min_gold"].set("lots")
+        window._changed(save=False)
+        _pump(app)
+        page = window.pages["Home village"]
+        badge = next(b for b in window.error_badges if b.parentWidget() is page)
+        assert badge.isVisible() and page.rect().contains(badge.geometry())
+        corner = page.tabs.items["bases"].mapTo(page, page.tabs.items["bases"].rect().topRight())
+        assert abs(badge.geometry().right() - corner.x()) < 8 and badge.y() < corner.y() < badge.geometry().bottom()
+    finally:
+        window.close()
+
+
+def test_a_settings_icon_keeps_its_room_in_a_mirrored_window(app):
+    from farmbot.gui import Card
+    from PySide6.QtCore import Qt
+    from qfluentwidgets import FluentIcon, PushButton
+
+    app.setLayoutDirection(Qt.RightToLeft)
+    try:
+        card = Card(FluentIcon.SAVE, "Saved attacks", "What it does.", PushButton("Load"))
+        card.resize(600, 70)
+        card.show()
+        _pump(app)
+        assert card.width() - card.iconLabel.geometry().right() - 1 == 16  # as on the left, unmirrored
+        card.close()
+    finally:
+        app.setLayoutDirection(Qt.LeftToRight)
+
+
+def test_the_search_icon_keeps_its_room_in_a_mirrored_window(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+    from PySide6.QtCore import Qt
+
+    app.setLayoutDirection(Qt.RightToLeft)
+    try:
+        window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+        margins = window.find_setting.box.textMargins()
+        assert margins.right() >= 30 > margins.left()  # the icon's on the right there
+        window.close()
+    finally:
+        app.setLayoutDirection(Qt.LeftToRight)
+
+
+def test_wrapped_buttons_start_from_the_right_in_a_mirrored_window(app):
+    from farmbot.gui import Wrapping
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QPushButton, QWidget
+
+    def placed(direction) -> list[tuple[int, int, int]]:
+        app.setLayoutDirection(direction)
+        box = QWidget()
+        flow = Wrapping(box)
+        flow.setContentsMargins(0, 0, 0, 0)
+        buttons = [QPushButton(str(n)) for n in range(3)]
+        for b in buttons:
+            b.setFixedSize(100, 30)
+            flow.addWidget(b)
+        box.resize(250, 80)
+        box.show()
+        _pump(app)
+        at = [(b.x(), b.geometry().right(), b.y()) for b in buttons]
+        box.close()
+        return at
+
+    try:
+        left, right = placed(Qt.LeftToRight), placed(Qt.RightToLeft)
+    finally:
+        app.setLayoutDirection(Qt.LeftToRight)
+    assert left[0][0] == 0 and left[2][2] > left[0][2]  # (the third goes on in a second row)
+    assert [(249 - end, 249 - start, y) for start, end, y in right] == left
+
+
+def test_history_says_when_theres_nothing_yet(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("History")
+        assert not window.history_none.isHidden() and window.history_some.isHidden()
+    finally:
+        window.close()
+
+
+def _attacks(path, ages, account="Ava", stars=2):
+    """An attack logged each of ``ages`` days back from now."""
+    from datetime import datetime, timedelta
+
+    from farmbot import history
+    from farmbot.tasks.search import Loot
+
+    for age in ages:
+        history.append(path, history.AttackRecord(
+            datetime.now() - timedelta(days=age), Loot(800_000, 600_000, 5_848), Loot(0, 0, 0),
+            Loot(465_361, 330_265, 4_862), searches=7, stars=stars, damage=83, account=account))
+
+
+def test_history_shows_the_time_picked_everywhere_on_the_page(app, tmp_path, monkeypatch):
+    from farmbot import history_view
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.chdir(tmp_path)
+    _attacks(tmp_path / "attacks.csv", [400, 20, 3, 1, 0])
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("History")
+        table = window.history_table
+        assert window.months_card.isHidden() and window.history_older.isHidden()  # (all time's only)
+
+        def attacks():
+            return [r for r in range(table.rowCount()) if table.item(r, 0).data(history_view.DAY) is None]
+
+        for period, count, bars in (("today", 1, 1), ("week", 3, 7), ("month", 4, 30), ("all", 5, None)):
+            window.history_period.set(period)
+            window._pick_history_period()
+            assert window.history_value["attacks"].text() == str(count)
+            assert len(attacks()) == min(count, 4)  # (the one from last year is only added up)
+            shown = window.history_bars["gold"]
+            assert bars is None or len(shown.values) == bars
+            assert sum(shown.values) == count * 465_361
+            assert sum(window.history_bars["dark"].values) == count * 4_862
+        assert table.item(0, 0).data(history_view.DAY)[0] == "Today"
+        assert table.item(1, 2).data(history_view.LOOT)[:2] == ("465k", "of 800k")
+        assert table.item(1, 4).data(history_view.LOOT)[:2] == ("4,862", "of 5,848")
+        assert "465,361" in table.item(1, 2).toolTip() and table.isColumnHidden(1)  # (one account)
+        assert window.compare_card.isHidden()
+        assert not window.months_card.isHidden() and not window.history_older.isHidden()
+        months = window.months_table
+        assert sum(int(months.item(r, 1).text()) for r in range(months.rowCount())) == 5
+        assert months.item(months.rowCount() - 1, 2).text() == "465k"
+    finally:
+        window.close()
+
+
+def test_a_link_longer_than_its_box_shows_its_start(app, tmp_path):
+    from PySide6.QtWidgets import QWidget
+    from farmbot.gui import FarmbotWindow
+
+    link = "https://discord.com/api/webhooks/123456/" + "a" * 90
+    (tmp_path / "farmbot.toml").write_text(f'[notify]\ndiscord_webhook = "{link}"\n', encoding="utf-8")
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.build_all_pages()
+        for path in ("notify.discord_webhook", "notify.telegram_token"):
+            box = window.bindings[path].widgets[0]
+            if path.endswith("token"):
+                assert box.cursorPosition() == 0
+                box.setFocus()
+                box.insert("1" * 90)  # pasted: the end is shown while it's typed in...
+                assert box.cursorPosition() == 90
+                QWidget.clearFocus(box)
+                box.editingFinished.emit()  # ...and its start once it's left
+            assert box.cursorPosition() == 0 and len(box.text()) >= 90
+    finally:
+        window.close()
+
+
+def test_what_the_base_offered_is_said_in_the_windows_language(app, tmp_path, monkeypatch):
+    from farmbot import gui_lang, history_view
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.chdir(tmp_path)
+    _attacks(tmp_path / "attacks.csv", [0])
+    gui_lang.install(app, "de")
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("History")
+        assert window.history_table.item(1, 2).data(history_view.LOOT)[:2] == ("465k", "von 800k")
+    finally:
+        window.close()
+        gui_lang.uninstall(app)
+
+
+def test_history_with_only_old_attacks_shows_what_they_add_up_to(app, tmp_path, monkeypatch):
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.chdir(tmp_path)
+    _attacks(tmp_path / "attacks.csv", [900, 899, 500])
+    _attacks(tmp_path / "attacks.csv", [498], account="Max")
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("History")
+        assert window.history_some.isHidden() and "longer" in window.history_none.text()
+        window.history_period.set("all")
+        window._pick_history_period()
+        assert window.history_value["attacks"].text() == "4" and sum(window.history_bars["gold"].values) == 4 * 465_361
+        assert window.history_table.isHidden() and not window.history_older.isHidden()
+        assert window.compare_table.item(0, 1).text() == "3" and window.compare_table.item(1, 0).text() == "Max"
+    finally:
+        window.close()
+
+
+def test_history_with_nothing_in_the_time_picked_says_so(app, tmp_path, monkeypatch):
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.chdir(tmp_path)
+    _attacks(tmp_path / "attacks.csv", [20])
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("History")
+        assert window.history_some.isHidden() and "longer" in window.history_none.text()
+        assert not window.history_top.isHidden()
+        window.history_period.set("month")
+        window._pick_history_period()
+        assert not window.history_some.isHidden() and window.history_none.isHidden()
+    finally:
+        window.close()
+
+
+def test_history_lists_more_attacks_when_asked_and_names_the_accounts(app, tmp_path, monkeypatch):
+    from farmbot import history_view
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.chdir(tmp_path)
+    _attacks(tmp_path / "attacks.csv", [n / 10 for n in range(30)])
+    _attacks(tmp_path / "attacks.csv", [1], account="Max")
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("History")
+        table = window.history_table
+
+        def listed():
+            return sum(table.item(r, 0).data(history_view.DAY) is None for r in range(table.rowCount()))
+
+        assert listed() == 25 and not window.history_more.isHidden() and not table.isColumnHidden(1)
+        window.history_more.click()
+        assert listed() == 31 and window.history_more.isHidden()
+        assert not window.compare_card.isHidden() and window.compare_table.rowCount() == 2
+    finally:
+        window.close()
+
+
+def test_pointing_at_a_bar_lights_the_same_day_up_in_all_three(app, tmp_path, monkeypatch):
+    from farmbot.gui import FarmbotWindow
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    monkeypatch.chdir(tmp_path)
+    _attacks(tmp_path / "attacks.csv", [0, 1])
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("History")
+        window.show()
+        app.processEvents()
+        gold = window.history_bars["gold"]
+        QTest.mouseMove(gold, QPoint(round(gold.bar(5).center().x()), 40))
+        app.processEvents()
+        assert {bars.at for bars in window.history_bars.values()} == {5}
+        assert "Gold: 465,361" in gold.tips[5]
+    finally:
+        window.close()
+
+
+def test_the_wheel_over_the_attack_list_turns_the_page(app, tmp_path, monkeypatch):
+    from farmbot.gui import FarmbotWindow
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    monkeypatch.chdir(tmp_path)
+    _attacks(tmp_path / "attacks.csv", [n / 10 for n in range(30)])
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1000, 640)
+        window.show()
+        window.show_page("History")
+        app.processEvents()
+        table = window.history_table.viewport()
+        assert window.history_table.verticalScrollBar().maximum() == 0  # (all its rows show: nothing to scroll in it)
+        spot = QPoint(100, 60)
+        turn = QWheelEvent(QPointF(spot), QPointF(table.mapToGlobal(spot)), QPoint(), QPoint(0, -120), Qt.NoButton,
+                           Qt.NoModifier, Qt.NoScrollPhase, False)
+        app.sendEvent(table, turn)
+        assert not turn.isAccepted()  # (Qt hands it on to the page)
+    finally:
+        window.close()
+
+
+def test_the_wheel_scrolls_the_page_and_never_changes_a_setting(app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QSlider
+
+    from farmbot import motion
+    from farmbot.gui import FarmbotWindow, _page_of
+
+    monkeypatch.setattr(motion, "enabled", lambda: False)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+
+    def turn(widget, by):
+        spot = widget.rect().center()
+        app.sendEvent(widget, QWheelEvent(QPointF(spot), QPointF(widget.mapToGlobal(spot)), QPoint(), QPoint(0, by),
+                                          Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+
+    try:
+        window.resize(1000, 640)
+        window.show()
+        window.build_all_pages()
+        app.processEvents()
+        sliders = 0
+        for path, binding in window.bindings.items():
+            for widget in binding.widgets:
+                widget.setEnabled(True)
+                if isinstance(widget, QSlider):
+                    sliders += 1
+                    if widget.maximum() < 2:  # (Builders to use, before the village data says how many there are)
+                        widget.setRange(0, 5)
+                    widget.setValue((widget.minimum() + widget.maximum()) // 2)  # (room both ways)
+                    before = widget.value()
+                    for by in (120, -120, -120):
+                        turn(widget, by)
+                        assert widget.value() == before, path
+                else:
+                    before = binding.get()
+                    for by in (120, -120, -120):
+                        turn(widget, by)
+                        assert binding.get() == before, path
+        assert sliders >= 4
+
+        window.go_to_setting("attack.troop_speed")  # (in a fold: opened)
+        _pump(app, 2)
+        slider = window.bindings["attack.troop_speed"].widgets[0]
+        bar, before = _page_of(slider).verticalScrollBar(), slider.value()
+        for by in (-120, 120):  # sent as a mouse does: it reaches the page behind the slider
+            middle = slider.mapTo(window, slider.rect().center())
+            assert slider.isVisible() and window.childAt(middle) in (slider, *slider.children())
+            at = bar.value()
+            QTest.wheelEvent(window.windowHandle(), QPointF(middle), QPoint(0, by))
+            _pump(app, 0.1)
+            assert (bar.value() - at) * by < 0  # over a slider too, the page turns
+            assert slider.value() == before
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize("moving", [True, False])
+def test_the_side_bar_opens_and_closes_gently_or_at_once(app, tmp_path, monkeypatch, moving):
+    from farmbot import motion
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.setattr(motion, "enabled", lambda: moving)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        _pump(app, 0.3)
+        panel = window.navigationInterface.panel
+        item = panel.items["history"].widget
+        button, full = panel.menuButton, item.width()
+        assert panel.width() == 200 and full > 150
+
+        button.click()
+        if not moving:
+            _pump(app, 0.05)
+            assert panel.width() == 48 and item.isCompacted
+            button.click()
+            _pump(app, 0.05)
+            assert panel.width() == 200 and item.width() == full and item.darkTextColor.alpha() == 255
+            return
+        ani = panel.expandAni
+        ani.pause()  # (looked at where it is, however busy the PC)
+        ani.setCurrentTime(ani.duration() // 10)
+        assert 170 < panel.width() < 200  # setting off gently, not a third of the way at once
+        ani.setCurrentTime(ani.duration() // 3)
+        part_way = panel.width()
+        assert 48 < part_way < 200 and item.width() < full and item.darkTextColor.alpha() < 255
+        ani.resume()
+        button.click()  # changed their mind: it opens again from where it is
+        assert ani.property("expand") and abs(ani.startValue().width() - part_way) <= 20
+        _pump(app, 0.8)
+        assert panel.width() == 200 and item.width() == full and item.darkTextColor.alpha() == 255
+        button.click()
+        _pump(app, 0.8)
+        assert panel.width() == 48 and item.isCompacted
+        window._dock_side_bar()  # opened at once (Ctrl+F): its names are there
+        assert panel.width() == 200 and item.width() == full and item.darkTextColor.alpha() == 255
+    finally:
+        window.close()
+
+
+def test_open_sections_have_colours_of_their_own(app, tmp_path):
+    from farmbot import gui, look
+    from farmbot.gui import FarmbotWindow, FoldCard, _outer_fold, _page_of
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.build_all_pages()
+        beside = {}
+        folds = window.findChildren(FoldCard)
+        for fold in folds:
+            fold.fill_now()
+        for fold in sorted(folds, key=lambda f: _outer_fold(f) is not None):  # (an outer one is open first)
+            fold.setExpand(True)
+            outer = _outer_fold(fold)
+            assert fold.inner == (outer is not None), gui.card_title(fold)
+            beside.setdefault(outer or _page_of(fold), []).append(fold.colour % len(look.SECTIONS))
+            if outer is not None:
+                assert fold.colour % len(look.SECTIONS) != outer.colour % len(look.SECTIONS)
+        assert any(isinstance(holder, FoldCard) for holder in beside)
+        for colours in beside.values():
+            assert len(set(colours)) == len(colours)
+    finally:
+        window.close()
+
+
+def test_an_open_section_is_drawn_so_and_a_closed_one_is_not(app, tmp_path):
+    from farmbot import look
+    from farmbot.gui import FarmbotWindow
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+
+    def title_row(fold):
+        return fold.card.grab().toImage().pixelColor(fold.card.width() // 2, 8).name()
+
+    try:
+        window.show()
+        window.show_page("Home village", "army")
+        _pump(app, 0.3)
+        body = window.pages["Home village"].tab_pages["army"]
+        one, two = (f for f in body.findChildren(type(window.more_battle)) if f.isVisible())
+        closed = title_row(one)
+        for fold in (one, two):
+            fold.setExpand(True)
+        _pump(app, 0.8)
+        assert len({closed, title_row(one), title_row(two)}) == 3
+        side = one.viewport().grab().toImage().pixelColor(look.SECTION_IN + 1, 60)
+        assert side.name() == look.SECTIONS[one.colour].of(_dark()).name()
+        one.setExpand(False)
+        _pump(app, 0.8)
+        assert title_row(one) == closed
+    finally:
+        window.close()
+
+
+def _dark():
+    from qfluentwidgets import isDarkTheme
+
+    return isDarkTheme()
+
+
+@pytest.mark.parametrize("dark", [True, False])
+def test_help_text_reads_well_on_an_open_sections_title(dark):
+    from farmbot import look
+
+    def light(colour):
+        parts = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+                 for c in (colour.redF(), colour.greenF(), colour.blueF())]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+    for colour in range(len(look.SECTIONS)):
+        for inner in (True, False):
+            behind = look.section_title(colour, inner, dark)
+            high, low = sorted((light(look.MUTED.of(dark)), light(behind)), reverse=True)
+            assert (high + 0.05) / (low + 0.05) >= 4.5, (colour, inner)
+
+
+@pytest.mark.parametrize("moving", [True, False])
+def test_what_take_breaks_brings_in_is_centred(app, tmp_path, monkeypatch, moving):
+    from PySide6.QtCore import QPoint
+
+    from farmbot import motion
+    from farmbot.gui import FarmbotWindow, _page_of
+
+    monkeypatch.setattr(motion, "enabled", lambda: moving)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1000, 660)
+        window.show()
+        window.build_all_pages()
+        window._set_value("schedule.enabled", True)  # (its hours show: the page is long enough to scroll)
+        window.show_page("How it plays")
+        _pump(app, 0.8)
+        card = window.cards["schedule.breaks"]
+        body = _page_of(card)
+        body.verticalScrollBar().setValue(0)
+        card.controls[0].setChecked(True)
+        _pump(app, 1.0)
+        last = window.cards["schedule.break_minutes_min"]
+        top = card.mapTo(body.viewport(), QPoint(0, 0)).y()
+        end = last.mapTo(body.viewport(), QPoint(0, last.height())).y()
+        assert last.isVisible() and abs((top + end) / 2 - body.viewport().height() / 2) <= 2
+    finally:
+        window.close()
+
+
+def test_whats_around_a_section_inside_another_moves_with_it(app, tmp_path):
+    """At every step: its own title stays put, and the rows below are right
+    under it. (They were placed frames later, and jumped about.)"""
+    from farmbot.gui import FarmbotWindow, FoldCard, _outer_fold, _page_of
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1000, 660)
+        window.show()
+        window.build_all_pages()
+        window._set_value("upgrade.enabled", True)
+        window.show_page("Home village", "upgrades")
+        _pump(app, 0.8)
+        inner = next(f for f in window.findChildren(FoldCard) if _outer_fold(f) is not None and f.isEnabled())
+        outer, body = _outer_fold(inner), _page_of(inner)
+        outer.setExpand(True)
+        _pump(app, 0.8)
+        rows = outer.viewLayout
+        below = next(w for n in range(rows.indexOf(inner) + 1, rows.count())
+                     if (w := rows.itemAt(n).widget()) is not None and not w.isHidden())
+        top, off, steps = inner.y(), [], []
+
+        def look_at(*_) -> None:
+            steps.append(inner.height())
+            right = (inner.y() == top and below.y() == inner.y() + inner.height()
+                     and outer.height() == outer.card.height() + outer.view.height()
+                     and body.verticalScrollBar().maximum() == body.widget().height() - body.viewport().height())
+            if not right:
+                off.append((inner.y(), inner.height(), below.y(), outer.height(), outer.view.height()))
+
+        inner.expandAni.valueChanged.connect(look_at)
+        for opened in (True, False):
+            steps.clear()
+            inner.toggleExpand()
+            _pump(app, 1.0)
+            assert inner.isExpand is opened and len(steps) > 3
+        assert not off
+    finally:
+        window.close()
+
+
+def test_whats_below_take_breaks_doesnt_bounce_as_it_closes(app, tmp_path):
+    """Scrolled to the page's end, what's below stays put until the page
+    can't scroll any more, then goes up: never down and up again."""
+    from PySide6.QtCore import QPoint
+
+    from farmbot import gui
+    from farmbot.gui import FarmbotWindow, Roll, _page_of
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    step = Roll.step
+    try:
+        window.resize(1000, 660)
+        window.show()
+        window.build_all_pages()
+        window._set_value("schedule.enabled", True)
+        window._set_value("schedule.breaks", True)
+        window.show_page("How it plays")
+        _pump(app, 1.0)
+        card = window.cards["schedule.breaks"]
+        body, group = _page_of(card), card.parentWidget()
+        bar = body.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        ends = []
+
+        def stepped(self, x: float) -> None:
+            step(self, x)
+            ends.append((bar.value(), bar.maximum(), body.widget().height() - body.viewport().height(),
+                         group.mapTo(body.viewport(), QPoint(0, group.height())).y()))
+
+        gui.Roll.step = stepped
+        card.controls[0].setChecked(False)
+        _pump(app, 1.0)
+        assert len(ends) > 3 and all(most == long for _, most, long, _ in ends)  # (its length, at once)
+        still = [y for value, most, _, y in ends if most > body.END_ROOM]
+        assert max(still, default=0) - min(still, default=0) <= 1
+    finally:
+        gui.Roll.step = step
+        window.close()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_what_moves_is_drawn_from_a_picture_that_looks_the_same(app, tmp_path, monkeypatch, theme):
+    """Drawing the settings anew took too long for every frame. The page's
+    picture stands in for them while a section or a switch's settings open
+    and close, and is gone after."""
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtGui import QImage
+
+    from farmbot.gui import FarmbotWindow, FoldCard, _outer_fold, _page_of
+
+    from farmbot import onboarding
+
+    (tmp_path / "farmbot.toml").write_text(f'[bot]\ntheme = "{theme}"\n', encoding="utf-8")
+    # No pop-up: it dims the window, a little more in each picture taken.
+    monkeypatch.setattr(onboarding, "start_if_new", lambda *_: False)
+    monkeypatch.setattr(FarmbotWindow, "_whats_new", lambda self, *a, **k: None, raising=False)
+    monkeypatch.setattr(FarmbotWindow, "_after_update", lambda self, *a, **k: None, raising=False)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+
+    def pixels() -> tuple[QImage, list[bytes]]:
+        image = window.grab().toImage().convertToFormat(QImage.Format_RGB32)
+        size = image.bytesPerLine()
+        raw = bytes(image.constBits())
+        return image, [raw[y * size:(y + 1) * size] for y in range(image.height())]
+
+    class Drawn(QObject):
+        times = 0
+
+        def eventFilter(self, _obj, event) -> bool:  # noqa: N802 (Qt's name)
+            self.times += event.type() == QEvent.Paint
+            return False
+
+    def moves(body, click) -> None:
+        """One movement: its rows of pixels that differ from the settings' own, when all of it shows."""
+        click()
+        slide = body.slide
+        assert slide is not None and slide.isVisible()
+        full = sum(cut.height for cut in slide.cuts)
+        if sum(cut.showing() for cut in slide.cuts) == full:
+            _, pictured = pixels()
+            slide.hide()
+            _, real = pixels()
+            slide.show()
+            assert sum(a != b for a, b in zip(pictured, real)) <= 2
+        app.processEvents()
+        other.times = 0
+        while body.slide is not None:
+            _pump(app, 0.01)
+            assert body.slide is None or other.times == 0  # (nothing under the picture is drawn)
+        assert body.widget().isVisible()
+
+    try:
+        window.resize(1000, 660)
+        window.show()
+        window.build_all_pages()
+        window._set_value("upgrade.enabled", True)
+        window._set_value("schedule.enabled", True)
+        window.show_page("Home village", "upgrades")
+        _pump(app, 0.8)
+        inner = next(f for f in window.findChildren(FoldCard) if _outer_fold(f) is not None and f.isEnabled())
+        outer, body = _outer_fold(inner), _page_of(inner)
+        other = Drawn()
+        for fold in (outer, inner, inner, outer):
+            moves(body, fold.toggleExpand)
+        window.show_page("How it plays")
+        _pump(app, 0.5)
+        card = window.cards["schedule.breaks"]
+        body = _page_of(card)
+        window.cards["schedule.enabled"].installEventFilter(other)
+        for on in (True, False):
+            moves(body, lambda on=on: card.controls[0].setChecked(on))
+    finally:
+        window.close()
+
+
+def test_a_section_turned_back_part_way_keeps_its_picture(app, tmp_path):
+    from farmbot.gui import FarmbotWindow, FoldCard, _page_of
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1000, 660)
+        window.show()
+        window.show_page("Home village", "army")
+        _pump(app, 0.5)
+        fold = next(f for f in window.findChildren(FoldCard) if f.isVisible() and f.isEnabled() and f.fill is None)
+        body = _page_of(fold)
+        fold.toggleExpand()
+        _pump(app, 0.12)
+        slide, tall = body.slide, fold.height()
+        assert slide is not None
+        fold.toggleExpand()
+        assert body.slide is slide and abs(fold.height() - tall) <= 2
+        _pump(app, 0.8)
+        assert body.slide is None and fold.height() == fold.card.height()
+        # Wheeled past what was pictured, or the window resized: the settings show themselves again.
+        fold.toggleExpand()
+        window.resize(1040, 700)
+        _pump(app, 0.02)
+        assert body.slide is None
+        _pump(app, 0.8)
+        assert fold.isExpand and fold.height() > fold.card.height()
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize("part", [0.5, 1.0])
+def test_closing_a_section_doesnt_make_the_scroll_bar_jump(app, tmp_path, part):
+    """The page was thrown to its closed length at the click, then came back:
+    the bar leapt up and slid down. It goes straight to its place."""
+    from farmbot.gui import FarmbotWindow, FoldCard, _outer_fold, _page_of
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1000, 660)
+        window.show()
+        window.build_all_pages()
+        window._set_value("upgrade.enabled", True)
+        window.show_page("Home village", "upgrades")
+        _pump(app, 0.8)
+        inner = next(f for f in window.findChildren(FoldCard) if _outer_fold(f) is not None and f.isEnabled())
+        outer, body = _outer_fold(inner), _page_of(inner)
+        bar, handle = body.verticalScrollBar(), body.delegate.vScrollBar.handle
+        for fold in (outer, inner):
+            fold.toggleExpand()
+            _pump(app, 0.8)
+        for fold in (inner, outer):
+            bar.setValue(round(bar.maximum() * part))
+            _pump(app, 0.05)
+            was, thumb = bar.value(), handle.y()
+            fold.toggleExpand()
+            assert bar.value() == was and abs(handle.y() - thumb) <= 1
+            tops, seen = [thumb], 0
+            while body.slide is not None:
+                seen += 1
+                tops.append(handle.y())
+                _pump(app, 0.01)
+            tops.append(handle.y())
+            assert seen > 5  # (pictured all the way)
+            moves = [b - a for a, b in zip(tops, tops[1:])]
+            assert min(moves) >= 0 or max(moves) <= 0, tops
+            assert abs(moves[-1]) <= 4  # (and it's at its place by then)
+    finally:
+        window.close()
+
+
+def test_moving_with_the_keyboard_shows_where_it_is(app, tmp_path):
+    from farmbot.gui import FarmbotWindow
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.activateWindow()
+        window.show_page("Home village", "army")
+        _pump(app, 0.1)
+        box = window.bindings["attack.recipe"].widgets[0]
+        box.setFocus()
+        assert window._ring is None  # not by the keyboard: nothing drawn
+        QTest.keyClick(box, Qt.Key_Tab)
+        ring = window._ring
+        assert ring is not None and ring.isVisible() and ring.on is app.focusWidget()
+        QTest.mouseClick(window.cards["attack.recipe"], Qt.LeftButton, pos=QPoint(60, 10))
+        assert not ring.isVisible()
+    finally:
+        window.close()
+
+
+def test_the_window_animates_unless_animations_are_off(app, monkeypatch):
+    from farmbot import fluent, motion
+
+    monkeypatch.setattr(motion, "enabled", lambda: False)
+    seen, done = [], []
+    motion.run(seen.append, motion.MOVE, lambda: done.append(1))
+    assert seen[-1:] == [1.0] and done == [1]  # at its end at once
+    knob = fluent._Animation()
+    knob.setDuration(200)
+    knob.start()
+    assert knob.duration() == 1
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    knob.start()
+    assert knob.duration() == 200
+
+
+@pytest.mark.parametrize("moving", [True, False])
+def test_the_wheel_and_folds_work_with_animations_on_or_off(app, tmp_path, monkeypatch, moving):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    from farmbot import motion
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.setattr(motion, "enabled", lambda: moving)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.show_page("Home village", "army")
+        body = window.pages["Home village"].tab_pages["army"]
+        fold = window.more_battle.__class__
+        first = next(f for f in body.findChildren(fold) if f.isVisible())
+        first.toggleExpand()
+        first_inside = first.scrollWidget
+        for _ in range(60):
+            _pump(app, 0.01)
+        assert first.isExpand and first.height() > first.card.height() + 100 and first_inside.isVisible()
+        bar = body.verticalScrollBar()
+        turn = QWheelEvent(QPointF(20, 20), QPointF(20, 20), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                           Qt.NoScrollPhase, False)
+        app.sendEvent(body.viewport(), turn)
+        _pump(app, 0.4)
+        assert bar.value() > 50
+        first.toggleExpand()
+        _pump(app, 0.02)
+        first.toggleExpand()  # changed their mind part-way: it goes back from where it is
+        _pump(app, 0.5)
+        assert first.isExpand and first.height() > first.card.height() + 100
+        first.toggleExpand()
+        _pump(app, 0.5)
+        assert not first.isExpand and first.height() == first.card.height()
+    finally:
+        window.close()
+
+
+def _in_full_view(body, *widgets):
+    """Whether all of them show, or (taller than the window) they do from their top on."""
+    from PySide6.QtCore import QPoint
+
+    tops = [w.mapTo(body.viewport(), QPoint(0, 0)).y() for w in widgets]
+    ends = [w.mapTo(body.viewport(), QPoint(0, w.height())).y() for w in widgets]
+    return min(tops) >= 0 and (max(ends) <= body.viewport().height() or min(tops) <= body.FOLLOW_ROOM)
+
+
+def _at_the_bottom(body, card):
+    """Scroll until ``card`` is the last thing in view."""
+    from PySide6.QtCore import QPoint
+
+    end = card.mapTo(body.widget(), QPoint(0, card.height())).y()
+    body.verticalScrollBar().setValue(end - body.viewport().height() + 2)
+
+
+@pytest.mark.parametrize("moving", [True, False])
+def test_what_opens_at_the_bottom_of_a_page_is_scrolled_into_view(app, tmp_path, monkeypatch, moving):
+    from farmbot import motion
+    from farmbot.gui import FarmbotWindow, FoldCard, card_title
+
+    monkeypatch.setattr(motion, "enabled", lambda: moving)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1000, 700)
+        window.show()
+        window.show_page("Home village", "village")
+        body = window.pages["Home village"].tab_pages["village"]
+        _pump(app, 0.2)
+        fold = next(f for f in body.findChildren(FoldCard) if card_title(f) == "What it reads from the game")
+        _at_the_bottom(body, fold)
+        _pump(app, 0.05)
+        fold.toggleExpand()
+        _pump(app, 0.8)
+        assert fold.isExpand and _in_full_view(body, fold)
+        # A switch brings settings in: they do too, and the switch stays in view with them.
+        window.show_page("Home village", "upgrades")
+        body = window.pages["Home village"].tab_pages["upgrades"]
+        switch, brought = window.cards["walls.enabled"], window.cards["walls.keep_elixir"]
+        _pump(app, 0.2)
+        _at_the_bottom(body, switch)
+        switch.controls[0].setChecked(True)
+        _pump(app, 0.8)
+        assert not brought.isHidden() and brought.height() >= 70 and _in_full_view(body, switch, brought)
+    finally:
+        window.close()
+
+
+def test_settings_a_switch_brings_in_unroll_and_turn_round_part_way(app, tmp_path, monkeypatch):
+    from farmbot import motion
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    monkeypatch.setattr(motion, "travel", lambda px: 400)  # (slow enough to catch on a busy PC)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.show_page("Home village", "upgrades")
+        _pump(app, 0.2)
+        switch, card = window.cards["walls.enabled"].controls[0], window.cards["walls.keep_gold"]
+        assert card.isHidden()
+        switch.setChecked(True)
+        assert not card.isHidden() and card.height() == 0  # (from nothing, not all there at once)
+        for _ in range(100):  # (its first frame: a fixed wait missed it on a busy PC)
+            _pump(app, 0.02)
+            if card.height():
+                break
+        part_way = card.height()
+        assert 0 < part_way
+        switch.setChecked(False)
+        assert card.height() <= part_way + 1 and not card.isHidden()  # from where it was
+        _pump(app, 0.9)
+        assert card.isHidden() and card.roll is None
+        switch.setChecked(True)
+        _pump(app, 0.9)
+        assert not card.isHidden() and card.height() >= 70 and card.roll is None and card.layout().isEnabled()
+    finally:
+        window.close()
+
+
+def test_the_wheel_stops_a_page_following_what_opens(app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    from farmbot import motion
+    from farmbot.gui import FarmbotWindow
+
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.resize(1000, 700)
+        window.show()
+        window.show_page("Home village", "army")
+        body = window.pages["Home village"].tab_pages["army"]
+        _pump(app, 0.2)
+        body.follow(window.more_battle)
+        body.widget().setMinimumHeight(3000)
+        _pump(app, 0.1)
+        turn = QWheelEvent(QPointF(20, 20), QPointF(20, 20), QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                           Qt.NoScrollPhase, False)
+        app.sendEvent(body.viewport(), turn)
+        assert body._opening is None
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize("moving", [True, False])
+def test_another_time_in_the_history_fades_in_and_leaves_nothing_behind(app, tmp_path, monkeypatch, moving):
+    from datetime import datetime, timedelta
+
+    from farmbot import history, history_view, motion
+    from farmbot.gui import FarmbotWindow
+    from farmbot.tasks.search import Loot
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(motion, "enabled", lambda: moving)
+    base = Loot(1_000_000, 1_000_000, 10_000)
+    for days in (0, 3, 12):
+        history.append(tmp_path / "attacks.csv", history.AttackRecord(
+            datetime.now() - timedelta(days=days), Loot(500_000, 400_000, 3_000), base,
+            Loot(1_300_000, 1_200_000, 12_000), 0.5, 3, 2, 80, "Ava"))
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show()
+        window.show_page("History")
+        _pump(app, 0.3)
+        view, bars = window.history_page.viewport(), window.history_bars["gold"]
+        window.history_period.set("month")
+        window._pick_history_period()
+        assert window.history_value["attacks"].text() == "3"
+        assert (bars.grown < 1) == moving and any(v.isVisible() for v in view.findChildren(history_view.Veil)) == moving
+        _pump(app, 0.8)
+        assert bars.grown == 1 and not any(v.isVisible() for v in view.findChildren(history_view.Veil))
+    finally:
+        window.close()
+
+
+def test_the_browser_page_gets_every_account(app, tmp_path, monkeypatch):
+    import json
+    import time
+    from datetime import datetime
+
+    from farmbot import accounts, history, instances, townhall, web
+    from farmbot.config import Config
+    from farmbot.gui import FarmbotWindow
+    from farmbot.tasks.search import Loot
+
+    monkeypatch.setattr(instances, "ROOT", tmp_path)
+    (tmp_path / "farmbot.toml").write_text('[profiles]\nactive = "Ava"\nswitch_list = ["Ava", "Max"]\n', encoding="utf-8")
+    for name in ("Ava", "Max"):  # (an account whose settings are gone isn't the one in use)
+        accounts.Profiles(tmp_path / "profiles").save(name, Config())
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    window.config.bot.history = str(tmp_path / "attacks.csv")
+    now = int(time.time())
+    townhall.save(window.profiles.village_path("Max"), json.dumps({"timestamp": now, "buildings": [
+        {"data": 1000001, "lvl": 9, "cnt": 1}, {"data": 1000015, "lvl": 1, "cnt": 5},
+        {"data": 1000009, "lvl": 8, "cnt": 1, "timer": 7300}]}), "2026-12-23")
+    for name, gold in (("Ava", 500_000), ("Max", 200_000)):
+        history.append(instances.resolve(window.config, window.config.bot.history), history.AttackRecord(
+            time=datetime.now(), target=Loot(gold, 1, 1), before=Loot(0, 0, 0), after=Loot(gold, 1, 1), account=name))
+    snap = window._web_snapshot()
+    ava, max_ = snap["people"]
+    assert (ava["name"], ava["loot"]["gold"], ava["playing"], ava["village"]) == ("Ava", 500_000, [1], None)
+    assert (max_["name"], max_["loot"]["gold"], max_["also"]) == ("Max", 200_000, [(1, "Ava")])
+    assert snap["loot"]["gold"] == 700_000 and "version" not in snap
+    assert max_["village"]["groups"][0]["jobs"][0]["name"] == "Archer Tower"
+    page = web.render(json.loads(json.dumps(snap)), account="Max")  # (/api gives the same as JSON)
+    assert "Archer Tower" in page and "1 of 5 busy" in page
+
+
+def test_the_window_shows_what_it_learned_and_undoes_it(app, tmp_path, monkeypatch):
+    from farmbot import gui, tuner
+    from farmbot.tunerparts import words
+
+    window = gui.FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("Home village", "attacking")
+        window.build_all_pages()
+        assert window.learned_card.hidden_for  # (off: only the switch shows)
+        window._set_value("bot.learn_attacks", True)
+        assert window.config.bot.learn_attacks or window._autosave() and window.config.bot.learn_attacks
+        assert not window.learned_card.hidden_for
+        assert window.learned_card.contentLabel.text() == words.waiting()
+        assert not window.unlearn_button.isEnabled()
+
+        path, state = window._learned_file(), tuner.load(None)
+        state.update(army={"units": {"dragon": 15}, "spells": {}, "heroes": [], "unknown": 0}, town_hall=13)
+        setup = tuner._setup(state, window.config, "farm")
+        setup["wins"] = [{"knob": "waves", "value": 2, "was": 1, "gain": 0.12, "at": 1.0}]
+        setup["done"] = {"waves=2": {"outcome": "better", "battles": 200}}
+        tuner._save(path, state)
+        window._show_learned()
+        assert "troops in 2 waves does better, about 12% more loot an hour" in window.learned_card.contentLabel.text()
+        undo = []
+        monkeypatch.setattr(gui, "undo_notice", lambda title, back, parent: undo.append(back))
+        window.unlearn_button.click()
+        assert "2 waves" not in window.learned_card.contentLabel.text() and not window.unlearn_button.isEnabled()
+        undo[0]()
+        assert window.unlearn_button.isEnabled()
+        window._forget_learned()
+        assert window.learned_card.contentLabel.text() == words.waiting()
     finally:
         window.close()

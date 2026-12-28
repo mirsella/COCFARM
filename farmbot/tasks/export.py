@@ -82,16 +82,17 @@ def _one_at_a_time(path: str | None = None, wait: float = LOCK_WAIT) -> Iterator
                 os.unlink(path)
 
 
+def can_copy(game: Game, clipboard: Clipboard | None = None) -> bool:
+    """The export can be had here: its buttons' pictures, and the PC's clipboard."""
+    return all(game.has(n) for n in NEEDED) and (clipboard or default_clipboard()).available()
+
+
 def copy_village(game: Game, clipboard: Clipboard | None = None, now: Callable[[], float] = time.time,
                  lock: str | None = None) -> str | None:
     """The village export (the game's JSON), or None if it couldn't be had.
     Leaves the village as it found it, with the windows closed."""
-    if not all(game.has(n) for n in NEEDED):
-        return None
-    # A device with a clipboard of its own (the phone app's) is read from that.
     clipboard = clipboard or getattr(getattr(game, "device", None), "clipboard", None) or default_clipboard()
-    if not clipboard.available():
-        log.info("Village data: no clipboard here to read the export from")
+    if not can_copy(game, clipboard):
         return None
     with _one_at_a_time(lock) as mine:
         if not mine:
@@ -159,12 +160,13 @@ def _copy(game: Game, clipboard: Clipboard, now: Callable[[], float]) -> str | N
         log.info("Village data: no Copy button in the Data Export row")
         return None
     asked = now()
+    held = clipboard.text()  # (an account's export still there isn't this one's: each has its own second in it)
     game.tap_match(copy)
     deadline = game.clock() + COPY_WAIT
     while True:
         game.wait(COPY_POLL, exact=True)
         text = clipboard.text()
-        village = townhall.parse(text)
+        village = townhall.parse(text) if text != held else None
         if village is not None and (not village.timestamp or village.timestamp >= asked - FRESH):
             return text
         if game.clock() >= deadline:

@@ -29,11 +29,13 @@ from farmbot.game import Game, T
 from farmbot.geometry import Point
 
 if TYPE_CHECKING:
+    from farmbot.attackparts.points import DeployPoints
     from farmbot.townhall import Village
 
 log = logging.getLogger(__name__)
 
 PICTURES = {"queen": T.QUEEN_CARD, "champion": T.CHAMPION_CARD}
+HEALER_TOO = "cards/commander/healer"  # her Healers' card, when the attack commander plans the battle
 NAMES = {"queen": "Archer Queen", "champion": "Royal Champion"}
 
 FRAME_WIDTH = 1177  # px wide the sizes below are for (the bot's frames on MuMu)
@@ -182,22 +184,36 @@ def walker(game: Game, cfg: Config, singles: list[Card]) -> Card | None:
     return found[0] if found else None
 
 
-def ready(game: Game, cfg: Config) -> bool:
-    """A walk opens this battle: chosen, and the hero's card is on show (by its picture)."""
+def stand_in(how: str, champion: bool, queen: bool) -> str | None:
+    """Who walks in the place of the missing ``how`` (``queen``: the Queen is
+    there with Healers, without whom she doesn't last), or None."""
+    return "champion" if how == "queen" and champion else "queen" if how == "champion" and queen else None
+
+
+def ready(game: Game, cfg: Config) -> str | None:
+    """Who opens this battle with a walk: the hero chosen, her card on show
+    (by its picture), or the other who can walk when hers isn't
+    (:func:`stand_in`). None: no walk."""
     how = cfg.attack.hero_walk
     if how not in PICTURES:
-        return False
+        return None
     if not _pictures(game, PICTURES[how]):
         log.warning("%s walk: no %s card picture (%s.png): the army goes in as usual",
                     NAMES[how], NAMES[how], PICTURES[how])
-        return False
+        return None
     from farmbot.tasks.attack import _bar_cards
 
-    if walker(game, cfg, [c for c in _bar_cards(game, cfg) if c.kind == "single"]) is None:
-        log.info("%s walk: her card isn't on the bar (not brought, or down): the army goes in as usual",
-                 NAMES[how])
-        return False
-    return True
+    cards = _bar_cards(game, cfg)
+    singles = [c for c in cards if c.kind == "single"]
+    if walker(game, cfg, singles) is not None:
+        return how
+    troops = [c for c in cards if c.kind == "troop"]
+    # (25 Dec: a Queen walk with no Queen in the army; the Champion was there, and the walk's spells stayed in the bar)
+    other = stand_in(how, bool(_like(game, singles, PICTURES["champion"])),
+                     bool(_like(game, singles, PICTURES["queen"]) and _like(game, troops, T.HEALER_CARD)))
+    log.info("%s walk: her card isn't on the bar (not brought, or down): %s", NAMES[how],
+             f"the {NAMES[other]} walks instead" if other else "no walk, the army goes in as usual")
+    return other
 
 
 def _bars(screen: np.ndarray, health: float, sats: tuple[int, ...] = ()) -> list[tuple[int, int, int]]:
@@ -408,14 +424,16 @@ def spear_early(level: int | None) -> bool:
 
 def walk(game: Game, cfg: Config, singles: list[Card], troops: list[Card], spells: list[Card],
          counts: dict[Card, int | None], edges: dict[str, list[Point]], sides: list[str],
-         fallback: Iterator[Point] | None = None, spear: int | None = None) -> Walk | None:
+         fallback: Iterator[Point] | None = None, spear: int | None = None,
+         home: DeployPoints | None = None) -> Walk | None:
     """The walk: the hero down (her Healers on her heels), then her health
     watched till she falls (``walk_time`` seconds at most). Once it drops to
     ``walk_invisibility_health`` an Invisibility Spell goes on her, and
     another each time one wears off, keeping her hidden while they last
     (the Spirit Fox's own invisibility first, if she has it). Returns what went out,
     for the rest of the battle to leave alone; None if she didn't go.
-    ``spear``: the Rocket Spear's level, if known (:func:`spear_level`)."""
+    ``spear``: the Rocket Spear's level, if known (:func:`spear_level`).
+    ``home``: the army's deploy points (see ``attack.place_singles``)."""
     from farmbot.tasks import attack as atk
 
     acfg = cfg.attack
@@ -430,11 +448,13 @@ def walk(game: Game, cfg: Config, singles: list[Card], troops: list[Card], spell
     invisibility = _like(game, spells, T.INVISIBILITY_SPELL_CARD)  # (looked for now: not while she walks)
     before = game.refresh()
     tapped: dict[int, float] = {}
+    spots: dict[int, Point] = {}
     went = atk.place_singles(game, [hero], itertools.chain([start], itertools.cycle(edges[side])), cfg, fallback,
-                             tapped=tapped)
+                             tapped=tapped, home=home, spots=spots)
     if not went:
         log.warning("%s walk: she wasn't placed; the army goes in as usual", name)
         return None
+    start = spots.get(id(hero), start)  # (refused at first, she went down further out: her Healers too)
     # Her Spirit Fox's turns count from the tap that put her down (18 Nov: counted from before
     # placing, 3 s early, a spell went into the fox's own turn and was lost; from after its checks, late).
     done = Walk(hero, side, start, tapped.get(id(hero), game.clock()), before=before, seen=start, spear_level=spear)
@@ -442,6 +462,8 @@ def walk(game: Game, cfg: Config, singles: list[Card], troops: list[Card], spell
              name, start, side, acfg.walk_time)
     if acfg.hero_walk == "queen":
         done.healers = _like(game, troops, T.HEALER_CARD)
+        if not done.healers and getattr(game, "commanding", False):
+            done.healers = _like(game, troops, HEALER_TOO)
         for card in done.healers:
             taps = counts.get(card) or HEALERS_UNREAD
             log.info("%s walk: %d Healer(s) behind her", name, taps)

@@ -57,6 +57,28 @@ def test_the_dashboard_says_what_start_will_do():
     assert plan_summary(values) == "Plays the builder base: only in its hours, stops when its gold storages are full. Press Start (F5)."
 
 
+def test_the_dashboard_shows_the_plan_as_facts():
+    from farmbot.form import plan_facts, plan_warning
+
+    values, _ = validate(form_values(Config()))
+    assert plan_facts(values) == (("Village", "Home village"), ("Attacks", "Bases with 300k\u00a0gold, 300k\u00a0elixir"),
+                                  ("Also does", "Collects"), ("When", "Until you stop it"))
+    values.update({"bot.mode": "auto", "bot.auto_first": "builder", "search.match_any": True, "clan_games.enabled": True,
+                   "schedule.enabled": True, "bot.stop_when_full": ["gold", "elixir", "dark"]})
+    assert plan_facts(values) == (
+        ("Village", "Builder base, then home village"), ("Attacks", "Bases with 300k\u00a0gold or 300k\u00a0elixir"),
+        ("Also does", "Collects, plays the Clan Games"),
+        ("When", "Only in its hours\nUntil gold, elixir and dark storages are full"))
+    values.update({"search.maintain_only": True, "bot.collect_resources": False, "clan_games.enabled": False,
+                   "bot.stop_when_full": ["gold"], "schedule.enabled": False, "search.min_gold": 10_000_000})
+    assert plan_facts(values)[1:] == (("Attacks", "No attacks"), ("When", "Until gold storages are full"))
+    assert plan_warning(values) == ""  # (it won't search)
+    values.update({"search.maintain_only": False, "search.match_any": False})
+    assert plan_warning(values).startswith("⚠ No base offers")
+    values["bot.mode"] = "builder"
+    assert plan_facts(values) == (("Village", "Builder base"), ("When", "Until gold storages are full"))
+
+
 def test_the_dashboard_lists_the_plan_a_line_each():
     from farmbot.form import plan_summary
 

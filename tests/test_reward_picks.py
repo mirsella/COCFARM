@@ -285,6 +285,118 @@ def test_a_popup_gone_on_the_second_look_is_not_tapped(monkeypatch):
     assert game.taps == [] and not getattr(game, "reward_picked", False)
 
 
+class _Battle:
+    """A battle whose looks at the bar are ``looks`` (name -> cards, brightness); the popup is up on "popup"."""
+
+    def __init__(self, monkeypatch, looks, after):
+        import numpy as np
+        from farmbot.tasks import attack
+
+        self.now, self.bar_shift, self.bar_top, self.bar_looks = 0.0, (), None, ()
+        self.reward_cards, self.reward_pending, self.reward_picked, self.has = [], None, False, lambda name: False
+        self.raws = {name: np.full((100, 100, 3), light, np.uint8) for name, (_, light) in looks.items()}
+        cards = {id(self.raws[name]): bar for name, (bar, _) in looks.items()}
+        monkeypatch.setattr(attack.armybar, "find_cards", lambda screen, cfg: [c for c, _ in cards[id(screen)]])
+        monkeypatch.setattr(attack.armybar, "is_spent", lambda screen, card, cfg: False)
+        monkeypatch.setattr(attack, "_raw_bar", lambda game, cfg: after)
+        monkeypatch.setattr(attack, "place_reward_troops", lambda game, cfg: None)
+        monkeypatch.setattr(attack, "pick_reward", self._pick)
+
+    def _pick(self, game):
+        self.reward_picked = self.name == "popup"
+        return self.reward_picked
+
+    def _rescale(self):
+        self.screen = self.raw
+        return self.screen
+
+    def clock(self):
+        return self.now
+
+    def wait(self, seconds, exact=False):
+        self.now += seconds
+
+    def look(self, name):
+        from types import SimpleNamespace
+        from farmbot.tasks import attack
+
+        self.now += 1.0
+        self.name, self.raw = name, self.raws[name]
+        return attack.took_reward(self, SimpleNamespace(bar=None))
+
+
+def test_a_reward_is_told_with_every_card_used_up(monkeypatch):
+    # Every card grey: the bar reads empty. The first look after the popup then held the reward's troops
+    # already, so nothing looked new and they stayed on the bar (live, 21 Dec, twice).
+    game = _Battle(monkeypatch, {"spent": ([], 200), "popup": ([], 80)}, _bar((30, "troop", False)))
+    assert not game.look("spent") and not game.look("spent")
+    assert game.look("popup")
+    assert [left for left, _, _ in game.reward_cards] == [30] and game.bar_shift == ()
+
+
+def test_the_bar_before_the_popup_is_no_look_darkened_by_it(monkeypatch):
+    # The popup fading in, its banner not up yet: the bar reads empty, but the Earthquakes are still there.
+    quakes = _bar((20, "single", False), (200, "spell", False))
+    game = _Battle(monkeypatch, {"bar": (quakes, 200), "dim": ([], 110), "popup": ([], 80)}, quakes)
+    for name in ("bar", "bar", "dim"):
+        assert not game.look(name)
+    assert game.look("popup") and game.reward_cards == []
+
+
+def test_a_card_measured_a_little_off_is_no_new_card(monkeypatch):
+    # One and the same Earthquake card, read at x=638 before the popup and at x=657 after it (a desert behind the
+    # bar): all ten were cast on one spot as the reward's (live, 21 Dec).
+    before, after = (_bar((30, "troop", False), (147, "single", False), (x, "spell", False)) for x in (638, 657))
+    game = _Battle(monkeypatch, {"bar": (before, 200), "popup": ([], 80)}, after)
+    assert not game.look("bar") and not game.look("bar")
+    assert game.look("popup") and game.reward_cards == []
+
+
+def test_a_card_one_look_missed_is_no_new_card(monkeypatch):
+    whole = _bar((30, "troop", False), (147, "single", False), (638, "spell", False))
+    game = _Battle(monkeypatch, {"bar": (whole, 200), "missed": (whole[:2], 200), "popup": ([], 80)}, whole)
+    assert not game.look("bar") and not game.look("missed")  # (the last look before the popup lacks the spell)
+    assert game.look("popup") and game.reward_cards == []
+
+
+def test_one_empty_look_is_not_enough_to_call_the_bar_empty(monkeypatch):
+    game = _Battle(monkeypatch, {"dim": ([], 110), "popup": ([], 80)}, _bar((200, "spell", False)))
+    assert not game.look("dim")
+    assert game.look("popup") and game.reward_cards == []
+
+
+def test_looks_from_long_ago_say_nothing_about_the_bar(monkeypatch):
+    game = _Battle(monkeypatch, {"spent": ([], 200), "popup": ([], 80)}, _bar((30, "troop", False)))
+    game.look("spent"), game.look("spent")
+    game.now += 60
+    assert game.look("popup") and game.reward_cards == []
+
+
+def _pale_card(count):
+    """A bar with one event troop's card (the Ice Minion's pale frame, 21 Dec) on dark ground."""
+    import cv2
+    import numpy as np
+
+    screen = np.full((920, 1177, 3), 60, np.uint8)
+    pale = cv2.cvtColor(np.uint8([[[106, 52, 200]]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()
+    cv2.rectangle(screen, (100, 760), (189, 869), pale, -1)
+    cv2.rectangle(screen, (112, 785), (178, 850), (90, 90, 90), -1)
+    cv2.rectangle(screen, (104, 846), (124, 866), (20, 20, 20), -1)
+    cv2.putText(screen, "10", (106, 862), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 2)
+    if count:
+        cv2.rectangle(screen, (156, 764), (182, 778), (255, 255, 255), -1)
+    return screen
+
+
+def test_an_event_troops_pale_card_is_found():
+    from farmbot import armybar
+    from farmbot.config import Config
+
+    assert [(c.left, c.kind) for c in armybar.find_cards(_pale_card(True), Config().bar)] in (
+        [(99, "troop")], [(100, "troop")])
+    assert armybar.find_cards(_pale_card(False), Config().bar) == []  # (pale, but no count: snow or water)
+
+
 def test_recommended_is_the_default_pick():
     from farmbot.config import Config
 

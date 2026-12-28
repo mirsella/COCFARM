@@ -2,7 +2,8 @@
 the laboratory) the upgrades may use is busy, COCFARM closes the game and
 itself, and a Windows scheduled task opens it again when the first of
 those upgrades is done, to start the next one (farming first for the loot
-if it's short), then close again. The builder base's builders and Star
+if it's short), then close again. Sooner, when the clan war's battle day
+begins or its last hours do with an attack left (``botparts/wars.py``). The builder base's builders and Star
 Laboratory count too ("bb_builders", "bb_lab") when it's farmed and its
 upgrades are on.
 
@@ -102,7 +103,7 @@ def task_xml(at: datetime, program: str, args: list[str], folder: str) -> str:
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Opens COCFARM when an upgrade it started is done (Upgrades: Close COCFARM between upgrades). COCFARM deletes it when it starts.</Description>
+    <Description>Opens COCFARM when an upgrade it started is done, or for the clan war (Upgrades: Close COCFARM between upgrades). COCFARM deletes it when it starts.</Description>
   </RegistrationInfo>
   <Triggers>
     <TimeTrigger>

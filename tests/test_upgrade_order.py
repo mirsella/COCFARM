@@ -28,7 +28,7 @@ def test_phone_spending_needs_a_known_job_on_the_right_tab_with_a_regular_slot(m
         assert upgrade._phone_job(game, row, build_list.HOME) is None
 
 
-def test_phone_upgrade_rejects_price_changes_gems_and_player_input(monkeypatch):
+def test_phone_upgrade_rejects_price_changes_gems_and_player_input(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from farmbot.tasks import build_list as b
 
@@ -38,7 +38,8 @@ def test_phone_upgrade_rejects_price_changes_gems_and_player_input(monkeypatch):
     taps = []
     phone = SimpleNamespace(phone_name="phone", player_touch=0)
     game = SimpleNamespace(device=phone, size=(1718, 773), clock=lambda: 0, wait=lambda _: None,
-                           tap=lambda *xy: taps.append(xy), refresh=lambda: None, find=lambda *_: None,
+                           tap=lambda *xy: taps.append(xy), tap_once=lambda *xy: taps.append(xy),
+                           refresh=lambda: None, find=lambda *_: None,
                            find_all=lambda *_: [], has=lambda *_: False, read_number=lambda *_: game.price,
                            find_any_size=lambda *_a, **_kw: game.icons)
     monkeypatch.setattr(b, "rows", lambda *_: [item])
@@ -53,6 +54,19 @@ def test_phone_upgrade_rejects_price_changes_gems_and_player_input(monkeypatch):
         taps.clear()
         assert b.upgrade_row(game, item) == b.FAILED and len(taps) == 1
     game.gems = False
+    from farmbot.mobile.session import Session
+    cfg = load_config("android/phone.toml")
+    cfg.home = tmp_path
+    game.mobile = Session(SimpleNamespace(config=cfg, village=SimpleNamespace(tag="#2PP")))
+    game.mobile.sync()
+    for tab, switch in [("buildings", "enabled"), ("buildings", "buildings"), ("army", "lab"), ("pets", "pets")]:
+        cfg.upgrade.enabled = cfg.upgrade.buildings = cfg.upgrade.lab = cfg.upgrade.pets = True
+        game.list_tab = (False, tab)
+        game.tap = lambda *xy: setattr(cfg.upgrade, switch, False)
+        taps.clear()
+        assert game.mobile.can_pay(tab)
+        assert b.upgrade_row(game, item) == b.FAILED and not taps
+    del game.mobile
     game.refresh = lambda: setattr(phone, "player_touch", 1)
     taps.clear()
     assert b.upgrade_row(game, item) == b.FAILED and (1120, 620) not in taps
@@ -536,6 +550,51 @@ def test_the_walls_are_told_the_builders_the_upgrades_left_free(monkeypatch):
         assert handed["builders"] == still_free  # 0: the walls don't try (no free builder)
 
 
+def test_with_everything_busy_the_list_isnt_opened_every_round(monkeypatch):
+    """(25 Dec, live: ~7 s a round, for days of the same pet's upgrade.)"""
+    from types import SimpleNamespace
+
+    from farmbot.config import Config
+    from farmbot.tasks.search import Loot
+
+    now, opened, free, lab, pets = [0.0], [], [0], [0], [True]
+    game = SimpleNamespace(has=lambda name: True, zoom_out=lambda: None, clock=lambda: now[0])
+    monkeypatch.setattr(upgrade, "goblins", lambda g: ())
+    monkeypatch.setattr(upgrade, "free_builders", lambda g: free[0])
+    monkeypatch.setattr(upgrade, "_open_list", lambda g: opened.append(now[0]) or True)
+    monkeypatch.setattr(upgrade, "_list_open", lambda g, lst: True)
+    monkeypatch.setattr(upgrade, "close_all_windows", lambda g: None)
+    monkeypatch.setattr(upgrade, "deselect", lambda g: None)
+    monkeypatch.setattr(upgrade, "open_tab", lambda *a: None)
+    monkeypatch.setattr(upgrade, "busy", lambda g: False)
+    monkeypatch.setattr(upgrade, "rows", lambda *a: [])
+    monkeypatch.setattr(upgrade, "tab_free", lambda g, tab, *a: lab[0] if tab == "army" else 0 if pets[0] else 1)
+    monkeypatch.setattr(upgrade, "_buildings", lambda *a, **k: 0)
+    cfg = Config()
+    cfg.upgrade.enabled = cfg.upgrade.pets = cfg.upgrade.heroes = cfg.upgrade.lab = cfg.upgrade.buildings = True
+    cfg.upgrade.equipment = cfg.upgrade.new_buildings = cfg.upgrade.town_hall = False
+    cfg.upgrade.apprentice = cfg.upgrade.lab_assistant = False
+    kept: dict = {}
+
+    def a_round(full=("dark",)):
+        before, report, now[0] = len(opened), {}, now[0] + 120
+        upgrade.upgrade(game, cfg, lambda *a: Loot(9_000_000, 9_000_000, 300_000), set(full), report=report,
+                        busy_since=kept)
+        return len(opened) > before, report
+
+    looked, found = a_round()
+    assert looked and found["idle"] and found["lab_free"] == 0
+    assert a_round() == (False, found)  # the same said of it
+    assert a_round(("dark", "gold"))[0]  # something else to spend
+    free[0] = 2
+    assert a_round()[0]  # a builder came free
+    free[0] = 0
+    assert a_round()[0] and not a_round()[0]
+    now[0] += upgrade.BUSY_AGAIN
+    pets[0] = False
+    assert a_round()[0] and a_round()[0]  # the pet house is free: looked at every round
+
+
 def test_a_busy_laboratory_is_seen_without_opening_its_tab(real_vision, monkeypatch):
     # The researcher's count shows under the Army tab while Buildings is open.
     from farmbot.tasks.build_list import HOME, tab_free
@@ -687,6 +746,7 @@ def test_a_tab_already_open_isnt_tapped_and_another_is(real_vision):
 
 def test_free_walls_are_put_down_a_few_a_round(monkeypatch):
     game = _Taps(shown=True)
+    game.clock, game.free_rest_until = lambda: 0.0, 0.0
     monkeypatch.setattr(upgrade, "open_tab", lambda *a, **k: None)
     monkeypatch.setattr(upgrade, "set_filter", lambda *a, **k: True)
     monkeypatch.setattr(upgrade, "free_rows", lambda g, lst: ["wall"])  # 17 walls waiting
@@ -694,6 +754,33 @@ def test_free_walls_are_put_down_a_few_a_round(monkeypatch):
     monkeypatch.setattr(upgrade, "_list_open", lambda g, lst: True)
     assert upgrade._free_buildings(game, None) == upgrade.MAX_FREE_BUILDINGS <= 5
     assert game.taps.count("wall") == upgrade.MAX_FREE_BUILDINGS  # the rest wait for later rounds
+
+
+def test_a_free_building_with_no_room_isnt_tried_after_every_battle(monkeypatch):
+    """Live (Ava, 24 Dec): the same one was tried every round, 10 s each."""
+    now = [100.0]
+    game = _Taps(shown=True)
+    game.clock, game.free_rest_until = lambda: now[0], 0.0
+    waiting = ["trap", "wall"]
+    monkeypatch.setattr(upgrade, "open_tab", lambda *a, **k: None)
+    monkeypatch.setattr(upgrade, "set_filter", lambda *a, **k: True)
+    monkeypatch.setattr(upgrade, "free_rows", lambda g, lst: list(waiting))
+    monkeypatch.setattr(upgrade, "_list_open", lambda g, lst: True)
+
+    def place(g, row):
+        g.taps.append(row)
+        if row == "wall":
+            waiting.remove("wall")
+        return row == "wall"  # (nowhere to put the trap)
+
+    monkeypatch.setattr(upgrade, "place_free", place)
+    assert upgrade._free_buildings(game, None) == 1  # what stands behind it in the list is still built
+    assert game.taps == ["trap", "wall"]
+    now[0] += 200
+    assert upgrade._free_buildings(game, None) == 0 and game.taps == ["trap", "wall"]
+    now[0] += upgrade.FREE_REST
+    upgrade._free_buildings(game, None)
+    assert game.taps == ["trap", "wall", "trap"]
 
 
 def test_a_list_that_fits_on_the_screen_isnt_scrolled(real_vision):

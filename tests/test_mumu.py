@@ -171,6 +171,17 @@ def test_an_instance_that_wont_close_has_its_process_ended(monkeypatch):
     assert killed and killed[0][:3] == ["taskkill", "/PID", "4242"]
 
 
+def test_a_taskkill_that_hangs_is_given_up_on(monkeypatch):
+    def hangs(cmd, **kw):
+        raise mumu.subprocess.TimeoutExpired(cmd, kw["timeout"])  # (no timeout given: a KeyError)
+
+    monkeypatch.setattr(mumu.subprocess, "run", hangs)
+    manager = StateManager(["stopping"])
+    inst = mumu.parse_info(manager(["x", "info", "-v", "0"]))[0]
+    with pytest.raises(mumu.DeviceError, match="didn't close"):
+        mumu._wait_stopped(mumu.Install(mumu.Path("C:/MuMu/nx_main")), inst, manager, sleep=lambda s: None)
+
+
 def test_a_hang_names_ldplayers_leftover_service():
     hint = mumu._rival_hint(lambda: '"Ld9BoxSVC.exe","18300","Console","1","26,596 K"\n')
     assert "LDPlayer" in hint and "Task Manager" in hint

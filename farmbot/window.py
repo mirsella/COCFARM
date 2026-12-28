@@ -262,8 +262,10 @@ class WindowDevice:
         else:  # BlueStacks reads the hardware scan code, not just the key code
             scan = user32.MapVirtualKeyW(vk, 0)
             user32.keybd_event(vk, scan, 0, None)
-            time.sleep(0.05)
-            user32.keybd_event(vk, scan, KEYEVENTF_KEYUP, None)
+            try:
+                time.sleep(0.05)
+            finally:  # (never left held down)
+                user32.keybd_event(vk, scan, KEYEVENTF_KEYUP, None)
 
     def type_text(self, text: str) -> None:
         """Types ``text`` with key presses, BlueStacks in front."""

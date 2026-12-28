@@ -10,19 +10,19 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone  # noqa: F401
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
-from farmbot import (accounts, army, armydata, diag, display, gamedata, history, hud, human, imagefile, instances, language, screens,
-                     starbonus, strategies, townhall, tracker, upgradable, wakeup)  # noqa: F401
+from farmbot import (accounts, army, armydata, diag, display, gamedata, history, human, imagefile, instances, language, screens,
+                     searchlog, starbonus, strategies, townhall, tracker, tuner, upgradable, wakeup)  # noqa: F401
 from farmbot.timings import Timings
 from farmbot.notify import Notifier
-from farmbot.config import BotConfig, Config, search_minimums_for, unreachable_minimums, unreachable_note
+from farmbot.config import AttackConfig, BotConfig, Config, search_minimums_for, unreachable_minimums, unreachable_note
 from farmbot.device import Device, DeviceError, GameNotInstalled, GaveUp
-from farmbot.game import Game, GameLeft, GameNotInFront, Stopped, T, off_centre, view_shift
+from farmbot.game import Game, GameLeft, GameNotInFront, Stopped, T, TakenOver, off_centre, view_shift
 from farmbot.history import AttackRecord
-# (capital, clan, ranked, strategies, timezone and war are used in farmbot/botparts now: kept, as
-# farmbot.bot.<name> is how tests and older code reach them)
-from farmbot.tasks import army_build as army_task, attack, browse, builder, capital, clan, clan_games, craft, export, ranked, recipes, search, snacks, super_troops, switch_account, upgrade, village, war  # noqa: F401
+# (What's imported in this block and used only in farmbot/botparts now is kept, as are the names that
+# moved there: farmbot.bot.<name> is how tests and older code reach them)
+from farmbot.tasks import army_build as army_task, attack, browse, builder, capital, clan, clan_games, craft, export, ranked, ready, recipes, search, snacks, super_troops, switch_account, upgrade, village, war  # noqa: F401
 from farmbot.tasks import army as army_reading
 from farmbot.tasks.search import Loot
 from farmbot.botparts.builder_base import BuilderBaseMixin
@@ -30,6 +30,21 @@ from farmbot.botparts.clan import ClanMixin
 from farmbot.botparts.clan_games import GAMES_QUIET, ClanGamesMixin  # noqa: F401 (GAMES_QUIET: its old path)
 from farmbot.botparts.schedule import ScheduleMixin
 from farmbot.botparts.wars import RANKED_LOOK, WAR_LOOK, WarsMixin, raid_report  # noqa: F401 (their old paths)
+from farmbot.botparts.accounts import (AccountsMixin, NAME_REREAD_WAIT, SWITCH_AGAIN, SWITCH_LOAD_WAIT, SWITCH_TRIES,
+                                       SWITCH_WHY)
+from farmbot.botparts.recovery import (BLOCKED_WAIT, BLOCKED_WAIT_MAX, MAINTENANCE_LOOK, MAINTENANCE_MOST,
+                                       OTHER_DEVICE_POLL, PINCH_REOPEN_WINDOW, PINCH_REOPENS, PLAYING_ELSEWHERE,
+                                       RECENTRE, RECENTRE_RETIRE, RecoveryMixin, REFOCUS_SETTLE, STOP_APP_WAIT)
+from farmbot.botparts.reports import ReportsMixin, upgrade_name
+from farmbot.botparts.rests import IDLE_CHECK, IDLE_LOOK, IDLE_MOST, RestsMixin
+from farmbot.botparts.upgrades import (LAB_LOOKS, RESEARCH_BUILDINGS, TOWN_HALL_LOOK, TOWN_HALL_ROUNDS, UpgradesMixin,
+                                       WAKE_REREAD)
+from farmbot.botparts.village import (_obstacles_file, OBSTACLES_EVERY, SETTLED_READ_GAP, SETTLED_READ_WAIT,
+                                      SNACKS_LOOK, STORAGE_MAX_TRIES, STORAGE_RECHECK, TREASURY_EVERY,
+                                      TREASURY_FULL_RETRY, VILLAGE_TRIES, VillageMixin, YOUNG_LOCKS, YOUNG_REREAD)
+
+if TYPE_CHECKING:
+    from farmbot.manual import Watcher
 
 log = logging.getLogger(__name__)
 
@@ -38,17 +53,8 @@ MAX_CONSECUTIVE_ERRORS = 3  # failed rounds in a row, the game restarted after e
 # in mode "auto") failing this many rounds in a row are left alone a while,
 # and the farm goes on attacking: only the battles are the farm.
 EXTRA_TRIES = 2
-MAINTENANCE_LOOK = 5 * 60  # seconds between looks while the game's on its maintenance break
-MAINTENANCE_MOST = timedelta(hours=6)  # waited out at most: longer, and something else is wrong
-OTHER_DEVICE_POLL = 5.0  # s between looks at Pause/Stop while the account is left to another device
-PLAYING_ELSEWHERE = "Paused: you're playing on another device"  # (the window shows Resume on it)
 EXTRA_PAUSE = timedelta(hours=2)
-# Rounds the upgrades aren't looked for after a look that found nothing to start (storages
-# full, the Build list looked through): each look is ~45 s of the Build list for nothing.
-UPGRADE_QUIET_ROUNDS = 2
-TOWN_HALL_ROUNDS = 3  # rounds in a row with full storages and nothing to upgrade, before resting for the Town Hall
-SNACKS_LOOK = timedelta(hours=3)  # the snack box with nothing to use, its number unchanged: opened again after this
-TOWN_HALL_LOOK = timedelta(hours=2)  # the rest is cut into these: a potion or a book ends the upgrade sooner
+NEVER_LEFT = ("war_attacks",)  # extras never left alone: looked at each half hour only, and the war doesn't wait
 EXTRA_NAMES = {"_collect": "collecting", "_loot_cart": "the loot cart", "_gravestones": "gravestones",
                "_snacks": "snacks and potions",
                "_craft_orders": "Craft Event orders",
@@ -60,22 +66,11 @@ EXTRA_NAMES = {"_collect": "collecting", "_loot_cart": "the loot cart", "_graves
                "_remove_home_obstacles": "removing obstacles",
                "_bb_obstacles": "removing builder base obstacles",
                "_upgrades": "upgrades", "builder": "the Builder Base", "_browse": "looking around the game",
-               "ranked_attacks": "ranked battles", "war_attacks": "clan war attacks",
+               "ranked_attacks": "ranked battles", "war_attacks": "clan war attacks", "war_donations": "war base donations",
                "_army": "the army", "_army_recipe": "the army recipe"}
 ERROR_SCREENS_KEPT = 200  # newest failed-round screens kept; older ones are deleted
-STORAGE_MAX_TRIES = 3  # readings a day of what a village's storages hold, until one works
-# Obstacles grow back a few at a time while the account is away: each
-# village's are removed once a day (kept beside the village data, so a
-# restart doesn't bring the run forward).
-OBSTACLES_EVERY = timedelta(days=1)
-TREASURY_EVERY = timedelta(hours=6)  # between looks at the Clan Castle's treasury (it fills from wars and Star Bonuses)
-TREASURY_FULL_RETRY = timedelta(hours=1)  # with the storages full, or nothing collected: looked at again after this
-STORAGE_RECHECK = 3600.0  # seconds: a storage that looks full is measured again before spending, at most this often
+MOST_REPEATS = 5  # times in a row a lockout, a refresh or the game's update is waited out as no failure
 IDLE_WAIT = 60.0  # seconds between village rounds when not attacking
-IDLE_MOST = 600.0  # attacking off: a wait for the next chat check or collecting is at most this long (s)
-IDLE_LOOK = (40.0, 120.0)  # s between idle looks around while waiting (clan.idle_actions)
-IDLE_CHECK = 15.0  # s between looks at the schedule (a play period ending) while waiting
-WAKE_REREAD = timedelta(minutes=30)  # Close between upgrades: village data this old is read again (at most this often)
 STAR_BONUS_WAIT = 4.0  # seconds, after an attack, for the Star Bonus window to open over the village
 STARTUP_TIMEOUT = 90  # seconds to wait for the home village after starting the game
 UPDATE_LOOK = 10.0  # seconds of an unknown screen while loading before its words are read (the update window)
@@ -83,30 +78,12 @@ UPDATE_LOOK = 10.0  # seconds of an unknown screen while loading before its word
 # started then is closed again: start it once Android has been up this long.
 BOOT_SETTLE = 20.0
 START_TRIES = 3  # starts of the game, if it closes while loading
-RECENTRE = True  # TEMPORARY: put the village back in the middle before map jobs (see Bot._centred)
-RECENTRE_RETIRE = 10  # rounds in a row the village came back centred by itself: then no longer looked at
-SETTLED_READ_WAIT = 10.0  # s at most for the resources to settle after the Star Bonus is claimed
-SETTLED_READ_GAP = 1.5  # s between those readings
-REFOCUS_SETTLE = 3.0  # s for the game to come back from the background
-PINCH_REOPENS = 3  # reopenings of the game for a pinch that moved the view, at most this many...
-PINCH_REOPEN_WINDOW = 3600.0  # ...in this many seconds: the emulator itself then needs a restart
-BLOCKED_WAIT = 180  # seconds the game stays closed after "Unable to attack Village!", at least...
-BLOCKED_WAIT_MAX = 300  # ...and at most (a different wait each time)
-
-# Waits in seconds, for the steps below.
-NAME_REREAD_WAIT = 1  # before reading the account's name again
-SWITCH_LOAD_WAIT = 6  # after picking another account: the game loading it
-SWITCH_TRIES = 4  # accounts tried in a row when switching (one may lead back to a full one)
-# Every account full (resting, with bot.keep_on_when_full): the list is looked at again after this
-# long (seconds), the full marks forgotten (upgrades may have spent the loot since).
-SWITCH_AGAIN = 3600
 ARMY_TRIES = 3  # visits home attack.army is tried at when My Army couldn't be used
 RECIPE_TRIES = 3  # visits home attack.recipe's saved recipes are tried at that couldn't be looked at
 PAUSE_POLL = 0.5  # between looks while paused
 APP_START_WAIT = 5  # after starting the game, before the first look
 LOAD_POLL = 1  # between looks while the game loads
 BOOT_POLL = 2  # between looks while Android boots
-STOP_APP_WAIT = 3  # after closing the game, before opening it again
 STAR_BONUS_POLL = 1  # between looks for the Star Bonus window
 HOME_POLL = 1  # between looks for the village after a battle
 HOME_CHESTS = 3  # chest rooms opened at most on the way home after a battle (each opens up to 3 chests)
@@ -121,9 +98,9 @@ class SameAccount(RuntimeError):
     two farms on one account log each other out, so this one stops."""
 
 
-VILLAGE_TRIES = 2  # a day, for the village export (failed reads in a row)
-YOUNG_REREAD = timedelta(hours=2)  # a village still unlocking things is read again this often
-YOUNG_LOCKS = {"research", "heroes", "pets", "clan"}  # what a new building or Town Hall level unlocks
+class UnknownAccount(SameAccount):
+    """It can't be told whose village shows: farming on would use another
+    account's settings on it, so the farm stops (restarting won't help)."""
 
 
 def targets_reached(cfg: BotConfig, held: Loot | None) -> list[str]:
@@ -136,6 +113,11 @@ def targets_reached(cfg: BotConfig, held: Loot | None) -> list[str]:
     return list(targets)
 
 
+def _army_links() -> dict:
+    """The log's link to where the army is picked, by its card's title."""
+    return diag.links(("Army" if army.ENABLED else "Army recipe", "attack.recipe"))
+
+
 _army_file = armydata.army_file
 
 
@@ -143,28 +125,15 @@ _army_file = armydata.army_file
 EXTRA_HARD = (Stopped, screens.NotLoggedIn, screens.MaintenanceBreak, SameAccount, DeviceError, GameNotInstalled,
               village.OtherDevice, GameLeft)
 
-
-def _obstacles_file(village: object) -> Path:
-    """Kept beside the village export: ``x.village.json`` -> ``x.obstacles.json``."""
-    p = Path(village)
-    return p.with_name(p.name[:-len("village.json")] + "obstacles.json" if p.name.endswith("village.json")
-                       else p.stem + ".obstacles.json")
-
-
-def upgrade_name(where: str, what: int | str) -> str:
-    """What an upgrade under way is, for its message: the game's id's name
-    in the home village; the builder base's are known by who works on them."""
-    if where == "builder":
-        return "Star Laboratory research" if what == "lab" else "a builder base upgrade"
-    for names in (gamedata.BUILDINGS, gamedata.TRAPS, gamedata.HEROES, gamedata.TROOPS, gamedata.SPELLS,
-                  gamedata.PETS, gamedata.EQUIPMENT):
-        if what in names:
-            return names[what] + (" research" if names is gamedata.TROOPS or names is gamedata.SPELLS else "")
-    return "an upgrade"
-
-class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin):
+class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin, VillageMixin, UpgradesMixin,
+          AccountsMixin, RecoveryMixin, RestsMixin, ReportsMixin):
+    _army_waits: tuple | None = None  # the strategy's army said to wait for the village to be read
     _was_paused = False  # the schedule paused the last round (set again in __init__)
+    _search_kept: searchlog.Search | None = None  # the search going, as it's kept (farmbot/searchlog.py)
     _bonus_before: "starbonus.Stars | None" = None  # the Star Bonus strip before the last home battle (None: unread)
+
+    _watching = False  # bot.manual_pause: your clicks in the emulator are looked for...
+    _watcher: Watcher | None = None  # ...by this (None: they can't be here)
 
     def __init__(
         self,
@@ -183,12 +152,17 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         on_account: Callable[..., str | None] | None = None,
         on_switch_list: Callable[[list[str], bool, set[str]], None] | None = None,
         reread_switch_list: threading.Event | None = None,
+        play_next: list[str] | None = None,
+        on_play_next: Callable[[str, bool], None] | None = None,
+        list_accounts: Callable[[], bool] | None = None,
         read_army: set[str] | None = None,
         on_village: Callable[[str | None, townhall.Village], None] | None = None,
         village_path: Callable[[str | None], object] | None = None,
         supercell_ids: object | None = None,
+        player_tags: object | None = None,
         schedule_wake: Callable[[datetime], bool] | None = None,
         hand_off: Callable[[float], bool] | None = None,
+        sleep_device: Callable[[], None] | None = None,
         on_suggestion: Callable[[object], None] | None = None,
     ):
         self.game = game
@@ -197,6 +171,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         # A capped farm's turn (gui._run_bot): hand_off(0) after a round, hand_off(seconds) for a long wait.
         # True: it closed the emulator, waited, and is back with a fresh device.
         self._hand_off = hand_off
+        # "Close the emulator outside these hours" (gui._run_bot): closes it, waits out the schedule's
+        # pause, and comes back with it open again and a fresh device (Stop while closed: Stopped).
+        self._sleep_device = sleep_device
         self.timings = Timings()  # what the human-like habits add to a round: typical numbers
         home = getattr(config, "home", None)
         # The game's village export (what the account has unlocked), kept
@@ -234,7 +211,22 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._on_switch_list = on_switch_list
         # The profile each Supercell ID (a card's first line) loaded before: accounts.SupercellIds, or None.
         self._supercell_ids = supercell_ids
+        # Which player tag each profile's account has: accounts.PlayerTags, or None (accounts told by name and card).
+        self._player_tags = player_tags
+        self._tag_fails = 0  # times running the tag couldn't be read
+        self._by_tag = False  # the account was last told by its tag
+        self._tag_export: tuple[str, str] | None = None  # (profile, the village export its tag was read from)
+        self._cards_told: set[str] = set()  # the Supercell IDs whose account's tag was read this run
+        self._card_key = ""  # the Supercell ID last switched to
+        self._said_no_name = False
+        self._account_unsure = False  # just switched, and it couldn't be told to which account
         self.reread_switch_list = reread_switch_list or threading.Event()  # set: read the list again (Farms page)
+        # The account asked for by hand (Start on the browser page; none, or one), shared with the window:
+        # switched to at the next round, and ``on_play_next`` told whether that worked.
+        self.play_next: list[str] = play_next if play_next is not None else []
+        self._on_play_next = on_play_next
+        # Whether the accounts are to be listed though it doesn't switch by itself (the browser page starts them).
+        self._list_accounts = list_accounts or (lambda: False)
         # Read my army from the game (Army tab): the profiles that asked ("": no profile, the main settings),
         # shared with the window. A profile's next visit home reads My Army into its army file, building
         # nothing that visit, and takes its name out (read, or given up on); other accounts leave it.
@@ -264,6 +256,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         # attack count when it began, and the accounts given their turn this time round.
         self._turn_account: str | None = None
         self._turn_from = 0
+        self._bb_attacks = self._turn_bb_from = 0  # the Builder Base's of them, this run and at the turn's start
         self._turns_had: set[str] = set()
         self._on_attack = on_attack
         self._on_builder = on_builder
@@ -311,8 +304,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._town_hall_asked: datetime | None = None  # when the village data was last asked for, for its timer
         # Upgrades → "Close COCFARM between upgrades": sets Windows to open COCFARM at a time (True: set).
         self._schedule_wake = schedule_wake
+        self._upgrades_busy: dict[tuple, dict] = {}  # per account and kinds: when everything was last found busy
         self._upgrade_report: tuple[dict, int] | None = None  # this round's upgrades: what they found, started
         self.left_until: datetime | None = None  # closed until then (Windows opens COCFARM again)
+        self.left_for = ""  # ...for the clan war (wars.BATTLE_DAY...), "" for the next upgrade
+        self._lab_looks = 0  # rounds in a row the free laboratory had nothing to start, the storages full
+        self._lab_spent: tuple | None = None  # what the account was like when that was seen (see _lab_state)
         self._wake_said: str | None = None  # why it doesn't close, once said
         self._wake_read_at: datetime | None = None  # when it last read the village data for that
         # The builder base's last upgrades: what they found, and when (seconds since 1970).
@@ -345,6 +342,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._treasury_after: datetime | None = None  # when to look at the Clan Castle's treasury again
         self._craft_after: datetime | None = None  # when to look at the Craft Event's board again
         self._capital_after: datetime | None = None  # when to look for Clan Capital raids again
+        self._raid_problems: set[tuple] = set()  # what kept raids from being made, told: (account, what, weekend)
         self._games_after: datetime | None = None  # when to look at the Clan Games board again
         self._games_memory = clan_games.Memory()  # challenges told apart, and the army's units
         self._games_choose = False  # a challenge was going at the last look: "Choose" means it's over
@@ -355,6 +353,19 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._games_quiet = 0  # battles fought on since the last look, with no note of the challenge after them
         self._ranked_after: datetime | None = None  # ...and for ranked attacks
         self._war_after: datetime | None = None  # ...and at the clan war
+        self._war_misses = 0  # looks at the war that failed, one after another
+        # Armies made for war or ranked battles, as they looked then: by account and what they go by (_army_name).
+        self._armies_seen: dict[tuple, ready.Look] = {}
+        self._army_told: set[tuple] = set()  # what those armies were missing, told: (account, which battles, day, what)
+        # War attacks waiting for Clan Castle troops, by account: the war's end, and until when.
+        self._castle_waits: dict[str | None, tuple[datetime, datetime]] = {}
+        # The end of the war an account can make no attack in, and whether that's sure, by account.
+        self._war_out: dict[str | None, tuple[datetime, bool]] = {}
+        # When each account's war has to be looked at again at the latest, and why (a farm closed between upgrades is
+        # back by then); and the end of the war's day last opened to see whether it's battle day, and whether it was.
+        self._war_next: dict[str | None, tuple[datetime, str]] = {}
+        self._war_days: dict[str | None, tuple[datetime, bool]] = {}
+        self._war_donate_after: dict[str | None, datetime] = {}  # ...and at the clan's war bases, by account
         # Upgrades, last before a battle, leave what they upgraded selected
         # (the battle drops it); if no battle came, it's dropped next round.
         self._left_selected = False
@@ -368,14 +379,17 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._zoom_due = False  # back from a battle the village isn't zoomed out: done by the first job needing it
         self._centred_in_a_row = 0  # rounds the village came back centred by itself (RECENTRE_RETIRE: no more looks)
         self._warned_minimums: dict[str, int] = {}  # loot minimums no base meets, once logged
+        self._repeats: dict[str, int] = {}  # recoveries since a round went well, by what they were for
+        self._full_left_out: list[str] = []  # full storages whose minimum doesn't count now, once logged
+        self._said_dark_full = False  # "dark elixir storage full: no dark elixir run" said, till there's room
         self._break_due: int | None = None  # attacks between breaks, picked at random
         self._break_at: float | None = None  # breaks by minutes of play: the clock when the next is due
         self._played_from: float | None = None  # ...and when this stretch of play began
         self._donate_at: float | None = None  # the clock when the clan chat is next looked at for requests
+        self._chat_up_at: float | None = None  # ...and further up than what it opens on (None: the next time)
         self._collect_at: float | None = None  # the clock when the collectors are next emptied by time
         self._collect_back = False  # back from a break or a pause: the next round collects (collect_after_break)
         self._was_paused = False  # the schedule paused the last round
-        self._look_at: float | None = None  # when idle, the next look round the village
         self._updated_from: tuple[str, str] | None = None  # the game's update (old, new) not yet checked
         self._version_folder = None  # where the game's version is kept (farmbot/compat.py)
         self._plan_said = None  # the Town Hall plan last said in the log
@@ -392,103 +406,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         # more); a failed reading is tried again the next rounds, a few times.
         self._storage_max_reads: dict[str, tuple[date, int, bool]] = {}  # village -> (day, tries, read)
         self._storages_checked: dict[str, float] = {}  # village -> clock: measured last
-
-    def check_account(self) -> bool:
-        """With profiles on, after ``screens.settle``: if another account
-        is in the game, switch to its profile. True if the settings changed."""
-        if self._on_account is None:
-            return False
-        mask = accounts.name_mask(accounts.name_screen(self.game))
-        if mask is None:
-            return False
-        if self._account_mask is not None and accounts.likeness(mask, self._account_mask) >= accounts.SAME:
-            return False  # the same account as before
-        self.game.wait(NAME_REREAD_WAIT)  # a name half drawn, or a window opening over it, reads differently a second later
-        self.game.refresh()
-        again = accounts.name_mask(accounts.name_screen(self.game))
-        if again is None or accounts.likeness(mask, again) < accounts.SAME:
-            return False
-        picture = accounts.name_picture(accounts.name_screen(self.game))
-        if self._account_by_card:  # (only another profile's name plainly: no new profile)
-            name = self._on_account(mask, picture, create=False)
-            if name is None:  # (no other profile's: still the one the card picked; not read again until it changes)
-                self._account_mask = mask
-                return False
-        else:
-            name = self._on_account(mask, picture)
-        if name is None:
-            return False
-        self._account_mask = mask
-        self._account_by_card = False
-        return self._became(name)
-
-    def _identify(self, card: switch_account.Card) -> str | None:
-        """Just switched with ``card``: which profile is playing now. The
-        profile its Supercell ID loaded before, unless the village's name
-        plainly is another profile's; for a card not known yet, the name's
-        profile, or one made and named after the card (its name in the
-        village unreadable: emoji). The card is linked to it. None if it
-        can't be told (nothing changed)."""
-        if self._on_account is None:
-            return None
-        linked = self._linked(card.key) if card.key else None
-        mask = accounts.name_mask(self.game.screen)
-        if mask is None and not linked:
-            self.game.wait(NAME_REREAD_WAIT)  # (a name still being drawn)
-            mask = accounts.name_mask(self.game.refresh())
-        if (mask is not None and self._account_mask is not None and
-                accounts.likeness(mask, self._account_mask) >= accounts.SAME):
-            return None  # the same account as before (the card led back to it)
-        picture = accounts.name_picture(self.game.screen) if mask is not None else None
-        name = self._on_account(mask, picture, card=(linked, card.name, card.key))
-        if name is None:
-            return None
-        self._account_mask = mask
-        self._account_by_card = True
-        if card.key and self._supercell_ids is not None:
-            try:  # (known next run too)
-                self._supercell_ids.link(card.key, name)
-            except OSError:
-                log.debug("Switch account: couldn't keep %s's Supercell ID", name)
-        self._became(name)
-        return name
-
-    def _became(self, name: str) -> bool:
-        """Profile ``name`` is the account playing: unless it already was,
-        what the bot learnt about the last account is dropped. True if the
-        settings changed."""
-        self._claim(name)
-        if name == self._account:
-            return False
-        first, self._account = self._account is None, name
-        log.info("Account: profile %s", name)
-        self.notifier.who = name
-        self.status(f"Playing with profile {name}")
-        if not first:  # what the bot learnt about the last account
-            self.resources = None
-            self.storage_full = self.resting_full = False
-            self.auto_village = None
-            self.full_villages = set()
-            self._bonus_villages.clear()
-            self._bonus_progress.clear()
-            self._builders_left = None
-            self._no_boat = False
-            self._idle_rounds, self._town_hall_rested, self._town_hall_asked = 0, False, None
-            self._storage_max_reads = {}
-            self._storages_checked = {}
-            self._bb_collected_at = self._since_home_collect = None
-            self._collect_at = self._donate_at = None
-            self._in_clan = self._next_request = self._treasury_after = self._capital_after = self._ranked_after = self._war_after = None
-            self._games_after, self._games_memory, self._games_choose = None, clan_games.Memory(), False
-            self._games_going, self._games_quiet, self._games_kept = None, 0, False
-            self._games_save = None  # (the other account's file)
-            self._walls_known, self._builder_walls_known = {}, {}
-            self._upgrade_quiet = 0
-            self.village, self._said_locked = None, set()
-            self._bb_report, self._bb_started, self._bb_sent_home, self._wake_visit = None, False, False, None
-            self._recipe_done, self._recipe_tries = None, 0  # (that account's recipes)
-            self._army_done, self._army_tries, self._own_army_tries = None, 0, 0  # (and army)
-        return True
 
     def _claim(self, name: str) -> None:
         """This farm plays account ``name`` (read in the game): unless another
@@ -509,14 +426,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                           "(two farms on one account log each other out). Sign this emulator's game in to another "
                           "account, or farm it from one farm only.")
 
-    def _check_account_first(self) -> bool:
-        """Before the round: whose account the game opened, so another farm's
-        is found straight away. True if the settings changed."""
-        if self._on_account is None or self._account is not None:
-            return False
-        where = screens.settle(self.game)
-        return where in (screens.Screen.HOME, screens.Screen.BUILDER) and self.check_account()
-
     def status(self, text: str) -> None:
         """Shows ``text`` as what the bot is doing (and keeps it for a failure's
         log line)."""
@@ -527,6 +436,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
 
     def _base_seen(self, loot: Loot, accepted: bool) -> None:
         self.searched += 1
+        if self._search_kept is not None:
+            self._search_kept.base(loot)
         if self._on_base:
             self._on_base(loot, accepted)
 
@@ -548,117 +459,18 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
 
     def checkpoint(self) -> None:
         """A safe point between actions (never mid-battle): while paused,
-        wait here. Stop still works, since ``game.wait`` raises it."""
+        wait here. Stop still works, since ``game.rest`` raises it (and only
+        it: your clicks, seen as Resume is pressed, don't end the wait)."""
         if not self.pause_event.is_set():
             return
         log.info("Paused")
         self.status(self.pause_why() or "Paused by you: press Resume to carry on")
         while self.pause_event.is_set():
-            self.game.wait(PAUSE_POLL)
+            self.game.rest(PAUSE_POLL)
+        if self._watcher is not None:
+            self._watcher.clear()  # (you pressed Resume: your clicks before it don't hold it back)
         log.info("Resumed")
         self.status("Resuming")
-
-    def _rest(self, seconds: float) -> None:
-        """Wait between rounds, cut short when Pause is pressed."""
-        end = self.game.clock() + seconds
-        while not self.pause_event.is_set() and self.game.clock() < end:
-            self.game.wait(min(1.0, end - self.game.clock()), exact=True)
-
-    def _wait_offline(self, seconds: float) -> None:
-        """A long wait with the game closed: a capped farm closes its emulator
-        meanwhile, so another farm gets a turn."""
-        if self._hand_off is None or not self._hand_off(seconds):
-            self._rest(seconds)
-
-    def _rest_after_round(self, seconds: float) -> None:
-        """The rest between rounds: a little longer some times than others
-        ("Waits run a touch longer"), never shorter than set."""
-        varied = human.pause(self.game.rng, seconds, self.game.uses("waits"), shortest=1.0)
-        ledger = self.game.ledger
-        ledger.begin(ledger.village, "rest")
-        self.game.note("waits", human.pause_extra(seconds, shortest=1.0), varied - seconds)
-        # A short bonus run should check the next bonus promptly. Keep
-        # the configured round delay, breaks and player-touch pauses.
-        distracted = not self._bonus_only and self.game.uses("distracted")
-        away = human.distraction(self.game.rng) if distracted else 0.0
-        self.game.note("distracted", human.DISTRACTED_EXTRA, away)
-        if away:
-            log.info("Distracted: the next round starts %d s later", away)
-        if self._waiting_only():
-            self._idle_rest(varied + away)
-        else:
-            self._rest(varied + away)
-        ledger.end()
-
-    def _waiting_only(self) -> bool:
-        """Attacking off in the home village: the rounds are only waits."""
-        return self.config.search.maintain_only and self.playing() != "builder"
-
-    def _idle_wait(self, rest: float) -> float:
-        """Attacking off: the rest until the next thing due (a look at the
-        chat, collecting, a troop request), at most IDLE_MOST, at least ``rest``."""
-        if not self._waiting_only():
-            return rest
-        clan_cfg = self.config.clan
-        due = [t for t in (self._donate_at if clan_cfg.donate and clan_cfg.donate_every_max else None,
-                           self._collect_at if self.config.bot.collect_resources else None,
-                           self._next_request if clan_cfg.request_troops else None) if t is not None]
-        if not due:
-            return rest
-        return min(IDLE_MOST, max(rest, min(due) - self.game.clock()))
-
-    def _idle_rest(self, seconds: float) -> None:
-        """A wait with attacking off: cut short by Pause, a break by minutes
-        coming due (taken here) or the schedule's playing hours ending;
-        with clan.idle_actions (and donating on), a light look around now
-        and then (farmbot/tasks/browse.py: ``idle``)."""
-        game = self.game
-        acts = self.config.clan.idle_actions and self.config.clan.donate
-        end = game.clock() + seconds
-        if self._look_at is None:
-            self._look_at = game.clock() + game.rng.uniform(*IDLE_LOOK)
-        check_at = game.clock() + IDLE_CHECK
-        while not self.pause_event.is_set() and game.clock() < end:
-            if self._break_now():
-                self.take_break()
-                return
-            if game.clock() >= check_at:
-                check_at = game.clock() + IDLE_CHECK
-                if self.pause_reason():
-                    return  # (the round loop says why)
-            if acts and game.clock() >= self._look_at and end - game.clock() > 5:
-                self._look_at = game.clock() + game.rng.uniform(*IDLE_LOOK)
-                if not self._idle_look():
-                    acts = False  # (not on the village, or it failed: the next round sorts it out)
-                continue
-            step = min(1.0, end - game.clock(), self._look_at - game.clock() if acts else 1.0)
-            game.wait(max(0.05, step), exact=True)
-
-    def _idle_look(self) -> bool:
-        """One idle look around, from the village only. False if it isn't
-        on screen, or the look failed."""
-        game = self.game
-        try:
-            game.refresh()
-            if not game.find(T.BATTLE):
-                log.info("Idle looks: the village isn't on screen; none until the next round")
-                return False
-            self.status("Looking around while waiting")
-            what = browse.idle(game)
-            if what:
-                log.info("While waiting: looked at %s", what)
-            self.status("Waiting")
-            return True
-        except Stopped:
-            raise
-        except Exception as exc:  # noqa: BLE001 - a look is a look: the next round settles the screen
-            log.warning("An idle look failed (%s); none until the next round", diag.failure(exc))
-            return False
-
-    def _round_over(self, attacked: bool) -> None:
-        """The round's ledger is dropped: the "Like a person" page shows
-        typical times, not ones measured here (nothing is kept in a file)."""
-        self.game.ledger.take()
 
     # -- game -----------------------------------------------------------
     def ensure_game_running(self) -> None:
@@ -716,7 +528,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         except Exception as exc:  # (no OCR on this Windows)
             log.debug("Couldn't read the screen's words: %s", exc)
             return False
-        if button is None:
+        if button is None or self._too_often("update", "The game's update didn't go through"):
             return False
         self.status("Updating Clash of Clans")
         gameupdate.update(self.game, button, package)
@@ -764,404 +576,16 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             return
         raise DeviceError(f"Android wasn't ready after {STARTUP_TIMEOUT}s")
 
-    def session_fields(self) -> list[tuple[str, str]]:
-        """This run, beside its attacks and loot, for the message sent when
-        it stops: how long it ran, and what it upgraded and boosted."""
-        fields = []
-        if self._session_start is not None:
-            minutes = int((self._now() - self._session_start).total_seconds() // 60)
-            fields.append(("⏱️ Ran for", f"{minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"{minutes}m"))
-        for key, label in (("walls", "🧱 Walls upgraded"), ("upgrades", "🔨 Upgrades started"),
-                           ("super troops", "⭐ Super troops boosted"), ("raids", "🏰 Capital raids"),
-                           ("ranked", "🏆 Ranked attacks"), ("war", "⚔️ War attacks")):
-            if self.session[key]:
-                fields.append((label, f"{self.session[key]:,}"))
-        return fields
-
     def games_score(self) -> tuple[int | None, int | None]:
         """The Clan Games score as last read, and as first read off the board in this run (None: not read)."""
         return self._games_memory.score, self._games_memory.first_score
 
-    def _progress_update(self) -> None:
-        """Every notify.progress_every attacks: the run so far, as the stop
-        message has it."""
-        every = self.config.notify.progress_every
-        if every <= 0 or self.attacks - self._progress_at < every:
-            return
-        self._progress_at = self.attacks - self.attacks % every
-        self.notifier.send(f"Progress · {self.attacks:,} attacks", "Still farming: the run so far.", kind="summary",
-                           attacks=self.attacks, loot=self.gained, fields=self.session_fields())
-
-    def _deploy_alert(self) -> None:
-        """The last battle's army wouldn't go down (attack.attack set why)."""
-        why, self.game.deploy_failed = getattr(self.game, "deploy_failed", None), None
-        if why:
-            self.notifier.alert("deploy_failed", "Troops won't deploy", f"{why}. If this keeps happening, "
-                                "look at the emulator.", "on_deploy_failed", "warn",
-                                attacks=self.attacks)
-
-    def _upgrades_done(self, now: datetime) -> None:
-        """notify.on_upgrade_done: a message once upgrades the village data
-        showed under way are done (one message for all that finished since
-        the last look). Those already done when first seen aren't announced."""
-        village = self.village
-        if village is None or not self.config.notify.on_upgrade_done:
-            return
-        done = self._upgrade_watch.setdefault(self._account, tracker.Watch()).see(
-            village, now.timestamp(), self._just_started.pop(self._account, ()))
-        if not done:
-            return
-        names = [job.name for job in done]  # (the done post)
-        title = "Upgrade done" if len(names) == 1 else f"{len(names)} upgrades done"
-        self.notifier.send(title, "Finished: " + ", ".join(names) + ".", "on_upgrade_done", "good")
-
-    def _count_started(self, started: int) -> None:
-        """Upgrades the bot just started: counted, and the village data is read
-        again (next time at home) for what they are and when they end."""
-        self.session["upgrades"] += started
-        if started:
-            self._started_since_read[self._account] = self._started_since_read.get(self._account, 0) + started
-            self._read_village_again()
-
-    def _upgrade_started(self, before: "townhall.Village | None", after: "townhall.Village") -> None:
-        """notify.on_upgrade_started: what a reading made after the bot started
-        upgrades has under way that the one before didn't."""
-        count = self._started_since_read.pop(self._account, 0)
-        if not count:
-            return
-        now = self._now()
-        # Of what's new since, as many as the bot started: the last to end (one started by
-        # hand since the reading before most likely ends sooner).
-        new = sorted(tracker.started(before, after, now.timestamp()), key=lambda j: j.ends)[-count:]
-        self._just_started[self._account] = new
-        if not new or not self.config.notify.on_upgrade_started:
-            return
-        new.sort(key=lambda j: (j.ends, j.where != "home", str(j.what)))
-        lines = [f"{job.name}, done {datetime.fromtimestamp(job.ends, now.tzinfo):%a %H:%M}" for job in new]
-        title = "Upgrade started" if len(new) == 1 else f"{len(new)} upgrades started"
-        self.notifier.send(title, "; ".join(lines) + ".", "on_upgrade_started", "good")
-
-    def _daily_summary(self, day: date) -> None:
-        if not self.config.bot.history:
-            return
-        count, gained = history.totals_for(instances.resolve(self.config, self.config.bot.history), day)
-        text = "What COCFARM farmed yesterday." if count else "No attacks yesterday."
-        self.notifier.send(f"Daily summary · {day:%a %d %b}", text, "daily_summary", "summary",
-                           attacks=count, loot=gained)
-
-    def _break_by_time(self) -> bool:
-        sched = self.config.schedule
-        return sched.breaks and sched.break_by == "minutes"
-
-    def _break_now(self) -> bool:
-        """Breaks by minutes of play: the next one is due (its time picked
-        at random the first time it's asked)."""
-        if not self._break_by_time():
-            return False
-        now = self.game.clock()
-        if self._break_at is None:
-            sched = self.config.schedule
-            # ("Uneven days": further apart on a day it plays more.)
-            minutes = self.game.rng.randint(sched.break_play_min, sched.break_play_max) * self._day_factor()
-            self._played_from, self._break_at = now, now + max(1.0, minutes) * 60
-            log.info("Next break in about %d min of play", round(minutes))
-        return now >= self._break_at
-
-    def take_break(self) -> None:
-        """After a random number of attacks, or minutes of play, rest a
-        random number of minutes (schedule.breaks), as a person would."""
-        sched = self.config.schedule
-        if not sched.breaks:
-            return
-        rng = self.game.rng
-        if self._break_by_time():
-            if not self._break_now():
-                return
-            after = f"{round((self.game.clock() - (self._played_from or self.game.clock())) / 60)} minutes of play"
-        else:
-            if self._break_due is None:
-                # ("Uneven days": further apart on a day it plays more.)
-                self._break_due = max(1, round(rng.randint(sched.break_every_min, sched.break_every_max)
-                                               * self._day_factor()))
-            if self._since_break < self._break_due:
-                return
-            after = f"{self._since_break} attacks"
-        minutes = rng.randint(sched.break_minutes_min, sched.break_minutes_max)
-        log.info("Taking a %d-minute break after %s", minutes, after)
-        self.status(f"Taking a break: {minutes} min")
-        self._since_break, self._break_due, self._break_at = 0, None, None
-        self._go_offline("a break")
-        self._wait_offline(minutes * 60)
-        self._closed_for = None
-        self._fresh_at = self.game.clock()  # rested
-        self._collect_back = self.config.bot.collect_after_break
-
-    def _mend_pinch(self) -> None:
-        """A zoom-out moved the map over instead of zooming (the emulator's
-        pinch stopped getting through: LDPlayer's two-finger touch, which
-        its ctrl+scroll zoom uses too). Reopening the game brings it back."""
-        if not self.game.pinch_pans:
-            return
-        self.game.pinch_pans = False
-        if self._refocus_mends_pinch():
-            return
-        now = self.game.clock()
-        recent = [t for t in getattr(self, "_pinch_reopens", []) if now - t < PINCH_REOPEN_WINDOW]
-        if len(recent) >= PINCH_REOPENS:
-            log.warning("Zooming out still moves the view after reopening the game %d times: restart the emulator "
-                        "to bring its two-finger touch back (the view is dragged back after each zoom-out meanwhile)",
-                        len(recent))
-            self._pinch_reopens = recent
-            return
-        self._pinch_reopens = recent + [now]
-        log.warning("Zooming out stopped working (the view moved instead): reopening the game")
-        self.status("Reopening the game (zooming out stopped working)")
-        self.game.device.stop_app(self.config.device.package)
-        self.game.wait(STOP_APP_WAIT)
-        self.ensure_game_running()
-        self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
-        screens.settle(self.game)
-
-    def _refocus_mends_pinch(self) -> bool:
-        """The quick mend first: the game sent to the background and brought
-        back (it forgets the touch it thought was held), then one zoom-out to
-        see that it zooms again. False if the device can't, or the pinch still
-        only drags the map (the game is reopened then)."""
-        refocus = getattr(self.game.device, "refocus_app", None)
-        if refocus is None:
-            return False
-        log.info("Zooming out isn't working: putting the game in the background and back")
-        self.status("Bringing the game back (zooming out stopped working)")
-        try:
-            refocus(self.config.device.package)
-        except Exception as exc:  # noqa: BLE001 (the reopen below is the way out)
-            log.info("Couldn't put the game in the background and back (%s)", exc)
-            return False
-        self.game.wait(REFOCUS_SETTLE)
-        if screens.settle(self.game) is not screens.Screen.HOME:
-            return False
-        self.game.zoom_out(force=True)
-        if self.game.pinch_pans:
-            self.game.pinch_pans = False
-            log.info("Zooming out still moves the view: reopening the game")
-            return False
-        log.info("Zooming out works again")
-        return True
-
-    def _centred(self, zoom: bool = False) -> None:
-        """TEMPORARY (the game's November 2026 update): back from a battle,
-        the village no longer comes back centred. Before a job that taps
-        the map (collecting, the loot cart, the treasury, gravestones, the
-        boat), put the zoomed-out village back where the game showed it
-        when it loaded: once a round, and only in a round that has such a
-        job. The first zoomed-out village after a load is kept as the
-        centred one (with the game already open when the bot started, the
-        first one seen is all there is). Once the game has come back
-        centred RECENTRE_RETIRE rounds in a row (fixed in an update), it
-        isn't looked at again; RECENTRE off: never. The village is zoomed
-        out first, once a round (back from a battle it's zoomed in a
-        little); ``zoom``: zoomed out again (the boat: the view may be as
-        the last job left it)."""
-        if zoom or self._zoom_due:
-            self._zoom_due = False
-            self.game.zoom_out()
-            self._left_zoomed_in = False
-            self._mend_pinch()  # (the pinch only dragged the map: mended before the job taps it)
-            if self._home_fresh or self.game.zoom_reference is None:
-                # The village all the way out, as the game loaded it: a later
-                # zoom-out leaving it well bigger didn't zoom (see Game._pinch_ignored).
-                self.game.zoom_reference = self.game.refresh().copy()
-        if not (RECENTRE and self._centre_due) or self._centred_in_a_row >= RECENTRE_RETIRE:
-            return
-        self._centre_due = False
-        screen = self.game.refresh()
-        if self._home_view is None or self._home_fresh:
-            self._home_view, self._home_fresh = screen.copy(), False
-            return
-        if self.game.recentre(self._home_view) is not None:
-            self._centred_in_a_row = 0
-            return
-        self._centred_in_a_row += 1
-        if self._centred_in_a_row >= RECENTRE_RETIRE:
-            log.info("The village has come back centred %d rounds in a row: no longer checked", RECENTRE_RETIRE)
-
-    def use_device(self, device: Device) -> None:
-        """Drive ``device`` from now on: the emulator was closed and opened
-        again (another farm had a turn), so the game opens afresh, rested,
-        and the display is checked again."""
-        self.game.device = device
-        self.game.screen = None
-        self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
-        self._fresh_at = None
-        self._check_display()
-
-    def restart_game(self) -> None:
-        """Closes the game and starts it again (after a failed round)."""
-        log.warning("Restarting the game after a failed round")
-        self.game.device.stop_app(self.config.device.package)
-        self.game.wait(STOP_APP_WAIT)
-        self.ensure_game_running()
-
-    def _wait_out_blocked(self, exc: Exception) -> None:
-        """"Unable to attack Village! Try again later.": a battle left without
-        surrendering still runs, and the game won't start another until it's
-        over. Close the game, wait 3 to 5 minutes, start it again: the next
-        round searches again from the village."""
-        seconds = self.game.rng.uniform(BLOCKED_WAIT, BLOCKED_WAIT_MAX)
-        log.warning("%s: closing the game for %.1f minutes [%s]", exc, seconds / 60, self._diagnostics())
-        self._save_error_screen()
-        self.status(f"Can't attack yet: the game is closed for {round(seconds / 60)} minutes")
-        self.game.device.stop_app(self.config.device.package)
-        self._rest(seconds)
-        self.checkpoint()
-        self.ensure_game_running()
-        log.info("The game is back after the lockout: searching again")
-
     def _take_up(self, exc: Exception) -> None:
         """Somebody used the phone: the next round starts from whatever shows."""
         log.info("%s: taking it up from here", exc)
+        if mobile := getattr(self.game, "mobile", None):
+            mobile.forget_village()
         self._left_selected = self._left_zoomed_in = True
-
-    def _leave_to_other_device(self, on: bool | None = None) -> None:
-        """Whether "Another device is connecting" is left up (bot.other_device
-        not "reload") rather than its Reload tapped: see village.clear_popups."""
-        if on is None:
-            on = self.config.bot.other_device != "reload" and not self._device_reload_next
-        try:
-            self.game.leave_to_other_device = on
-        except AttributeError:  # (a stand-in game that takes no new attributes)
-            pass
-        self._device_reload_next = False
-
-    def _other_device_shown(self) -> bool:
-        """bot.other_device leaves the account to another device, and its
-        window shows now."""
-        if self.config.bot.other_device == "reload" or not getattr(self.game, "leave_to_other_device", False):
-            return False
-        try:
-            self.game.refresh()
-            return village.another_device(self.game)
-        except Exception as exc:  # noqa: BLE001 - (the emulator gone, say: the usual recovery follows)
-            log.debug("Couldn't look for the other device's window: %s", exc)
-            return False
-
-    def _wait_for_other_device(self) -> None:
-        """The account was opened on another device: left to it for
-        bot.other_device_wait minutes ("wait") or until Resume ("pause"); then
-        the next round's Reload takes it back (once: if the other device takes
-        it again, it's left again)."""
-        cfg = self.config.bot
-        log.info("Another device is playing this account: %s", "paused until Resume" if cfg.other_device == "pause"
-                 else f"waiting {cfg.other_device_wait} min")
-        self.notifier.send("Playing on another device", "Someone opened this account elsewhere, so the farm "
-                           + ("pauses: press Resume to carry on." if cfg.other_device == "pause" else
-                              f"waits {cfg.other_device_wait} minute{'s' if cfg.other_device_wait != 1 else ''} "
-                              "before taking it back."), "on_stopped", "info")
-        if cfg.other_device == "pause":
-            self.pause_event.set()  # (the window shows Resume: see its "status" event)
-            self.status(PLAYING_ELSEWHERE)
-            while self.pause_event.is_set():
-                self.game.wait(OTHER_DEVICE_POLL)
-            log.info("Resumed")
-            self.status("Resuming")
-        else:
-            until = (self._now() + timedelta(minutes=cfg.other_device_wait)).strftime("%H:%M")
-            self.status(f"You're playing on another device: farming again at {until}")
-            self._rest(cfg.other_device_wait * 60)
-            self.checkpoint()
-        self._device_reload_next = True  # (the next round takes it back)
-
-    def _wait_out_maintenance(self, exc: Exception) -> None:
-        """Supercell's maintenance break: the game is closed and looked at
-        again every few minutes, until it opens (said once, not every look).
-        Stops only after MAINTENANCE_MOST."""
-        now = self._now()
-        if self._maintenance_since is None:
-            self._maintenance_since = now
-            log.warning("%s: waiting it out, looking again every %d minutes", exc, MAINTENANCE_LOOK // 60)
-            self._save_error_screen()
-            self.notifier.send("Maintenance break", "Clash of Clans is on a maintenance break: the farm waits and "
-                               "carries on when it's over.", "on_stopped", "info")
-        elif now - self._maintenance_since >= MAINTENANCE_MOST:
-            hours = MAINTENANCE_MOST.total_seconds() / 3600
-            raise screens.MaintenanceBreak() from RuntimeError(f"still on it after {hours:g} hours")
-        self.status(f"Maintenance break: looking again in {MAINTENANCE_LOOK // 60} min")
-        try:
-            self.game.device.stop_app(self.config.device.package)
-        except DeviceError as stop:
-            log.info("Couldn't close the game: %s", stop)
-        self._rest(MAINTENANCE_LOOK)
-        self.checkpoint()
-
-    def _check_display(self) -> None:
-        """The display Android uses put back to the standard (an emulator
-        the bot sets up), or warned about (manual): another size or density
-        draws the game's windows at sizes its pictures don't match. The
-        game, if running, is closed to start again at the right one. A phone
-        keeps its own: the game's scale is measured there."""
-        from farmbot.config import EMULATORS
-
-        if self.config.device.mode == "phone":
-            return
-        emulator = self.config.device.mode in EMULATORS
-        try:
-            wrong = display.check(self.game.device, fix=emulator)
-        except Exception as exc:  # noqa: BLE001 - a check that fails isn't a reason not to play
-            log.warning("Couldn't check the display: %s", diag.failure(exc))
-            return
-        if not wrong:
-            return
-        if emulator:
-            log.warning("The emulator's display was off: %s. Closing the game to start it at the right one",
-                        "; ".join(wrong))
-            self.game.device.stop_app(self.config.device.package)
-            self.game.screen = None
-        else:
-            std = display.standard
-            log.warning("This device's display isn't the one COCFARM's pictures were made on: %s. "
-                        "Buttons may be missed; set it to %dx%d at %d DPI", "; ".join(wrong),
-                        std.WIDTH, std.HEIGHT, std.DPI)
-
-    def _log_device(self) -> None:
-        """The game's version and the device's display, once a run: what a
-        failure later on may come down to (a game update, a changed display)."""
-        found = diag.device_facts(self.game.device, self.config.device.package)
-        if found:
-            log.info("Playing on %s", diag.describe_facts(found))
-        from farmbot import compat
-
-        folder = instances.resolve(self.config, ".")
-        try:
-            old = compat.changed(folder, found.get("game"))
-        except Exception as exc:  # noqa: BLE001 - a check that fails isn't a reason not to play
-            log.info("Couldn't compare the game's version: %s", exc)
-            old = None
-        if old:
-            log.info("The game updated from %s to %s: the home screen gets a look first", old, found["game"])
-            self._updated_from = (old, found["game"])
-            self._version_folder = folder
-
-    def _look_after_update(self, home: bool = True) -> None:
-        """The first home screen after a game update: the buttons and the
-        resource bars still seen as before? (``farmbot/compat.py``). Not on
-        a screen that isn't the home one for sure (a news window the update
-        brought, not closed yet): looked at next round instead."""
-        update = self._updated_from
-        if update is None or not home:
-            return
-        self._updated_from = None
-        from farmbot import compat
-
-        problems = compat.check_home(self.game, self.config.regions)
-        folder = self._version_folder
-        if folder is not None:
-            compat.keep(folder, update[1])  # (looked at: not again)
-        if not problems:
-            log.info("After the game's update to %s: the home screen looks as before", update[1])
-            return
-        text = compat.advice(*update, problems)
-        log.warning(text)
-        self.notifier.send("The game updated: check COCFARM", text, "on_critical_error", "error")
 
     def _diagnostics(self) -> str:
         """The emulator (or the phone) and the scales the bot is using, the screen's size and
@@ -1181,129 +605,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if doing:
             said.append(f"while: {doing}")
         return ", ".join(said)
-
-    def recover(self) -> None:
-        """After a failed round: close the game and start it again, or, if
-        that can't be done (the device doesn't answer), the emulator."""
-        try:
-            self.restart_game()
-            return
-        except (Stopped, GameNotInstalled, village.OtherDevice):  # a new emulator won't install the game; (OtherDevice:
-            raise  # the game restarted onto "Another device is connecting": left to you, not taken back)
-        except Exception as exc:  # ADB gone, say: the emulator needs restarting
-            log.error("Couldn't restart the game: %s", diag.failure(exc))
-        if self._reopen_device is None:
-            log.error("The game couldn't be restarted, and the emulator can't be restarted from here")
-            return
-        log.warning("Restarting the emulator")
-        self.status("Restarting the emulator")
-        self.notifier.send("Restarting the emulator", "The game kept failing, so COCFARM is restarting the "
-                           "emulator. It carries on by itself once the game is back.", "on_emulator_restart", "warn")
-        self.game.device = self._reopen_device()
-        self.game.screen = None
-        self._check_display()
-        self.ensure_game_running()
-
-    def read_resources(self, shift: int = 0) -> Loot | None:
-        """Your resources; ``shift``: the bar is that many pixels further
-        left (pushed over by a window open on the right)."""
-        self.game.refresh()
-        loot = search.own_resources(self.game, self.config.regions, shift)
-        if loot is not None:
-            self.resources = loot
-            if self._on_resources:
-                self._on_resources(loot)
-        return loot
-
-    def _settled_resources(self) -> Loot | None:
-        """The resources once the Star Bonus claimed has flown into the
-        storages: claiming it slides the Treasury's own bars over the
-        resource bars for a few seconds (read then, a battle "gained"
-        millions less than nothing). Read until two readings agree."""
-        last = None
-        deadline = self.game.clock() + SETTLED_READ_WAIT
-        while True:
-            self.game.wait(SETTLED_READ_GAP, exact=True)
-            loot = self.read_resources()
-            if loot is not None and loot == last:
-                return loot
-            if self.game.clock() >= deadline:
-                return None  # (the next round's reading settles the attack)
-            last = loot
-
-    def read_storage_max(self, village: str = "home", again: bool = False) -> None:
-        """What the ``village``'s storages hold, if not read yet today or one
-        of the amounts is missing (cleared after switching accounts, say),
-        and not set by hand: storage.read / storage.builder_read off.
-        ``again``: read even if read today (a storage looks full: a new or
-        upgraded storage holds more)."""
-        storage = self.config.storage
-        if not (storage.read if village == "home" else storage.builder_read):
-            return
-        today = self._now().date()
-        read_on = "read_on" if village == "home" else "builder_read_on"
-        if (not again and getattr(storage, read_on) == today.isoformat()
-                and {"gold", "elixir"} <= set(storage.of(village))):
-            return  # read today (kept in the settings, so a new start doesn't read it again)
-        day, tries, read = self._storage_max_reads.get(village, (None, 0, False))
-        if day != today:
-            tries, read = 0, False
-        if tries >= STORAGE_MAX_TRIES and not (again and read):  # (a check again after a good read: allowed)
-            return
-        # Only in that village: the home village's third bar is dark elixir, the builder base's is gems,
-        # and tapping the gem bar opens the Shop.
-        wanted = screens.Screen.HOME if village == "home" else screens.Screen.BUILDER
-        if screens.identify(self.game) is not wanted:
-            log.info("Not reading what the storages hold: not in the %s", wanted.value)
-            return
-        kinds =("gold", "elixir", "dark") if village == "home" else ("gold", "elixir")  # then gems
-        maxes = search.storage_maxes(self.game, self.config.regions, kinds)
-        read = {"gold", "elixir"} <= set(maxes)  # dark elixir only from town hall 7
-        self._storage_max_reads[village] = (today, tries + 1, read)
-        if read:
-            setattr(storage, read_on, today.isoformat())
-            self._storages_checked[village] = self.game.clock()
-        if maxes:
-            storage.set(village, maxes)
-            if self._on_storage_max:
-                self._on_storage_max(village, maxes)
-        if village == "home" and read:
-            s = self.config.search
-            self._fit_search_minimums()
-        where = "Storages" if village == "home" else "Builder storages"
-        if maxes:
-            log.info("%s hold %s", where, ", ".join(f"{v:,} {k}" for k, v in maxes.items()))
-        if not read:
-            log.info("Couldn't read what all the %s hold; %s", where.lower(),
-                     "trying again next round" if tries + 1 < STORAGE_MAX_TRIES else
-                     "trying again tomorrow")
-
-    def _recheck_storages(self, village: str) -> bool:
-        """Before a full storage is spent: measure the storages again, if
-        not in the last STORAGE_RECHECK seconds. A size read before a
-        storage was built or upgraded makes it look full early, and each
-        round would spend it before it holds enough for a big upgrade
-        (the Town Hall's). Whether the sizes changed."""
-        last = self._storages_checked.get(village)
-        if last is not None and self.game.clock() - last < STORAGE_RECHECK:
-            return False
-        self._storages_checked[village] = self.game.clock()
-        before = dict(self.config.storage.of(village))
-        self.read_storage_max(village, again=True)
-        after = dict(self.config.storage.of(village))
-        if after != before:
-            log.info("The storages hold more now: %s", ", ".join(f"{v:,} {k}" for k, v in after.items()))
-        return after != before
-
-    def full_storages(self, village: str = "home", loot: Loot | None = None) -> set[str]:
-        """Which of the ``village``'s storages are full: what's in them
-        (``loot`` if just read, else read now) against what they hold (a
-        storage whose size isn't known never is)."""
-        maxes = self._storage_sizes(village)
-        if not maxes:
-            return set()
-        loot = loot or self.read_resources()
-        return set() if loot is None else search.full_by_amount(loot, maxes)
 
     def _farmed(self, village: str, wanted: list[str], loot: Loot | None = None, games: bool = True) -> bool:
         """Whether ``village`` is done: the ``wanted`` storages are full (any one, with
@@ -1342,21 +643,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                          "couldn't be read" if stars is None else f"has {stars} stars to earn")
                 return False
         return True
-
-    def _nearly_full(self) -> set[str]:
-        """The home storages full or close to it (for the Clan Games' loot
-        challenges): read now; none if their sizes aren't known."""
-        maxes = self._storage_sizes("home")
-        loot = self.read_resources() if maxes else None
-        return set() if loot is None else clan_games.nearly_full(loot, maxes)
-
-    def _storage_sizes(self, village: str = "home") -> dict[str, int]:
-        """The storage sizes known, less a dark elixir storage the account
-        can't have yet (a size copied over with another farm's settings)."""
-        maxes = self.config.storage.of(village)
-        if village == "home" and "dark" in self.locked():
-            maxes.pop("dark", None)
-        return maxes
 
     @property
     def _bonus_only(self) -> bool:
@@ -1447,7 +733,14 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                 return False
         return True
 
-    def _star_bonus_due(self, daily: bool) -> "starbonus.Stars | None":
+    def _stars_to_earn(self) -> "starbonus.Stars | None":
+        """The day's Star Bonus stars, when some are still to earn and the
+        bot is set to earn them."""
+        self.game.refresh()
+        stars = self._bonus_before = starbonus.read(self.game)  # (also: whether a window can follow the battle)
+        return None if not self.config.attack.star_bonus or stars is None or stars.done else stars
+
+    def _star_bonus_due(self, daily: bool = False) -> "starbonus.Stars | None":
         """The day's Star Bonus stars, when some are still to earn and the
         bot is set to earn them: the next battle is then fought for stars."""
         if not daily:
@@ -1460,9 +753,34 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             log.info("Star Bonus: %d of %d stars earned today; this battle is fought for stars", stars.earned, stars.total)
         return stars
 
+    def _next_is_dark_run(self) -> bool:
+        """Whether the round's battle would be a dark elixir run, asked before
+        full storages are acted on. Nothing is said (they may still end the
+        round), and with no such runs set, nothing is read."""
+        acfg = self.config.attack
+        if self._bonus_only or self.config.search.maintain_only or not attack.is_dark_run(acfg, for_stars=False):
+            return False
+        return attack.is_dark_run(acfg, for_stars=self._stars_to_earn() is not None or self._games_fighting())
+
+    def _wants_with_room(self, wants, before: Loot | None):
+        """The search minimums (``wants``) without those of full storages:
+        what a base holds of that would be lost. Said when it changes."""
+        full = set() if before is None or self._games_loot() else self.full_storages(loot=before)
+        left = search.without_full(wants, full) if full else wants
+        out = [k for k in ("gold", "elixir", "dark") if k in full and getattr(wants, f"min_{k}")] if left != wants else []
+        if out != self._full_left_out:
+            self._full_left_out = out
+            if out:
+                names = " and ".join("dark elixir" if k == "dark" else k for k in out)
+                log.info("Search: your %s %s full, so a base isn't judged on %s", names,
+                         "storage is" if len(out) == 1 else "storages are", "that" if len(out) == 1 else "those")
+        return left
+
     def _room(self, before: Loot | None, wanted: list[str]) -> dict[str, int] | None:
         """What the home storages that count (``wanted``, or all whose size
-        is known) can still take: the battle ends once that's taken (None: it doesn't)."""
+        is known) can still take: the battle ends once that's taken."""
+        if self._games_loot():
+            return None  # (the battle's loot counts for the Clan Games, whether it fits or not)
         maxes = self._storage_sizes("home")
         if (self.past_full or self._for_games("home") or not self.config.attack.end_when_full
                 or before is None or not maxes):
@@ -1470,21 +788,25 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         kinds = [k for k in (wanted or maxes) if k in maxes]
         return {k: max(round(maxes[k] * search.FULL_AMOUNT) - getattr(before, k), 0) for k in kinds} or None
 
-    def _army(self) -> None:
-        """attack.army: My Army made it, once each time the setting changes
+    def _army(self, attack: AttackConfig | None = None) -> None:
+        """attack.army (or ``attack``'s, war battles' say): My Army made it, once each time the setting changes
         (fitted to what this account has unlocked and its army space). With
-        none set the recipe (attack.recipe) is used, as before."""
-        if (self._account or "") in self.read_army:
+        none set the recipe (attack.recipe) is used, as before. A built-in
+        strategy's army is sized to the space My Army shows, and the rows it
+        doesn't name (siege machines) are left as they are."""
+        if attack is None and (self._account or "") in self.read_army:
             self._read_my_army()
             return  # (the army read goes to the setting through the window: nothing built this visit)
-        wanted = self.config.attack.army if army.ENABLED else []
+        attack = attack or self.config.attack
+        wanted, strategy = strategies.army_in_use(attack), strategies.bringing(attack)
         if not wanted:
             self._army_recipe()
             return
         key = tuple((e["id"], e["count"]) for e in wanted)
-        if key == self._army_done:
+        if key == self._army_done and self._recipe_done is None:
             return
-        links = diag.links(("Army recipe", "attack.recipe"))
+        self._army_done = self._recipe_done = None  # (a recipe used since, for a war say: this army is made again)
+        links = _army_links()
         village = self._village_path(self._account)
         kept_file = None if village is None else _army_file(village)
         given_up = [list(pair) for pair in key]  # (as the army file keeps it)
@@ -1494,6 +816,16 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             self._army_done, self._army_tries = key, 0
             return
         have = armydata.have(village, kept_file) if village is not None else army.Have(None, None)
+        if strategy is not None and strategy.recipe and have.units is None:
+            # (Barch is had by every account; what these need may not be unlocked, and would leave the camps part empty)
+            if self._army_waits != key:
+                log.warning("Army: \"%s\"'s army waits until the bot has read this village (what's unlocked): your "
+                            "army is left as it is till then", strategy.name, extra=links)
+                self._army_waits = key
+            self._army_done = None
+            return
+        if strategy is not None:
+            wanted = strategies.army_for(strategy, have)
         root = army_reading.library_root(self.game)
 
         def pictured(unit: int) -> bool:
@@ -1510,7 +842,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
 
         def refit(space: dict) -> list:
             """The shared army fitted to the space My Army shows (none may have been seen before)."""
-            again, more = army.fit(wanted, replace(have, space=space), pictured)
+            now = replace(have, space=space)
+            again, more = army.fit(wanted if strategy is None else strategies.army_for(strategy, now), now, pictured)
             new = [line for line in more if line not in problems]
             if new:
                 log.warning("Army: the shared army was changed to fit My Army's space: %s", "; ".join(new),
@@ -1523,8 +856,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                 # doesn't try it again. A window that wouldn't open or a read that broke may pass later: tried after a restart)
                 armydata.save(kept_file, given_up=given_up, today=self._now().date())
 
+        notes = {} if kept_file is None else {  # (the player's own army is kept, to go back to)
+            "changing": lambda old: armydata.about_to_change(kept_file, old, self._now().date()),
+            "changed": lambda now, made: armydata.changed(kept_file, now, made, self._now().date())}
         try:
-            result, space = army_task.build_army(self.game, kept, fit=refit)
+            result, space = army_task.build_army(self.game, kept, fit=refit, **notes,
+                                                 **({} if strategy is None else {"keep_rest": True}))
         except EXTRA_HARD:
             raise
         except Exception:  # (said by _extra, which puts the village back on screen)
@@ -1549,7 +886,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
     def _read_my_army(self) -> None:
         """Read my army from the game (Army tab): My Army's units and space
         kept in the account's army file, where the window takes them from."""
-        links = diag.links(("Army recipe", "attack.recipe"))  # (the Army card sits under it)
+        links = _army_links()
         village = self._village_path(self._account)
         if village is None:
             log.warning("Army: there's no file to keep the army read in", extra=links)
@@ -1582,13 +919,18 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         name = " ".join(self.config.attack.recipe.split())
         if not name or name == self._recipe_done:
             return
-        done = recipes.use_recipe(self.game, name)
+        village = self._village_path(self._account) if army.ENABLED else None
+        # (the player's own army is kept, to pick again on the Army tab. "changed" isn't told: what a recipe
+        # made isn't read, and it's never taken for the player's own while it's not known)
+        done = recipes.use_recipe(self.game, name, **({} if village is None else {
+            "using": lambda old: armydata.about_to_change(_army_file(village), old, self._now().date())}))
         if done is None:
             self._recipe_tries += 1
             if self._recipe_tries < RECIPE_TRIES:
                 return  # (tried again at the next visit home)
             log.warning("Army: the saved recipes couldn't be looked at %d times: \"%s\" isn't tried again until "
-                        "Army recipe changes", RECIPE_TRIES, name, extra=diag.links(("Army recipe", "attack.recipe")))
+                        "%s changes", RECIPE_TRIES, name, "the army picked" if army.ENABLED else "Army recipe",
+                        extra=_army_links())
         self._recipe_done, self._recipe_tries = name, 0
 
     def _settle_attack(self, after: Loot | None) -> None:
@@ -1596,16 +938,23 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         record, self._pending = self._pending, None
         if record is None:
             return
-        if after is not None and record.account != self.config.profiles.active:
+        mobile = getattr(self.game, "mobile", None)
+        if after is not None and (record.account != self.config.profiles.active or
+                                  mobile and record.detail.get("player") != mobile.current_player()):
             # Its "after" wasn't read before the game switched account: this
             # one's storages less the other's "before" would be millions
             # "gained" (less than nothing; Discord, 6 Dec). Kept, gain unknown.
             log.info("The last attack's gain is unknown: the account changed before it was read")
             after = None
-        record.after = after
         record.interrupted = self._attack_touch != getattr(self.game.device, "player_touch", None)
         if record.interrupted:
             log.info("Player input during the attack: excluding its balance changes from the phone's loot")
+        record.after = after
+        if record.gained and not history.believable(record.target, record.gained, self.config.storage.of("home")):
+            g = record.gained
+            log.warning("The last attack's gain is unknown: a storage was misread (gold %s, elixir %s, dark %s can't "
+                        "be right)", f"{g.gold:+,}", f"{g.elixir:+,}", f"{g.dark:+,}")
+            record.after = None
         if record.gained:
             self.gained = history.add(self.gained, record.gained)
             g = record.gained
@@ -1615,117 +964,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                 history.append(instances.resolve(self.config, self.config.bot.history), record)
             except OSError as exc:
                 log.warning("Could not write %s: %s", self.config.bot.history, exc)
+        if mobile:
+            mobile.sync()
+            mobile.settled(record)
         if self._on_attack:
             self._on_attack(record)
-
-    def maintain_village(self) -> None:
-        """A visit home: popups closed, the last attack's gain settled, then
-        the village's jobs, each failing on its own without stopping the rest."""
-        cfg = self.config
-        self.game.ledger.begin("home", "village")
-        self.status("Looking after the village")
-        village.leave_battle(self.game)
-        village.clear_popups(self.game)
-        # A pinch finger on a building left selected would move it (one
-        # being upgraded shows no Upgrade button to tell).
-        if self._left_selected:
-            village.deselect(self.game)
-        else:
-            self.game.deselect()
-        self._left_selected = False
-        # The village comes back from battles zoomed in a little: zoomed out
-        # (and centred) only before a job that taps the map (see _centred).
-        # A round without one leaves it be: the battle zooms out by itself.
-        self._zoom_due = True
-        self._centre_due = True  # (looked at by the first job that taps the map: see _centred)
-        if self._home_fresh:
-            self._centred()  # the village as the game just loaded it: kept as the centred one
-        if self._pending:
-            # Before collecting or training, which would blur the gain.
-            after = self.read_resources()
-            if after is None:
-                log.info("Post-battle resources covered: checking for another reward before reading again")
-                village.clear_popups(self.game)
-                after = self._settled_resources()
-            self._settle_attack(after)
-        self.read_storage_max()
-        self.know_village()
-        self.checkpoint()
-        # "Village jobs in a new order": none of these needs another first.
-        for job in human.order(self.game.rng, [self._collect, self._loot_cart, self._gravestones],
-                               self.game.uses("chore_order")):
-            self._extra(job)
-        self._extra(self._treasury)  # (after the others: their order stays as it was)
-        self._extra(self._craft_orders)
-        self._extra(self._army)
-        self._extra(self._snacks)
-        self.checkpoint()
-        for job in human.order(self.game.rng, [self._clan_visit, self._capital, self._clan_games],
-                               self.game.uses("chore_order")):
-            # (The clan visit's steps are extras of their own: one failing,
-            # the game crashing even, doesn't pause the others.)
-            job() if job == self._clan_visit else self._extra(job)
-        self._extra(self._browse)
-        self._builders_left = None  # never farm extra on the strength of a previous visit
-        self._extra(self._upgrades)
-        if cfg.bot.treasury_near_full and self._upgrade_report and self._upgrade_report[1]:
-            # A payment can free enough space for the next bonus. Leave
-            # the selected building before looking for the castle again.
-            self._no_battle()
-            self._centre_due = True
-            self._treasury_after = None
-            self._extra(self._treasury)
-        if cfg.bot.remove_obstacles is True and self._obstacles_due("home"):
-            self._extra(self._remove_home_obstacles)
-
-    def _obstacles_ran(self) -> dict[str, datetime]:
-        """When this account's obstacles were last removed, by village."""
-        cache = self.__dict__.setdefault("_obstacles_at", {})
-        account = getattr(self, "_account", None)
-        if account not in cache:
-            ran: dict[str, datetime] = {}
-            path = self._obstacles_path()
-            if path is not None and path.exists():
-                try:
-                    ran = {k: datetime.fromisoformat(v) for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
-                except (OSError, ValueError, TypeError, AttributeError) as exc:
-                    log.debug("Couldn't read %s: %s", path, exc)
-            cache[account] = ran
-        return cache[account]
-
-    def _raids_path(self) -> Path | None:
-        """This account's raid results: ``x.village.json`` -> ``x.raids.json``."""
-        village_path = getattr(self, "_village_path", None)
-        village = village_path(getattr(self, "_account", None)) if village_path else None
-        if not village:
-            return None
-        p = Path(village)
-        return p.with_name(p.name[:-len("village.json")] + "raids.json" if p.name.endswith("village.json")
-                           else p.stem + ".raids.json")
-
-    def _obstacles_path(self) -> Path | None:
-        village_path = getattr(self, "_village_path", None)
-        village = village_path(getattr(self, "_account", None)) if village_path else None
-        return _obstacles_file(village) if village else None
-
-    def _obstacles_due(self, where: str) -> bool:
-        """Whether ``where``'s ("home", "builder") obstacles are due: once a day."""
-        last = self._obstacles_ran().get(where)
-        try:
-            return last is None or self._now() - last >= OBSTACLES_EVERY
-        except TypeError:  # (a time saved with or without its zone, the other way now)
-            return True
-
-    def _obstacles_done(self, where: str) -> None:
-        ran = self._obstacles_ran()
-        ran[where] = self._now()
-        path = self._obstacles_path()
-        if path is None:
-            return
-        try:
-            path.write_text(json.dumps({k: v.isoformat() for k, v in ran.items()}), encoding="utf-8")
-        except OSError as exc:
-            log.debug("Couldn't save %s: %s", path, exc)
 
     def _remove_home_obstacles(self) -> None:
         cfg = self.config
@@ -1824,7 +1067,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                     self._diagnostics())
         diag.traceback_to_file(log, exc, what)
         self._save_error_screen()
-        if self._extra_fails[name] >= EXTRA_TRIES:
+        if self._extra_fails[name] >= EXTRA_TRIES and name not in NEVER_LEFT:
             self._extra_fails[name] = 0
             self._extra_paused[name] = self._now() + EXTRA_PAUSE
             hours = EXTRA_PAUSE.total_seconds() / 3600
@@ -1851,94 +1094,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         else:
             self._extra_fails[name] = 0
 
-    def know_village(self) -> None:
-        """What this account has unlocked: the game's village export, read
-        once a day (kept beside the profile). Only in the home village."""
-        if not self.config.bot.read_village:
-            return
-        account = self._account
-        path = self._village_path(account)
-        now = self._now()
-        if self.village is None and path is not None:
-            self.village = townhall.load(path)
-            if self.village is not None:
-                self._village_read_at.setdefault(account, now)  # (kept: as good as read now)
-        today = now.date().isoformat()
-        if self._village_stale(account, now):
-            day, tries = self._village_tries.get(account, ("", 0))
-            tries = tries if day == today else 0
-            if tries < VILLAGE_TRIES and screens.identify(self.game) is screens.Screen.HOME:
-                self._village_tries[account] = (today, tries + 1)
-                self.status("Reading the village data (Settings → Data Export)")
-                text = export.copy_village(self.game)
-                fresh = townhall.parse(text)
-                if fresh is not None:
-                    fresh.read_on = today
-                    self._reread_due.discard(account)
-                    self._village_tries.pop(account, None)
-                    self._village_read_at[account] = now
-                    if path is not None:
-                        try:
-                            townhall.save(path, text, today)
-                        except OSError as exc:
-                            log.info("Couldn't keep the village data: %s", exc)
-                    if self.village is None or self.village.town_hall != fresh.town_hall:
-                        log.info("Village: Town Hall %d", fresh.town_hall)
-                    self._upgrade_started(self.village, fresh)
-                    self.village = fresh
-        if self.village is not None:
-            self._fit_search_minimums()
-            if self._on_village:
-                self._on_village(account, self.village)
-
-    def _upgrade_survey(self) -> upgradable.Survey | None:
-        """Where what's left to upgrade is kept (beside the village data):
-        the lists are read through for it once a day, and the window told."""
-        if self.village is None:
-            return None  # (kept for the Town Hall level it was read at: not known)
-        account = self._account
-        path = upgradable.path_for(self._village_path(account))
-        on_saved = (lambda: self._on_village(account, self.village)) if self._on_village else None
-        return upgradable.Survey(path, self.village, self._now().date().isoformat(), on_saved)
-
-    def _village_stale(self, account: str | None, now: datetime) -> bool:
-        """Read the village data again: not read today, or, while the
-        village is young (research, heroes... still locked), not read in
-        YOUNG_REREAD this session; a Town Hall level or a Laboratory that
-        finished since unlocks them the same day."""
-        if self.village is None or self.village.read_on != now.date().isoformat() or account in self._reread_due:
-            return True
-        if not YOUNG_LOCKS & set(self.locked()):
-            return False
-        last = self._village_read_at.get(account)
-        return last is None or now - last >= YOUNG_REREAD
-
-    def _village_changed(self) -> None:
-        """A new building went up (a Laboratory, say, unlocking research):
-        the village data is read again next round, not tomorrow."""
-        self.game.built_new = 0
-        # Only while a building could still unlock something (each reading takes a trip to Settings).
-        if self.village is not None and YOUNG_LOCKS & set(self.locked()):
-            log.info("Upgrades: a new building went up; the village data is read again next round")
-            self.village.read_on = ""
-            self._village_tries.pop(self._account, None)
-            self._village_read_at.pop(self._account, None)
-
-    def _fit_search_minimums(self) -> None:
-        """Search minimums never set by hand: from the Town Hall if it's
-        known, else from the storages (``config.search_minimums_for``)."""
-        s = self.config.search
-        town_hall = self.village.town_hall if self.village is not None else None
-        fitted = search_minimums_for(self._storage_sizes("home"),
-                                     {k: getattr(s, f"min_{k}") for k in ("gold", "elixir", "dark")}, town_hall,
-                                     s.minimums_by_hand)
-        for kind, least in fitted.items():
-            setattr(s, f"min_{kind}", least)
-        if fitted:
-            log.info("Search minimums set for %s: %s",
-                     f"Town Hall {town_hall}" if town_hall else "your storages",
-                     ", ".join(f"{v:,} {k}" for k, v in fitted.items()))
-
     def locked(self) -> dict[str, str]:
         """What this account can't do yet (``townhall.locked``)."""
         return townhall.locked(self.village)
@@ -1950,597 +1105,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             self._said_locked.add(feature + what)
             log.info("Skipping %s: %s", what, why)
         return bool(why)
-
-    def _collect_gap(self) -> float:
-        """Seconds to the next collecting by time (bot.collect_minutes_*)."""
-        bot = self.config.bot
-        return self.game.rng.randint(max(1, bot.collect_minutes_min), max(1, bot.collect_minutes_max)) * 60.0
-
-    def _collect(self) -> None:
-        cfg = self.config
-        if cfg.bot.collect_resources:
-            now = self.game.clock()
-            first = self._since_home_collect is None
-            if first and not cfg.bot.collect_on_start:
-                first, self._since_home_collect = False, 0  # (rounds counted from here)
-            timed = bool(cfg.bot.collect_minutes_max)
-            if not timed:
-                self._collect_at = None
-            elif self._collect_at is None:
-                self._collect_at = now + self._collect_gap()
-            # The first round of a session (bot.collect_on_start), the first after a
-            # break (collect_after_break), every N rounds, and every N to M minutes.
-            due = self._collect_due or cfg.bot.collect_every
-            back, self._collect_back = self._collect_back, False
-            by_time = self._collect_at is not None and now >= self._collect_at
-            if first or back or by_time or self._since_home_collect + 1 >= due:
-                if by_time:
-                    log.info("Collectors: their timer is up")
-                elif back:
-                    log.info("Collectors: back from a break")
-                kinds = tuple(k for k in ("gold", "elixir", "dark", "ice") if getattr(cfg.bot, f"collect_{k}")
-                              and not (k == "dark" and self._not_yet("dark", "collecting dark elixir drills")))
-                full = self.full_storages() if self._storage_sizes("home") else set()
-                if full & set(kinds):
-                    # A full storage takes nothing more: its collectors keep theirs.
-                    log.info("Collectors: leaving the %s ones (storage full)", " and ".join(sorted(full & set(kinds))))
-                    kinds = tuple(k for k in kinds if k not in full)
-                if kinds:
-                    self._centred()
-                    village.collect_resources(self.game, kinds)
-                self._since_home_collect = 0
-                self._collect_at = now + self._collect_gap() if timed else None
-                # ("Village jobs in a new order": not every N rounds on the dot.)
-                self._collect_due = (human.collect_gap(self.game.rng, cfg.bot.collect_every)
-                                     if self.game.uses("chore_order") and cfg.bot.collect_every > 1 else None)
-            else:
-                self._since_home_collect += 1
-                minutes = (f" or {-(-(self._collect_at - now) // 60):.0f} min" if self._collect_at is not None
-                           else "")
-                log.info("Collectors: next in %d round(s)%s", due - self._since_home_collect, minutes)
-
-    def _all_full(self) -> bool:
-        """Whether every home storage is full (their sizes known): what a
-        loot cart or collector holds would have nowhere to go."""
-        sizes = self._storage_sizes("home")
-        return {"gold", "elixir"} <= set(sizes) and set(sizes) <= self.full_storages()
-
-    def _snacks(self) -> None:
-        """Use the snacks waiting in the box. When it holds none to use (only
-        grey "Full!" ones), it isn't opened again until its number changes
-        or SNACKS_LOOK has passed."""
-        if not self.config.bot.use_snacks:
-            return
-        game = self.game
-        game.refresh()
-        box = snacks._box(game)
-        number = snacks.badge(game, box) if box is not None else None
-        if number is None:
-            return
-        now = self._now()
-        last = getattr(self, "_snack_badge", None)
-        if last is not None and snacks.same_badge(last[0], number) and now < last[1]:
-            return
-        used = snacks.use_snacks(game)
-        if used == 0:
-            log.info("Snacks: none to use now (looked again when the box's number changes)")
-            game.refresh()
-            box = snacks._box(game)
-            self._snack_badge = (snacks.badge(game, box) if box is not None else None, now + SNACKS_LOOK)
-        else:
-            self._snack_badge = None
-
-    def _craft_orders(self) -> None:
-        """The Craft Event's free orders, crafted once a material is full
-        (looked at every craft.LOOK_EVERY): the station in the village is
-        the event, whatever the date."""
-        if not self.config.bot.craft_event or not craft.available(self.game):
-            return
-        now = self._now()
-        if self._craft_after and now < self._craft_after:
-            return
-        self._craft_after = now + craft.LOOK_EVERY
-        self._centred()
-        craft.craft_orders(self.game)
-
-    def _loot_cart(self) -> None:
-        if self.config.bot.collect_loot_cart:
-            if self._all_full():
-                # It keeps what's in it until it's collected.
-                log.info("Loot cart: left for later (the storages are full)")
-                return
-            if self._shows(T.LOOT_CART):
-                self._centred()
-                village.collect_loot_cart(self.game)
-
-    def _treasury(self) -> None:
-        near_full = self.config.bot.treasury_near_full
-        if not (self.config.bot.collect_treasury or near_full):
-            return
-        now = self._now()
-        if self._treasury_after and now < self._treasury_after:
-            return
-        library = self.game.vision.library
-        if not (library.has(T.CASTLE_LABEL) or library.has(T.CASTLE_BADGE) or library.has(T.TREASURY_BUBBLE)):
-            log.info("Treasury: no picture of the Clan Castle's label or badge (Advanced → Pictures); not collecting",
-                     extra=diag.links(("Advanced → Pictures", diag.page("Advanced", "pictures"))))
-            self._treasury_after = now + timedelta(days=1)
-            return
-        if near_full:
-            balance = self.read_resources()
-            room = {k for k, size in self._storage_sizes().items() if balance and getattr(balance, k) < size}
-            if not room:
-                log.info("Treasury: no confirmed room in Home storages")
-                return
-        elif self._all_full():
-            # It keeps what's in it, protected, until it's collected. (With
-            # some room, Collect takes what fits and the rest stays in it.)
-            log.info("Treasury: left for later (the storages are full)")
-            self._treasury_after = now + TREASURY_FULL_RETRY
-            return
-        self._centred()
-        done = village.collect_treasury(self.game, near_full=room) if near_full else village.collect_treasury(self.game)
-        self._treasury_after = now + (TREASURY_EVERY if done else TREASURY_FULL_RETRY)
-
-    def _gravestones(self) -> None:
-        if self.config.bot.clear_gravestones and self._shows(T.GRAVESTONE):
-            self._centred()
-            village.clear_gravestones(self.game)
-
-    def _upgrades(self) -> None:
-        cfg = self.config
-        self.game.ledger.begin("home", "upgrades")
-        # Upgrades last, just before the battle: they leave the camera zoomed
-        # in on what they upgraded, and a battle zooms out and centres its
-        # view by itself, so nothing needs putting back.
-        handed: dict = {}  # Buildings & Heroes, left open by the upgrades for the walls
-        # The kinds of upgrade before the walls' place in "What to upgrade
-        # first", and after it (none: the walls last, as by default). Those
-        # before get a full storage first and the walls what's left (one
-        # builder is kept for them); those after get what the walls leave.
-        before, after = upgrade.around_walls(cfg.upgrade.order, upgrade.home_kinds(cfg.upgrade), cfg.walls.enabled)
-        full: set[str] = set()
-        if cfg.upgrade.enabled:
-            full = self.full_storages()
-            if full and self._recheck_storages("home"):
-                full = self.full_storages()  # bigger now (a storage built or upgraded): maybe not full
-            full |= self._upgrade_amounts_reached()  # (or holding the amount set to start at)
-            if cfg.upgrade.wake_up or cfg.upgrade.pause_when_idle or hud.on_phone(self.game):
-                full = {"gold", "elixir", "dark"}  # tried with the loot held: what it covers starts
-            if not full:
-                self._why_no_upgrades()
-                if cfg.upgrade.equipment:  # (ore: not from the storages, so looked at with none full too)
-                    self.status("Upgrading equipment")
-                    self._count_started(upgrade.upgrade(self.game, cfg, self.read_resources, set(),
-                                                        locked=self.locked(), kinds=["equipment"]))
-            if full and self._upgrade_quiet and not (cfg.upgrade.wake_up or hud.on_phone(self.game)):
-                self._upgrade_quiet -= 1
-                log.info("Upgrades: nothing to start last time; looking again in %d round(s)", self._upgrade_quiet + 1)
-                self._upgrade_idle = bool(cfg.upgrade.buildings)  # (as last time, for the Town Hall's rest)
-                full = set()
-            if full and (before or not after):
-                self._home_upgrades(full, before, walls_after=cfg.walls.enabled, handed=handed)
-        runs_after = bool(cfg.upgrade.enabled and full and after)  # (upgrades after the walls, this round)
-        if cfg.walls.enabled:
-            self.status("Upgrading walls")
-            # (With the list still open, the numbers beside it aren't read: the upgrades say what's left.)
-            walls_full = (self.full_storages(loot=handed.get("loot"))
-                          if cfg.walls.only_when_full or self._saving_for_builder() else None)
-            # Walls leave the gold searching needs: spent below it, there'd be no more battles to earn it back.
-            search_gold = 0.0 if cfg.search.maintain_only else cfg.search.min_own_gold_share
-            keep = cfg.storage.keep("home", {"gold": max(cfg.walls.keep_gold, search_gold),
-                                             "elixir": cfg.walls.keep_elixir})
-            walls = cfg.walls
-            if walls.use != "gold" and self._not_yet("wall_elixir", "elixir on walls"):
-                walls = dataclasses.replace(walls, use="gold")
-            self._round_walls = village.upgrade_walls(self.game, walls, self.read_resources, keep, walls_full,
-                                                      self._walls_known, last=not runs_after, handed=handed)
-            self.session["walls"] += self._round_walls
-            # Even with none paid for, walls tapped are left selected and zoomed in on (unless put back for the rest).
-            self._left_selected = self._left_zoomed_in = not runs_after
-        if runs_after:
-            self.status("Upgrading")
-            self._home_upgrades(full, after, walls_after=False, handed=None, first=not before)
-
-    def _saving_for_builder(self) -> bool:
-        """walls.save_minutes: a builder's job ends that soon, and building
-        upgrades would start the next: walls take only from full storages."""
-        from farmbot import advice
-
-        cfg = self.config
-        minutes = cfg.walls.save_minutes
-        if not (minutes and cfg.upgrade.enabled and cfg.upgrade.buildings):
-            return False
-        left = advice.builder_free_in(self.village, self._now().timestamp())
-        if left is None or left > minutes * 60:
-            return False
-        log.info("A builder is free in %d min: walls take only from full storages until then", max(1, left // 60))
-        return True
-
-    def _home_upgrades(self, full: set[str], kinds: list[str], walls_after: bool, handed: dict | None,
-                       first: bool = True) -> None:
-        """The home village's upgrades of ``kinds`` (see :meth:`_upgrades`),
-        the list left open for the walls when they come next (``handed``).
-        ``first``: the round's first look at the list, so it's surveyed."""
-        cfg = replace(self.config, upgrade=self._planned_upgrade())
-        self.status("Upgrading")
-        report: dict = {}
-        started = upgrade.upgrade(self.game, cfg, self.read_resources, full, last=not walls_after,
-                                  hand_over=handed if walls_after else None, locked=self.locked(),
-                                  total=self.village.builders if self.village else 0, report=report,
-                                  survey=self._upgrade_survey() if first and not hud.on_phone(self.game) else None, kinds=kinds,
-                                  walls_after=walls_after)
-        self._count_started(started)
-        if "building" in kinds:
-            self._builders_left = report.get("builders_left")
-        if first or self._upgrade_report is None:
-            self._upgrade_report = (report, started)
-        else:  # the round's second run (after the walls): its findings over the first's
-            was, before = self._upgrade_report
-            self._upgrade_report = ({**was, **{k: v for k, v in report.items() if v is not None}},
-                                    before + started)
-        if "building" in kinds or first:
-            # (what the round's buildings did: whether more loot has anywhere to go)
-            self._upgrade_idle = bool(report.get("idle")) and cfg.upgrade.buildings
-        # Nothing to start, the list looked through: no look for the next rounds.
-        round_started = self._upgrade_report[1]  # (both of the round's runs, before and after the walls)
-        self._upgrade_quiet = UPGRADE_QUIET_ROUNDS if report.get("idle") and not round_started else 0
-        if report.get("town_hall"):
-            self._read_village_again()  # for when it'll be done
-        if started:
-            self._left_selected = self._left_zoomed_in = not walls_after
-        if self.game.built_new:
-            self._village_changed()
-
-    def _read_village_again(self) -> None:
-        """The village data is read again next round, not tomorrow."""
-        if self.village is not None:
-            self.village.read_on = ""
-        self._reread_due.add(self._account)  # (kept per account: a switch reloads the village from the disk)
-        self._village_tries.pop(self._account, None)
-
-    def _town_hall_done_at(self, now: datetime) -> datetime | None:
-        """When the Town Hall's upgrade under way ends, by the village data; None if none is."""
-        until = self.village.town_hall_until if self.village is not None else 0
-        if not until:
-            return None
-        done = datetime.fromtimestamp(until, now.tzinfo)
-        return done if done > now else None
-
-    def _rest_for_town_hall(self, loot: Loot | None) -> bool:
-        """The Town Hall is being upgraded, gold and elixir are full, and
-        for TOWN_HALL_ROUNDS rounds the upgrades found nothing to start
-        (a builder free, the list looked through) and no wall went up:
-        more loot has nowhere to go. The game is closed until the Town
-        Hall is done, or TOWN_HALL_LOOK if that's sooner (then the round
-        after looks again: a potion or a book ends the upgrade early, a
-        laboratory that finished takes elixir). True if it rested."""
-        cfg = self.config
-        idle, walls = self._upgrade_idle, self._round_walls
-        self._upgrade_idle, self._round_walls = False, 0
-        alone = cfg.bot.mode != "auto" or "builder_base" in self.locked() or self._no_boat
-        if not (cfg.upgrade.enabled and cfg.upgrade.wait_for_town_hall and alone and idle and not walls
-                and {"gold", "elixir"} <= self.full_storages(loot=loot)):
-            if self._town_hall_rested:
-                log.info("Town Hall: there's something to spend loot on again: farming again")
-                self.notifier.send("Farming again", "The Town Hall is done (or loot has somewhere to go again), "
-                                   "so the farm carries on.", "on_stopped", "good")
-            self._idle_rounds, self._town_hall_rested = 0, False
-            return False
-        self._idle_rounds += 1
-        now = self._now()
-        done = self._town_hall_done_at(now)
-        if done is None:
-            # Not known to be upgrading: the data may be from before it began (or it has ended since).
-            # Asked for at most every TOWN_HALL_LOOK (each reading is a trip to Settings, and may fail).
-            last = max(filter(None, (self._village_read_at.get(self._account), self._town_hall_asked)),
-                       default=None)
-            if self.village is not None and (last is None or now - last >= TOWN_HALL_LOOK):
-                self._town_hall_asked = now
-                self._read_village_again()
-            return False
-        if self._idle_rounds < TOWN_HALL_ROUNDS:
-            return False
-        back = min(done + timedelta(minutes=1), now + TOWN_HALL_LOOK)
-        if not self._town_hall_rested:
-            log.info("Town Hall: it's being upgraded until %s, gold and elixir are full and there's nothing left "
-                     "to upgrade: resting until then (looking in every %g hours)", f"{done:%a %H:%M}",
-                     TOWN_HALL_LOOK.total_seconds() / 3600)
-            self.notifier.send("Resting while the Town Hall upgrades", "Gold and elixir are full and nothing is "
-                               f"left to upgrade, so the farm rests until the Town Hall is done ({done:%a %H:%M}).",
-                               "on_stopped", "info")
-        self._town_hall_rested = True
-        self.status(f"Town Hall upgrading (done {done:%a %H:%M}), nothing left to upgrade: "
-                    f"looking again at {back:%H:%M}")
-        try:
-            self.game.device.stop_app(cfg.device.package)
-        except DeviceError as stop:
-            log.info("Couldn't close the game: %s", stop)
-        self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
-        self._wait_offline((back - now).total_seconds())
-        self.checkpoint()
-        self._read_village_again()  # is it done? (and the new Town Hall's level)
-        return True
-
-    def _wake_note(self, why: str) -> None:
-        if why != self._wake_said:
-            self._wake_said = why
-            log.info("Close between upgrades: %s", why)
-
-    def _planned_upgrade(self):
-        """The upgrade settings with the plan for the village's Town Hall
-        level in place of the picks (``farmbot/thplans.py``); as set without
-        one. Said in the log when the plan in use changes."""
-        from farmbot import thplans
-
-        u = self.config.upgrade
-        th = self.village.town_hall if self.village is not None else None
-        plan = thplans.plan_for(u.plans, th)
-        if plan is None:
-            self._plan_said = (th, None)
-            return u
-        said = (th, thplans.describe(plan))
-        if self._plan_said != said:
-            log.info("Upgrades: Town Hall %d's plan: %s", th, said[1])
-        self._plan_said = said
-        return replace(u, only=list(plan["only"]), research_only=list(plan["research_only"]))
-
-    def _slots_left(self, wanted: dict[str, bool]) -> dict[str, bool]:
-        """For each slot ("builders", "lab"): True if nothing is left to start
-        with it (by the lists read through, and the village data)."""
-        from farmbot import gamedata
-
-        u = self._planned_upgrade()
-        path = upgradable.path_for(self._village_path(self._account))
-        now = self._now().timestamp()
-        builders: tuple[str, ...] | None = None  # (anything in the list, walls aside)
-        if u.only:  # the buildings picked, and what builders go to besides
-            builders = (*u.only, *(("Town Hall",) if u.town_hall else ()),
-                        *(gamedata.HEROES.values() if u.heroes and "heroes" not in self.locked() else ()))
-        out = {}
-        for slot, which, picks in (("builders", "buildings", builders),
-                                   ("lab", "research", tuple(u.research_only) or None)):
-            left = upgradable.left_to_start(path, self.village, which, picks, now) if wanted[slot] else set()
-            if left is not None and picks is None:
-                left.discard("Wall")  # (walls have settings of their own)
-            out[slot] = left is not None and not left
-        return out
-
-    def _village_recent(self) -> bool:
-        """The village data is from the last WAKE_REREAD (its own time)."""
-        stamp = self.village.timestamp if self.village is not None else 0
-        return bool(stamp) and self._now() - datetime.fromtimestamp(stamp) < WAKE_REREAD
-
-    def _fresh_village(self, now: bool = False) -> bool:
-        """Read the village data again (when what's under way ends): at most
-        every WAKE_REREAD, or ``now``. True if read."""
-        when = self._now()
-        if not now and self._wake_read_at is not None and when - self._wake_read_at < WAKE_REREAD:
-            return False
-        self._wake_read_at = when
-        if self._left_selected:
-            village.deselect(self.game)
-            self._left_selected = False
-        village.clear_popups(self.game)
-        before = self.village
-        self._read_village_again()
-        self.know_village()
-        return self.village is not None and self.village is not before
-
-    def _wake_on(self) -> bool:
-        """Upgrades → "Close COCFARM between upgrades" or "Pause when there's
-        nothing left to upgrade" is on, with upgrades on in either village."""
-        u = self.config.upgrade
-        return bool((u.wake_up or u.pause_when_idle) and (u.enabled or self.config.builder.upgrade))
-
-    def _home_slots_wanted(self) -> dict[str, bool]:
-        """The home village's slots its upgrades use ("builders", "lab");
-        none in mode "builder" (while the builder base can be farmed)."""
-        u, locked = self.config.upgrade, self.locked()
-        on = u.enabled and (self.config.bot.mode != "builder" or "builder_base" in locked)
-        return {"builders": bool(on and (u.buildings or (u.heroes and "heroes" not in locked))),
-                "lab": bool(on and u.lab and "research" not in locked)}
-
-    def _bb_slots_wanted(self) -> dict[str, bool]:
-        """The builder base's slots its upgrades use ("bb_builders",
-        "bb_lab"): only while the builder base is farmed (mode "auto" or
-        "builder", unlocked, its boat found)."""
-        b, mode, locked = self.config.builder, self.config.bot.mode, self.locked()
-        on = (b.upgrade and mode != "home" and "builder_base" not in locked
-              and not (mode == "auto" and (self._no_boat or self._extra_off("builder"))))
-        return {"bb_builders": bool(on and (b.upgrade_buildings or (b.upgrade_heroes
-                                                                    and "builder_heroes" not in locked))),
-                "bb_lab": bool(on and b.upgrade_lab)}
-
-    def _bb_ended_since(self) -> set[str]:
-        """The builder base's slots with an upgrade done since it last looked there."""
-        if self._bb_report is None or self.village is None:
-            return set()
-        at, now = self._bb_report[1], self._now().timestamp()
-        return {"bb_" + slot for slot, times in self.village.builder_finishing.items()
-                if any(at < t <= now for t in times)}
-
-    def _bb_free(self) -> dict[str, int | None]:
-        """What the builder base's last upgrades found free; None (not
-        known): not looked at yet, or one of its upgrades ended since."""
-        if self._bb_report is None:
-            return {"bb_builders": None, "bb_lab": None}
-        report = self._bb_report[0]
-        free = {"bb_builders": report.get("builders_left"), "bb_lab": report.get("lab_free")}
-        for slot in self._bb_ended_since():
-            free[slot] = None
-        return free
-
-    def _bb_spent(self) -> dict[str, bool]:
-        """The builder base's slots free with nothing to start there (its
-        storages full and nothing started), unless one ended since."""
-        spent = dict(self._bb_report[0].get("spent") or {}) if self._bb_report is not None else {}
-        for slot in self._bb_ended_since():
-            spent.pop(slot, None)
-        return spent
-
-    def _bb_go_home(self) -> bool:
-        """After the builder base's upgrades, with "Close COCFARM between
-        upgrades": a builder or the Star Laboratory free there farms on
-        here for the loot; all busy, it sails home (once after each start
-        there) to read the village data and decide there. True: home."""
-        needs = wakeup.needing(self._bb_slots_wanted(), self._bb_free(), self._bb_spent())
-        if needs:
-            self._wake_note("a builder or the Star Laboratory is free in the builder base: farming there for "
-                            "the loot to start the next upgrade")
-            known = self._bb_report is not None and any(self._bb_report[0].get(k) is not None
-                                                        for k in ("builders_left", "lab_free"))
-            self._wake_visit = "builder" if known and self.config.bot.mode == "auto" else None
-            return False
-        if self._bb_sent_home:
-            return False  # (decided at home since: farming on here)
-        self._bb_sent_home = True
-        self._wake_visit = "home"
-        log.info("Close between upgrades: every builder base builder busy: sailing home to read when they're done")
-        return True
-
-    def _leave_for_upgrades(self) -> bool:
-        """Upgrades → "Close COCFARM between upgrades": after the round's
-        upgrades, with every builder (and laboratory) the upgrades may use
-        in both villages busy, or with nothing left to start, close the
-        game; Windows opens COCFARM again when the first upgrade under way
-        is done (``farmbot/wakeup.py``). Sooner than wakeup.SOON, or with
-        the task not set, it's waited out here. A slot free with something
-        left for it: farm on for the loot, in its village. Decided in the
-        home village, where the village data is read. True if this round
-        ends here (closed; or off to the builder base, to farm or look)."""
-        found, self._upgrade_report = self._upgrade_report, None
-        visiting = self._wake_visit == "home"
-        if not self._wake_on() or (found is None and not visiting):
-            return False
-        self._wake_visit = None
-        if not self.config.bot.read_village:
-            self._wake_note("it needs the village data (Read the village data, under Advanced) for when "
-                            "upgrades are done: farming on")
-            return self.playing() != "home"
-        report, started = found if found is not None else ({}, 0)
-        wanted = {**self._home_slots_wanted(), **self._bb_slots_wanted()}
-
-        def decide() -> tuple[str, float | None, list[str]]:
-            free = {"builders": report.get("builders_left"), "lab": report.get("lab_free"), **self._bb_free()}
-            spent = {**self._slots_left(wanted), **self._bb_spent()}
-            what_, at_ = wakeup.decide(wanted, free, spent, wakeup.ends(self.village, self._now().timestamp()))
-            return what_, at_, wakeup.needing(wanted, free, spent)
-
-        if (started or self._bb_started) and self._fresh_village(now=True):  # (what was just started: busy now)
-            self._bb_started = False
-        what, at, needs = decide()
-        if what != "farm" and not self._village_recent() and self._fresh_village():
-            what, at, needs = decide()  # the time it closes until: from new data
-        if what == "farm":
-            if {"builders", "lab"} & set(needs):
-                self._wake_note("a builder or the laboratory is free: farming for the loot to start the next "
-                                "upgrade")
-                self._wake_visit = "home" if self.config.bot.mode == "auto" else None
-                return False
-            self._wake_note("a builder or the Star Laboratory may be free in the builder base: going there")
-            self._wake_visit = "builder"
-            return self.playing() != "home"
-        if not self._village_recent() or self._bb_started:
-            self._wake_note("couldn't read the village data for when the upgrades are done: farming on")
-            return self.playing() != "home"
-        ends = wakeup.ends(self.village, self._now().timestamp())
-        unknown = [s for s in ("bb_builders", "bb_lab") if wanted[s] and not ends[s] and not self._bb_spent().get(s)]
-        if what == "stop" and unknown:
-            self._wake_note("the builder base's upgrades are under way, but the village data doesn't say when "
-                            "they're done: farming on")
-            return self.playing() != "home"
-        if what == "stop":
-            self._wake_note("nothing is being upgraded and nothing is left to start: farming on")
-            return self.playing() != "home"
-        return self._close_or_pause_until(at)
-
-    def _close_or_pause_until(self, at: float) -> bool:
-        """Every slot the upgrades may use is busy until ``at`` (seconds since 1970): close the
-        game, and COCFARM until Windows opens it again, or (sooner than wakeup.SOON, or that not
-        set) wait it out here. True: the round ends here."""
-        self._wake_said = None
-        if self._switch_while_busy(at):
-            return True  # (another account on this emulator farms meanwhile)
-        mine, at = at, self._first_free(at)
-        if at < mine:
-            log.info("Switch accounts: every account on this emulator is busy or full: the next is free at %s",
-                     f"{datetime.fromtimestamp(at) + wakeup.AFTER:%a %H:%M}")
-        return self._leave_until(at)
-
-    def _leave_until(self, at: float) -> bool:
-        """Close the game until ``at`` (seconds since 1970), and COCFARM till
-        Windows opens it again, or (sooner than wakeup.SOON, or that not set)
-        wait it out here. True: the round ends here."""
-        now = self._now()
-        back = datetime.fromtimestamp(at) + wakeup.AFTER
-        try:
-            self.game.device.stop_app(self.config.device.package)
-        except DeviceError as stop:
-            log.info("Couldn't close the game: %s", stop)
-        self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
-        closes = self.config.upgrade.wake_up and self._schedule_wake is not None  # (else: paused, COCFARM open)
-        if back - now >= wakeup.SOON and closes and self._schedule_wake(back):
-            self.left_until = back
-            log.info("Close between upgrades: every builder and laboratory is busy: closing until %s",
-                     f"{back:%a %H:%M}")
-            self.notifier.send("Closed until the next upgrade", "Every builder (and laboratory) is busy, so "
-                               f"COCFARM closed. Windows opens it again at {back:%a %H:%M} for the next upgrade.",
-                               "on_stopped", "info")
-            self.status(f"Closed until {back:%a %H:%M}: Windows opens COCFARM for the next upgrade")
-            return True
-        if back - now >= wakeup.SOON and self.config.upgrade.wake_up:
-            log.info("Close between upgrades: Windows wasn't set to open COCFARM: waiting with it open")
-        log.info("Pause between upgrades: every builder and laboratory is busy (or has nothing left to start): "
-                 "not attacking until %s, when the next upgrade is done", f"{back:%a %H:%M}")
-        if not self.config.upgrade.wake_up:
-            self.notifier.send("Paused until the next upgrade", f"Every builder (and laboratory) is busy, so the "
-                               f"farm paused. It carries on at {back:%a %H:%M}, once the next upgrade is done.",
-                               "on_stopped", "info")
-        self.status(f"Every builder busy: paused until the next upgrade at {back:%a %H:%M}")
-        self._wait_offline(max((back - now).total_seconds(), 0))
-        self.checkpoint()
-        return True
-
-    def _upgrade_start_amounts(self) -> dict[str, int]:
-        """The amounts set for upgrades to start at (resource -> amount),
-        less dark elixir before the account has it."""
-        u = self.config.upgrade
-        starts = {"gold": u.start_gold, "elixir": u.start_elixir, "dark": u.start_dark}
-        return {k: v for k, v in starts.items() if v > 0 and not (k == "dark" and "dark" in self.locked())}
-
-    def _upgrade_amounts_reached(self) -> set[str]:
-        """The resources holding at least the amount set for upgrades to
-        start at (the storages' sizes needn't be known)."""
-        starts = self._upgrade_start_amounts()
-        if not starts:
-            return set()
-        loot = self.read_resources()
-        return set() if loot is None else {k for k, v in starts.items() if getattr(loot, k) >= v}
-
-    def _why_no_upgrades(self) -> None:
-        """Say why no upgrade starts this round (they wait for a full
-        storage, or the amount set): how full each is and the amounts set,
-        or that the sizes aren't known yet, and when walls are what keeps
-        them from filling."""
-        maxes = self._storage_sizes("home")
-        starts = self._upgrade_start_amounts()
-        if not maxes and not starts:
-            log.info("Upgrades: waiting to read how much the storages hold (from their \"Max\" box)")
-            return
-        loot = self.read_resources()
-        if loot is None:
-            return
-        shares = ", ".join(f"{k} {min(getattr(loot, k) / most, 1):.0%}" for k, most in maxes.items() if most)
-        amounts = ", ".join(f"{k} {getattr(loot, k):,} of {v:,}" for k, v in starts.items())
-        walls = self.config.walls
-        hint = ("; walls spend it down each round: turn on Walls → \"Only when storage is full\" to let it fill"
-                if walls.enabled and not walls.only_when_full else "")
-        if starts:
-            log.info("Upgrades: they start once a storage is full or holds the amount set (%s)%s",
-                     "; ".join(filter(None, (shares and f"full: {shares}", f"amounts: {amounts}"))), hint)
-        else:
-            log.info("Upgrades: they start once a storage is full (%s)%s", shares, hint)
 
     def playing(self) -> str:
         """The village being farmed: "home" or "builder" (mode "auto" starts
@@ -2571,16 +1135,24 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._mend_pinch()
         if self._check_account_first():
             return self.cycle()  # with that account's settings
+        if self._play_asked():
+            return False  # (the next round plays that account)
         if self.playing() == "builder" and self._games_look_due():
             self._extra(self._games_look)  # (it may start a challenge for the home village)
         if self.playing() == "builder":
+            if self._turn_over():  # (accounts are switched from the home village)
+                if not self._home_from_builder("to switch accounts"):
+                    self._start_turn()  # (tried again after another N)
+                elif self.check_account() or self._switch_after_attacks():
+                    return False  # (the next round farms that account)
+            self._war_from_builder()
             return self.builder_cycle()
         where = screens.settle(self.game)  # deal with chests, rewards, results, popups...
         if where in (screens.Screen.HOME, screens.Screen.BUILDER) and self.check_account():
             return self.cycle()  # with that account's settings (which may farm the other village)
         if self.reread_switch_list.is_set():
             self._forget_switch_list()
-        if where is screens.Screen.HOME and not self._switch_list_read and self._switching():
+        if where is screens.Screen.HOME and not self._switch_list_read and self._wants_list():
             self._read_switch_list()
         if where is screens.Screen.HOME and self._switch_back_when_free():
             return False  # (the next round farms that account)
@@ -2598,13 +1170,15 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             self._no_battle()
             return self.builder_cycle()
         self._mend_pinch()  # (the village's zoom-out after the last battle is where it shows)
+        self._extra(self.war_donations)
+        self._extra(self.war_attacks)  # before farming, or closing for hours: the clan's war comes first
+        self._extra(self.ranked_attacks)  # ...then the day's ranked attacks
         if self._leave_for_upgrades():
             return False
-        self._extra(self.war_attacks)  # before farming: the clan's war comes first
-        self._extra(self.ranked_attacks)  # ...then the day's ranked attacks
         self._attack_touch = getattr(self.game.device, "player_touch", None)
         before = self.read_resources()
-        if self._rest_for_town_hall(before):
+        dark = self._next_is_dark_run()  # (then dark elixir's room counts, not gold's and elixir's)
+        if self._rest_for_town_hall(before, dark_run=dark and self._dark_has_room(before)):
             return False
         # Attacking off (donating, collecting): full storages or a target reached
         # don't end the run; it goes on until stopped by hand (or the schedule).
@@ -2620,6 +1194,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         wanted = [] if waiting else cfg.bot.stop_when_full
         if "dark" in wanted and self._not_yet("dark", "waiting for a full dark elixir storage"):
             wanted = [k for k in wanted if k != "dark"]  # (there's none to fill yet)
+        if dark and "dark" not in wanted:
+            wanted = []  # (a dark elixir run brings home nothing else: gold and elixir may be full)
         daily = self._bonus_only and not waiting
         if daily:
             if self._daily_done("home", before):
@@ -2632,7 +1208,10 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             if before is not None:  # (with stop_when_any, not all of them need to be)
                 full = search.full_by_amount(before, self._storage_sizes("home"), cfg.bot.full_share)
                 wanted = [k for k in wanted if k in full]
-            return self._stop_storage_full(wanted)
+            if not self._games_at_home():
+                return self._stop_storage_full(wanted)
+            log.info("The storages are full: attacking on for the Clan Games challenge %r",
+                     self._games_going[0] or "going")
         if self.resting_full:
             self.resting_full = False
             log.info("Attacking again")
@@ -2663,8 +1242,15 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                     self._bonus_stop = f"Not enough gold to search ({gold:,} of {least:,})"
                 return False
         self.checkpoint()
-        # Read on the village: the battle menu covers the strip.
-        bonus = self._star_bonus_due(daily)
+        bonus, for_stars = None, False  # (as a dark elixir run is)
+        if not dark:
+            bonus = self._star_bonus_due(daily)  # (read on the village: the battle menu covers the strip)
+            for_stars = bonus is not None or self._fight_for_games()
+            dark = attack.is_dark_run(cfg.attack, for_stars)
+        # (A dark elixir run brings home nothing else: its room counts, whichever storages are picked to stop at.)
+        counted = ["dark"] if dark else wanted
+        if dark and not self._dark_run_worth(self._room(before, counted)):
+            return self._no_dark_run()
         self.game.ledger.begin("home", "search")
         self.status("Searching for a base")
         boosts = cfg.attack.super_troops and not self._not_yet("super_troops", "super troop boosts")
@@ -2673,10 +1259,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if boosted and before is not None:
             # What the boosts cost isn't the battle's: it's counted from after them.
             before = replace(before, dark=before.dark - boosted * super_troops.BOOST_PRICE)
-        too_high = unreachable_minimums({k: getattr(cfg.search, f"min_{k}") for k in ("gold", "elixir", "dark")})
+        too_high = unreachable_minimums(cfg.search.minimums())
         if too_high and too_high != self._warned_minimums:
             for k, v in too_high.items():
-                log.warning("Search minimums: %s", unreachable_note(k, v, cfg.search.match_any))
+                log.warning("Search minimums: %s", unreachable_note(
+                    k, v, cfg.search.match_any and len(cfg.search.minimums()) > 1))
         self._warned_minimums = too_high
         wants = cfg.search
         if wants.min_dark and self._not_yet("dark", "the dark elixir minimum (no base offers any yet)"):
@@ -2684,21 +1271,40 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if cfg.attack.league_bonus and bonus is None:
             # League bonus farming: the bonus is the loot, whatever the base holds; every base is attacked.
             wants = wants.scaled(0)
+        wants = self._games_wants(wants)
         targets = None
-        if daily and not self._games_here("home"):
+        if daily and not dark and not self._games_here("home"):
             targets = search.daily_targets(wants, before, self._storage_sizes("home"), bonus.total - bonus.earned if bonus else 0,
                                            lambda: attack.dragon_approach(self.game, cfg),
                                            lambda: attack.exposed_loot(self.game, cfg))
+        if targets is None and not (cfg.attack.league_bonus and bonus is None):
+            wants = self._wants_with_room(wants, before)
         seen = self.searched
-        with screens.battling(self.game):
-            target = search.search(self.game, wants, cfg.regions, self._base_seen, zoom_out=self._left_zoomed_in,
-                                   look=self.game.uses("look_at_bases"), near=self.game.uses("near_misses"),
-                                   judge=self._loot_reach, daily=targets)
+        games = bool(cfg.clan_games.enabled and self._games_going)
+        kept = self._search_kept = searchlog.Search(
+            searchlog.path_for(self._village_path(self._account)) if cfg.bot.history else None, self.game.clock,
+            self._now(), wants, searchlog.kind_of(cfg, for_stars, dark, games),
+            self.full_storages(loot=before) if before is not None else None)
+        mobile = getattr(self.game, "mobile", None)
+        if mobile:
+            targets = mobile.matchmaking(kept, targets, dark, games)
+        try:
+            with screens.battling(self.game):
+                target = search.search(self.game, wants, cfg.regions, self._base_seen, zoom_out=self._left_zoomed_in,
+                                       look=self.game.uses("look_at_bases"),
+                                       # (A dark elixir run takes no base under its minimum, near or not.)
+                                       near=self.game.uses("near_misses") and not dark,
+                                       judge=self._loot_reach, daily=targets)
+        except Exception:
+            kept.done()  # (what it was offered counts, found or not)
+            raise
         self._left_zoomed_in = False
         self.game.ledger.begin("home", "battle")
         self.status("Attacking")
         self._pending = AttackRecord(self._now(), target, before, searches=self.searched - seen,
                                      account=self.config.profiles.active)
+        if mobile:
+            self._pending.detail["player"] = mobile.key
         if self._attack_touch is not None and before is not None and self.game.device.player_touch == self._attack_touch:
             # The accepted opponent's HUD already reflects all Next fees. Don't
             # turn an OCR error or an unrelated purchase into millions of loot.
@@ -2710,14 +1316,26 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self.game.last_result = None  # (this battle's own, once its result screen is read)
         # (Its note is caught right after Return Home, and read once home.)
         self.game.note_wanted, self.game.games_note = bool(self.config.clan_games.enabled and self._games_going), None
+        room = self._room(before, counted)
+        # ("Learn from my battles": fought with a copy of the settings, a change being tried over them)
+        learning = tuner.begin(self.game, cfg, tuner.path_for(self._village_path(self._account)),
+                               tuner.kind_of(cfg, bonus is not None, dark, games=games),
+                               self.village.town_hall if self.village else None, target, room)
+        kept.battle(fills=tuner.fills_storages(target, room))
+        self.game.castle_awaited = self._castle_awaited()  # (what came for a war attack isn't spent here)
         with screens.battling(self.game):
-            self._pending.taken = attack.attack(self.game, cfg, target, room=self._room(before, wanted),
-                                                for_stars=bonus is not None or self._fight_for_games(),
+            self._pending.taken = attack.attack(self.game, learning.cfg, target, room=room,
+                                                for_stars=for_stars,
                                                 push=daily and bonus is not None,
                                                 village=self.village)
         fought = getattr(self.game, "last_result", None)
         if fought is not None:
             self._pending.stars, self._pending.damage = fought.stars, fought.damage
+        learning.done(self._pending.taken)
+        if mobile:
+            mobile.fought(self._pending, fought)
+        else:
+            kept.done(self._pending.taken, fought)
         self._left_selected = False  # the battle dropped it
         self.attacks += 1
         self.attacks_today += 1
@@ -2737,6 +1355,42 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._ai_suggest()
         self.status(f"Attack {self.attacks} done")
         return True
+
+    def _dark_has_room(self, before: Loot | None) -> bool:
+        """Whether dark elixir brought home has somewhere to go, as
+        :meth:`_dark_run_worth` goes by (which says so too)."""
+        return "dark" not in self.locked() and (self._room(before, ["dark"]) or {}).get("dark") != 0
+
+    def _dark_run_worth(self, room: dict[str, int] | None) -> bool:
+        """Whether a dark elixir run (attack.is_dark_run) has anything to bring
+        home: not before the account has dark elixir (its minimum is dropped
+        then, so any base would do), nor with no ``room`` for it at home (the
+        battle would be left as soon as the army is down). Said once."""
+        if self._not_yet("dark", "attacks (Dark elixir run is on)"):
+            return False
+        if room is None:
+            return True  # (not known this time: as usual, and what was said stays said)
+        full = room.get("dark") == 0
+        if full and not self._said_dark_full:
+            log.info("Your dark elixir storage is full: no dark elixir runs until there's room (Home village → "
+                     "Attacking → End when storages are full; turn it off to keep attacking)",
+                     extra=diag.links(("End when storages are full", "attack.end_when_full")))
+        self._said_dark_full = full
+        return not full
+
+    def _no_dark_run(self) -> bool:
+        """No dark elixir run to make: on to the builder base (mode "auto") or
+        the next account (switching on), which full storages or attacks made
+        would never bring about here. Else the rounds go on without attacks.
+        False: no attack this round."""
+        self._no_battle()
+        if (self.config.bot.mode == "auto" and "builder" not in self.full_villages and not self._no_boat
+                and "builder_base" not in self.locked() and not self._extra_off("builder")):
+            self.auto_village = "builder"
+            log.info("No dark elixir run to make in the home village: switching to the builder base")
+            return False
+        self._switch_when_full("no dark run")
+        return False
 
     def _stop_storage_full(self, wanted: list[str]) -> bool:
         """The ``wanted`` storages are full: on to the builder base (mode "auto"), or the run
@@ -2761,258 +1415,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self.status(f"Stopped: storage full ({', '.join(wanted)})")
         return False
 
-    def _switching(self) -> bool:
-        """Switch accounts when full is on (the Farms page: every farm's), and
-        the window tells accounts apart (profiles)."""
-        return self._on_account is not None and instances.switching()
-
-    def _forget_switch_list(self) -> None:
-        """Read again (Farms page): what this run knew of the emulator's
-        accounts is dropped (an account may have been added to its game),
-        so the list is read at the next Home and switching tries anew."""
-        self.reread_switch_list.clear()
-        log.info("Switch accounts: reading this emulator's accounts again")
-        self._switch_list_read = False
-        self._switch_list_tries = 0
-        self._switch_accounts = None
-        self._switch_none_at = None
-        self._switch_dead.clear()
-
-    def _read_switch_list(self) -> None:
-        """Once a run, switching on: which accounts this emulator's game holds
-        (its Switch ID list), for the Farms page and to know if it can switch."""
-        self._switch_list_read = True
-        cards = switch_account.read_list(self.game)
-        # Not read (tried again next round, once; nothing kept): the list didn't
-        # open, or a card's names were missed. The account playing is always
-        # in it, and an account's card has three lines (names, Town Hall).
-        if not cards or any(not c.whole for c in cards):
-            log.info("Switch accounts: the list of accounts wasn't read%s",
-                     f" ({len(cards)} card(s), not all read)" if cards else "")
-            self._switch_list_read = self._switch_list_tries >= 1
-            self._switch_list_tries += 1
-            return
-        names = [self._card_name(c) for c in cards]
-        log.info("Switch accounts: this emulator holds %d account(s)%s", len(cards),
-                 f" ({', '.join(names)})" if names else "")
-        if self._on_switch_list is not None:
-            self._on_switch_list(names, True, set(self._full_accounts))
-        self._switch_accounts = len(cards)  # (the window keeps the names: in the farm's settings)
-
-    def _card_name(self, card: switch_account.Card) -> str:
-        """What to call a card's account: the profile its Supercell ID loaded
-        before (its name in the village may be emoji, read as noise), else its name."""
-        return (self._linked(card.key) if card.key else None) or card.name
-
-    def _linked(self, key: str) -> str | None:
-        """The profile the Supercell ID ``key`` loaded on an earlier switch."""
-        try:
-            return self._supercell_ids.get(key) if self._supercell_ids is not None else None
-        except OSError:
-            return None
-
-    def _busy_now(self) -> set[str]:
-        """The accounts left with every builder busy that still are."""
-        now = self._now().timestamp()
-        return {name for name, at in self._busy_until.items() if at > now}
-
-    def _switch_while_busy(self, at: float) -> bool:
-        """Close/pause between upgrades with switching on: every builder of
-        this account is busy until ``at``, so another account on this
-        emulator (not full, not busy, nor another farm's) is farmed
-        meanwhile. True if it now plays another account."""
-        if not self._switching():
-            return False
-        if self._account:
-            self._busy_until[self._account] = at
-        return self._switch_when_full(busy=True)
-
-    def _first_free(self, at: float) -> float:
-        """When the first account on this emulator is free again: this one's
-        ``at``, or sooner another busy one's (switching on)."""
-        if not self._switching():
-            return at
-        now = self._now().timestamp()
-        others = [t for name, t in self._busy_until.items() if name != self._account and t > now]
-        return min([at, *others])
-
-    def _switch_when_full(self, busy: bool = False) -> bool:
-        """Switch accounts when full: this account is full (``busy``: its
-        builders are all busy), so the game is signed in to the next account
-        of its Switch ID list that is neither (nor played by another farm),
-        and its profile put in place. True if it now plays another account
-        (this round ends; the next farms it)."""
-        if not self._switching():
-            return False
-        if self._switch_accounts is not None and self._switch_accounts < 2:
-            return False  # (one account on this emulator: nothing to switch to)
-        if self._switch_none_at is not None:
-            if self.game.clock() - self._switch_none_at >= SWITCH_AGAIN:
-                self._switch_none_at = None
-                self._full_accounts.clear()
-                self._switch_dead.clear()
-            elif not busy:  # (busy: a wait follows anyway, and a busy account may be free again)
-                return False  # (every account was full a moment ago: not every round)
-        if self._account and not busy:
-            self._full_accounts.add(self._account)
-        out = self._full_accounts | self._busy_now() | ({self._account} if self._account else set())
-
-        def avoid(card: switch_account.Card) -> bool:
-            if card.key in self._switch_dead:
-                return True
-            led = (self._switch_led.get(card.key) or self._linked(card.key)) if card.key else None
-            if led is not None and (led in out or instances.account_taken(led)):
-                return True
-            if any(card.names(name) for name in out):
-                return True
-            return any(instances.account_taken(line) for line in card.lines)
-
-        first = was = self._account
-        for _ in range(SWITCH_TRIES):
-            self.status("Every builder busy: switching accounts" if busy else "Account full: switching accounts")
-            cards: list[switch_account.Card] = []
-            card = switch_account.switch(self.game, avoid, cards)
-            if cards and self._on_switch_list is not None:  # (a card with a line missed: its name unsure)
-                read = [c for c in cards if c.whole]
-                whole = card is None and len(read) == len(cards)  # (the list read to its end, every card)
-                self._on_switch_list([self._card_name(c) for c in read], whole, set(self._full_accounts))
-            if card is None:
-                break
-            self.game.wait(SWITCH_LOAD_WAIT)
-            self._home_fresh = True  # (the game loaded again)
-            screens.settle(self.game)
-            self.game.refresh()  # (the village as it is now: its name)
-            who = self._identify(card)
-            if who is not None and card.key:
-                self._switch_led[card.key] = who
-            if self._account != was and self._account not in out:
-                why = "has every builder busy" if busy else "is full"
-                log.info("Account %s %s: now farming %s", first, why, self._account)
-                self.notifier.send("Switching accounts", f"{first}'s " + (
-                    "builders are all busy" if busy else "storages are full") + f". Now farming {self._account}.",
-                                   "on_storage_full", "info", attacks=self.attacks, loot=self.gained)
-                return True
-            # The same account again, or a full one: that card isn't tapped again. A busy one's
-            # card is passed over by where it led (``_switch_led``), only till it's free.
-            if (self._account == was or self._account in self._full_accounts) and card.key:
-                self._switch_dead.add(card.key)
-            was = self._account
-        log.info("Switch accounts: no other account to farm (every one is full, busy or another farm's)")
-        free = self._first_free(float("inf"))
-        if not busy and free != float("inf"):
-            # Full, with another account's builders busy only a while: waited out, then switched to.
-            log.info("Switch accounts: %s is full; the next account is free at %s", first,
-                     f"{datetime.fromtimestamp(free) + wakeup.AFTER:%a %H:%M}")
-            return self._leave_until(free)
-        self._switch_none_at = self.game.clock()
-        return False
-
-    def attacks_this_turn(self) -> int:
-        """Attacks on the account playing since it was switched to (or the run began)."""
-        if self._account != self._turn_account:
-            self._turn_account, self._turn_from = self._account, self.attacks
-        return self.attacks - self._turn_from
-
-    def _switch_after_attacks(self) -> bool:
-        """Switch every N attacks (Farms page): the account has had its N, so
-        the game is signed in to the next one in turn (each gets its turn
-        before any gets a second; not a full one, a busy one or another
-        farm's). True if it now plays another account."""
-        every = instances.switch_every()
-        if not every or not self._switching() or not self._account:
-            return False
-        if self._switch_accounts is not None and self._switch_accounts < 2:
-            return False
-        done = self.attacks_this_turn()
-        if done < every:
-            return False
-        was = self._account
-        self._turns_had.add(was)
-        if self._switch_accounts is not None and len(self._turns_had) >= self._switch_accounts:
-            self._turns_had = {was}  # every account had its turn: a new round of turns (the list not opened twice)
-        skip = self._full_accounts | self._busy_now()
-
-        def avoid_for(had: set[str]) -> Callable[[switch_account.Card], bool]:
-            out = skip | had | {was}
-
-            def avoid(card: switch_account.Card) -> bool:
-                if card.key and card.key in self._switch_dead:
-                    return True
-                led = (self._switch_led.get(card.key) or self._linked(card.key)) if card.key else None
-                if led is not None and (led in out or instances.account_taken(led)):
-                    return True
-                return any(card.names(name) for name in out) or any(instances.account_taken(line)
-                                                                    for line in card.lines)
-            return avoid
-
-        log.info("Switch accounts: %d attacks on %s: on to the next account", done, was)
-        self.status(f"{done} attacks on {was}: switching accounts")
-        card = switch_account.switch(self.game, avoid_for(self._turns_had))
-        if card is None and len(self._turns_had) > 1:  # every account had its turn: a new round of turns
-            self._turns_had = {was}
-            card = switch_account.switch(self.game, avoid_for(self._turns_had))
-        if card is None:
-            log.info("Switch accounts: no other account to farm now: farming on with %s", was)
-            self._turn_from = self.attacks  # (asked again after another N)
-            return False
-        self.game.wait(SWITCH_LOAD_WAIT)
-        self._home_fresh = True
-        screens.settle(self.game)
-        self.game.refresh()
-        who = self._identify(card)  # (by the card tapped: a name with emoji can't be read)
-        if who is not None and card.key:
-            self._switch_led[card.key] = who
-        if self._account == was:
-            if card.key:
-                self._switch_dead.add(card.key)
-            self._turn_from = self.attacks
-            return False
-        self._turn_account, self._turn_from = self._account, self.attacks  # (its turn starts now)
-        self.notifier.send("Switching accounts", f"{done} attacks on {was}. Now farming {self._account}.",
-                           "on_storage_full", "info", attacks=self.attacks, loot=self.gained)
-        return True
-
-    def _switch_back_when_free(self) -> bool:
-        """Switching on: an account left with every builder busy is free again
-        (its upgrade done), so the game is signed in to it (the account
-        playing farms again when that one's are busy or it's full). True if
-        it now plays another account."""
-        if not self._busy_until or not self._switching():
-            return False
-        now = self._now().timestamp()
-        due = sorted((t, name) for name, t in self._busy_until.items() if t <= now)
-        for _, name in due:
-            del self._busy_until[name]
-        due = [name for _, name in due if name != self._account and name not in self._full_accounts
-               and not instances.account_taken(name)]
-        if not due:
-            return False
-        want = due[0]
-
-        def avoid(card: switch_account.Card) -> bool:
-            led = (self._switch_led.get(card.key) or self._linked(card.key)) if card.key else None
-            return not (led == want or card.names(want))
-
-        log.info("Switch accounts: %s's upgrade is done: going back to it", want)
-        self.status(f"{want}'s builder is free: switching accounts")
-        card = switch_account.switch(self.game, avoid)
-        if card is None:
-            log.info("Switch accounts: %s's card wasn't found in the list: farming on with %s", want, self._account)
-            return False
-        was = self._account
-        self.game.wait(SWITCH_LOAD_WAIT)
-        self._home_fresh = True
-        screens.settle(self.game)
-        self.game.refresh()
-        who = self._identify(card)
-        if who is not None and card.key:
-            self._switch_led[card.key] = who
-        if self._account == was:
-            return False
-        self.notifier.send("Switching accounts", f"{want}'s upgrade is done. Now farming {self._account}.",
-                           "on_storage_full", "info", attacks=self.attacks, loot=self.gained)
-        return True
-
     def rest_full(self, what: str) -> None:
         """bot.keep_on_when_full, or the next Clan Games challenge can't start
         yet: the storages are full (``what``), so no attacks; donating,
@@ -3035,19 +1437,20 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         if not (cfg.enabled and self._adviser.due(cfg.suggest_every, self.attacks)):
             return
         try:
-            state = self._ai_state()
+            state, sensible = self._ai_state()
         except Exception as exc:  # noqa: BLE001 - a suggestion is never worth a round
             log.info("No AI suggestion: %s", exc)
             return
-        self._adviser.ask_now(cfg.ollama_url, cfg.model, state, self.attacks)
+        self._adviser.ask_now(cfg.ollama_url, cfg.model, state, self.attacks, sensible)
 
-    def _ai_state(self) -> str:
-        """How things stand, for the AI (numbers and settings only)."""
+    def _ai_state(self) -> tuple[str, dict[str, str]]:
+        """How things stand, for the AI (numbers and settings only), and the
+        next steps that make sense."""
         from farmbot import advice, aiadvice
 
         cfg = self.config
         try:
-            rows = history.read_all(instances.resolve(cfg, cfg.bot.history))
+            rows = history.book(instances.resolve(cfg, cfg.bot.history)).rows  # (the last month's at least)
         except OSError:
             rows = []
         account = cfg.profiles.active
@@ -3060,7 +1463,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             busy = (min(v.builders, advice.builders_busy(v, now.timestamp())), v.builders)
         s = cfg.search
         settings = {
-            "search minimums": f"gold {s.min_gold:,}, elixir {s.min_elixir:,}, dark {s.min_dark:,}",
+            "search minimums": search.asked(s),
             "searches at most": s.max_searches,
             "upgrades": "on" if cfg.upgrade.enabled else "off",
             "walls": "on" if cfg.walls.enabled else "off",
@@ -3068,8 +1471,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
                        f"{'attacks' if cfg.schedule.break_by == 'attacks' else 'min of play'}"
                        if cfg.schedule.breaks else "off"),
         }
-        return aiadvice.describe(now, self.resources, cfg.storage.of("home"), busy, free_in, recent,
-                                 self.attacks, self.attacks_today, self._daily_limit, self._since_break, settings)
+        storage = cfg.storage.of("home")
+        sensible = aiadvice.steps(self.resources, storage, busy, recent, self.attacks_today, self._daily_limit,
+                                  self._since_break, cfg.schedule.breaks, any(s.minimums().values()))
+        return aiadvice.describe(now, self.resources, storage, busy, free_in, recent, self.attacks,
+                                 self.attacks_today, self._daily_limit, self._since_break, settings), sensible
 
     def _star_bonus_window(self) -> bool:
         """Whether the Star Bonus window opened over the village after a
@@ -3136,100 +1542,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
         self._log_device()
         self._break_now()  # (breaks by minutes of play: counted from Start)
         try:
-            while not limit or self.attacks < limit:
-                self.checkpoint()
-                self._leave_to_other_device()
-                reason = self.pause_reason()
-                if reason:
-                    self.status(f"Paused: {reason}")
-                    self.game.habits = self.config.human.active()
-                    self._go_offline(reason.split(" (")[0].split(" at ")[0], always=bool(self.hold()))
-                    self._fresh_at = None  # fresh when it plays again
-                    self._break_at = None  # (minutes of play counted afresh)
-                    self._was_paused = True
-                    self._wait_offline(IDLE_WAIT)
-                    continue
-                if self._was_paused:  # back from the schedule's pause: as from a break
-                    self._was_paused = False
-                    self._collect_back = self.config.bot.collect_after_break
-                attacked = False
-                builder_extra = self.config.bot.mode == "auto" and self.playing() == "builder"
-                try:
-                    attacked = self.cycle()
-                    self._deploy_alert()
-                    self._progress_update()
-                    self.errors = 0
-                    if self._maintenance_since is not None:
-                        log.info("The maintenance break is over: farming again")
-                        self.notifier.send("Back after the maintenance break", "The game opened again, so the "
-                                           "farm carries on.", "on_stopped", "good")
-                        self._maintenance_since = None
-                    if builder_extra:
-                        self._extra_fails["builder"] = 0
-                    if self.storage_full or self._bonus_stop or self.left_until is not None:
-                        break
-                    if self._hand_off is not None and not (limit and self.attacks >= limit):
-                        self._hand_off(0)  # a farm waiting for an emulator slot gets its turn
-                except Stopped:
-                    raise
-                except search.GameRefreshed as exc:  # the game reloaded itself for new content: search again
-                    log.info("%s; searching again", exc)
-                    continue
-                except search.ConnectionLost as exc:  # Try Again tapped, the village back: search again
-                    self.errors += 1  # (offline for good, it still stops after MAX_CONSECUTIVE_ERRORS)
-                    if self.errors >= MAX_CONSECUTIVE_ERRORS:
-                        raise RoundsFailed(f"{self.errors} rounds in a row failed: {exc}") from exc
-                    log.warning("%s; searching again (%d in a row)", exc, self.errors)
-                    continue
-                except search.SearchBlocked as exc:  # a battle left midway: closing the game a while clears it
-                    try:
-                        self._wait_out_blocked(exc)
-                    except GameNotInFront as left:  # (somebody used the phone as the game opened)
-                        self._take_up(left)
-                except screens.MaintenanceBreak as exc:  # over in an hour or so: waited out
-                    self._wait_out_maintenance(exc)
-                    continue
-                except village.OtherDevice:  # you're playing it elsewhere: left to you a while
-                    self._wait_for_other_device()
-                    continue
-                except GameLeft as exc:  # a phone somebody used: nothing failed, start from what shows
-                    self._take_up(exc)
-                    continue
-                except (screens.NotLoggedIn, SameAccount, GameNotInstalled,
-                        builder.DeploymentCountError) as exc:  # restarting won't help
-                    log.error("%s: stopping", exc)
-                    self._save_error_screen()
-                    raise
-                except Exception as exc:  # keep farming through recoverable failures
-                    if self._other_device_shown():  # (failed on its window: a restart would take it back)
-                        log.info("The round stopped on \"Another device is connecting\" (%s)", exc)
-                        self._wait_for_other_device()
-                        continue
-                    if builder_extra and not isinstance(exc, DeviceError):
-                        # Mode "auto": the builder base is an extra, the home village goes on.
-                        self._extra_failed("builder", exc)
-                        self.errors = 0
-                        self.notifier.alert("round_failed", "A builder base round failed: restarting the game",
-                                            f"**{type(exc).__name__}**\n```{str(exc)[:900]}```\nThe home "
-                                            "village carries on.", "on_critical_error", "error",
-                                            attacks=self.attacks)
-                        try:
-                            self.recover()
-                        except village.OtherDevice:
-                            self._wait_for_other_device()
-                        except (Stopped, GaveUp, GameNotInstalled):
-                            raise
-                        except Exception as again:  # noqa: BLE001 - the next round tries again
-                            log.error("Recovery failed: %s", diag.failure(again))
-                        self._rest_after_round(max(self.config.bot.loop_delay, IDLE_WAIT))
-                        continue
-                    self._round_failed(exc)
-                self.take_break()
-                self.status("Waiting")
-                played_on, self._moved_on = attacked or self._moved_on, False
-                rest = self.config.bot.loop_delay if played_on else max(self.config.bot.loop_delay, IDLE_WAIT)
-                self._rest_after_round(self._idle_wait(rest))
-                self._round_over(attacked)
+            self._play(limit)
         except Stopped:
             log.info("Stopped")
         except Exception as exc:
@@ -3267,6 +1580,175 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin)
             self.notifier.send("Bot stopped", f"Finished after {self.attacks:,} "
                                f"attack{'' if self.attacks == 1 else 's'}.", "on_stopped", "summary",
                                attacks=self.attacks, loot=g, fields=self.session_fields())
+
+    def _play(self, limit: int) -> None:
+        """:meth:`run`'s rounds, begun again each time you've played in the
+        emulator yourself (bot.manual_pause)."""
+        try:
+            while True:
+                try:
+                    self._rounds(limit)
+                    return
+                except TakenOver:
+                    self._wait_for_you()
+        finally:
+            self._watch_for_you(False)
+
+    def _watch_for_you(self, on: bool) -> None:
+        """Your clicks in the emulator looked for (``on``), or no more."""
+        if on == self._watching:
+            return
+        self._watching = on
+        if on:
+            from farmbot import manual
+
+            self._watcher = watcher = manual.watch(self.config.device, self.game.device)
+            if watcher is not None:
+                self.game.hands_off = lambda: (not self.pause_event.is_set()
+                                               and watcher.left(self.config.bot.manual_wait * 60) > 0)
+        elif self._watcher is not None:
+            self.game.hands_off = None
+            self._watcher.stop()
+            self._watcher = None
+
+    def _wait_for_you(self) -> None:
+        """You're playing in the emulator: nothing is tapped until it's been
+        left alone for bot.manual_wait minutes, or you press Pause and
+        Resume. What the dropped round was in the middle of is forgotten."""
+        game, minutes, watcher = self.game, self.config.bot.manual_wait, self._watcher
+        log.info("You're playing in the emulator: farming again once it's left alone for %d min", minutes)
+        game.during_wait, game.later_spells, game.bar_shift, game.screen = None, [], (), None
+        self.status(f"You're playing in the emulator: farming again {minutes} min after your last click")
+        while (self.config.bot.manual_pause and not self.pause_event.is_set()
+               and (left := watcher.left(minutes * 60)) > 0):
+            game.rest(min(1.0, left))
+        if self.pause_event.is_set():
+            self.checkpoint()
+        else:
+            self.status("Resuming")
+        watcher.clear()
+        log.info("Farming again after you played in the emulator")
+
+    def _rounds(self, limit: int) -> None:
+        """Rounds until the storages are full, COCFARM is to leave, or ``limit`` attacks."""
+        while not limit or self.attacks < limit:
+            self._watch_for_you(self.config.bot.manual_pause)
+            self.checkpoint()
+            self._leave_to_other_device()
+            reason = self.pause_reason()
+            if reason:
+                self.status(f"Paused: {reason}")
+                self.game.habits = self.config.human.active()
+                self._fresh_at = None  # fresh when it plays again
+                self._break_at = None  # (minutes of play counted afresh)
+                self._was_paused = True
+                if self._sleeps_through(reason):
+                    log.info("Closing the emulator until it may play again (%s)", reason)
+                    self._sleep_device()
+                    self._closed_for = None  # (the game opened afresh with it)
+                    continue
+                self._go_offline(reason.split(" (")[0].split(" at ")[0], always=bool(self.hold()))
+                self._wait_offline(IDLE_WAIT)
+                continue
+            if self._was_paused:  # back from the schedule's pause: as from a break
+                self._was_paused = False
+                self._collect_back = self.config.bot.collect_after_break
+            attacked = False
+            builder_extra = self.config.bot.mode == "auto" and self.playing() == "builder"
+            try:
+                attacked = self.cycle()
+                self._deploy_alert()
+                self._progress_update()
+                self.errors = 0
+                self._repeats.clear()
+                if self._maintenance_since is not None:
+                    log.info("The maintenance break is over: farming again")
+                    self.notifier.send("Back after the maintenance break", "The game opened again, so the "
+                                       "farm carries on.", "on_stopped", "good")
+                    self._maintenance_since = None
+                if builder_extra:
+                    self._extra_fails["builder"] = 0
+                if self.storage_full or self._bonus_stop or self.left_until is not None:
+                    break
+                if self._hand_off is not None and not (limit and self.attacks >= limit):
+                    self._hand_off(0)  # a farm waiting for an emulator slot gets its turn
+            except Stopped:
+                raise
+            except search.GameRefreshed as exc:  # the game reloaded itself for new content: search again
+                if not self._too_often("refreshed", exc):
+                    log.info("%s; searching again", exc)
+                    continue
+                self._round_failed(exc)
+            except search.ConnectionLost as exc:  # Try Again tapped, the village back: search again
+                self.errors += 1  # (offline for good, it still stops after MAX_CONSECUTIVE_ERRORS)
+                if self.errors >= MAX_CONSECUTIVE_ERRORS:
+                    raise RoundsFailed(f"{self.errors} rounds in a row failed: {exc}") from exc
+                log.warning("%s; searching again (%d in a row)", exc, self.errors)
+                continue
+            except search.SearchBlocked as exc:  # a battle left midway: closing the game a while clears it
+                if self._too_often("blocked", exc):
+                    self._round_failed(exc)
+                else:
+                    try:
+                        self._wait_out_blocked(exc)
+                    except GameNotInFront as left:
+                        self._take_up(left)
+            except GameLeft as exc:
+                self._take_up(exc)
+                continue
+            except screens.MaintenanceBreak as exc:  # over in an hour or so: waited out
+                self._wait_out_maintenance(exc)
+                continue
+            except village.OtherDevice:  # you're playing it elsewhere: left to you a while
+                self._wait_for_other_device()
+                continue
+            except (screens.NotLoggedIn, SameAccount, GameNotInstalled,
+                    builder.DeploymentCountError) as exc:  # restarting won't help
+                log.error("%s: stopping", exc)
+                self._save_error_screen()
+                raise
+            except Exception as exc:  # keep farming through recoverable failures
+                if self._other_device_shown():  # (failed on its window: a restart would take it back)
+                    log.info("The round stopped on \"Another device is connecting\" (%s)", exc)
+                    self._wait_for_other_device()
+                    continue
+                if builder_extra and not isinstance(exc, DeviceError):
+                    # Mode "auto": the builder base is an extra, the home village goes on.
+                    self._extra_failed("builder", exc)
+                    self.errors = 0
+                    self.notifier.alert("round_failed", "A builder base round failed: restarting the game",
+                                        f"**{type(exc).__name__}**\n```{str(exc)[:900]}```\nThe home "
+                                        "village carries on.", "on_critical_error", "error",
+                                        attacks=self.attacks)
+                    try:
+                        self.recover()
+                    except village.OtherDevice:
+                        self._wait_for_other_device()
+                    except (Stopped, GaveUp, GameNotInstalled):
+                        raise
+                    except Exception as again:  # noqa: BLE001 - the next round tries again
+                        log.error("Recovery failed: %s", diag.failure(again))
+                    self._rest_after_round(max(self.config.bot.loop_delay, IDLE_WAIT))
+                    continue
+                self._round_failed(exc)
+            self.take_break()
+            self.status("Waiting")
+            # (After a first failure the game was just restarted: on with it. Only failing again waits.)
+            played_on, self._moved_on = attacked or self._moved_on, False
+            rest = (self.config.bot.loop_delay if played_on or self.errors == 1
+                    else max(self.config.bot.loop_delay, IDLE_WAIT))
+            self._rest_after_round(self._idle_wait(rest))
+            self._round_over(attacked)
+
+    def _too_often(self, what: str, exc: Exception | str) -> bool:
+        """Counts a recovery that isn't a failed round. True once it has come
+        round MOST_REPEATS times with no good round between: it's not
+        helping, so from then on it counts as a failure (and is told)."""
+        self._repeats[what] = self._repeats.get(what, 0) + 1
+        if self._repeats[what] <= MOST_REPEATS:
+            return False
+        log.warning("%s: %d times in a row now, so it counts as a failed round", exc, self._repeats[what])
+        return True
 
     def _round_failed(self, exc: Exception) -> None:
         """A round failed (not one to stop on): counted, its screen kept, and the game restarted.

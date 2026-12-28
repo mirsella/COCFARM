@@ -100,6 +100,33 @@ def test_the_game_came_back_on_another_screen(left):
         left._stand_by()
 
 
+@pytest.mark.parametrize("interrupt", ["player", "away", "refused", "none"])
+def test_payment_requires_an_uninterrupted_picture_and_is_sent_once(left, interrupt):
+    left._left.clear()
+    left.adb_path, left._server, left.serial = "adb", [], "test"
+    left._written, left._in_front = 0.0, ""
+    left._picture = lambda: np.zeros((1080, 2400, 3), np.uint8)
+    sent = []
+
+    def send(command, args):
+        sent.append(args)
+        if interrupt == "refused":
+            raise phone.DeviceError(phone.REFUSED)
+        return b""
+
+    left._send = send
+    left._screencap()
+    if interrupt == "player":
+        left._finger_moved()
+    elif interrupt == "away":
+        left._away += 1
+    if interrupt == "none":
+        left.tap_once(5, 6)
+    with pytest.raises(GameNotInFront):
+        left.tap_once(5, 6)
+    assert len(sent) == (1 if interrupt in {"none", "refused"} else 0)
+
+
 def test_a_battle_is_gone_on_with_however_much_it_changed(left, monkeypatch):
     """Live (24 Dec): a touch while a Builder Base battle loaded left the battle to itself, and the game was
     started again."""
@@ -300,6 +327,7 @@ def test_a_run_without_the_controls_ends_like_any_other(monkeypatch, tmp_path):
 
         def __init__(self, game, cfg, on_status, **_):
             self.status = on_status
+            self.config, self.village = cfg, None
 
         def run(self):
             self.status("All done")
@@ -312,7 +340,7 @@ def test_a_run_without_the_controls_ends_like_any_other(monkeypatch, tmp_path):
                              stop_filming=lambda: ended.append("filmed"), close=lambda: ended.append("closed"))
     monkeypatch.setattr(phone, "Bot", Farm)
     monkeypatch.setattr(phone, "Sizes", lambda *_: SimpleNamespace(save=lambda: None))
-    monkeypatch.setattr(phone, "make_game", lambda *_: (None, None))
+    monkeypatch.setattr(phone, "make_game", lambda *_: (device, SimpleNamespace()))
     monkeypatch.setattr(phone, "open_device", lambda *_: device)
     monkeypatch.setattr(phone, "_watch_battery", lambda *_: None)
     monkeypatch.setattr(phone.signal, "signal", lambda *_: None)

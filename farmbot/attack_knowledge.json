@@ -1,0 +1,116 @@
+{
+  "checked": "2026-12-21",
+  "about": "What suits each army, for the attack commander (farmbot/commander.py). It starts from farmbot/strategies.py; the guides below were read on the date above. Timings in seconds are COCFARM's own (strategies.py, roles.py) unless a source is named: the guides give hardly any.",
+  "sources": {
+    "cocfarm": {"title": "COCFARM's own strategies (farmbot/strategies.py) and test battles", "url": "", "date": "2026-11-16"},
+    "trophycoach": {"title": "Best Clash of Clans War Attack Strategies", "url": "https://trophycoach.com/clash-of-clans/guides/war-attack-strategies-2026", "date": "2026-11-30"},
+    "basedrop": {"title": "Electro Dragon Attack Strategy", "url": "https://cocbasedrop.com/blog/electro-dragon-attack-strategy-coc-2026", "date": "2026-05-19"},
+    "th8guide": {"title": "TH8 Attack Guide 2026", "url": "https://coc-base-guide.vercel.app/articles/th8-attack-guide-2026", "date": "2026-05-10"},
+    "cocmasters": {"title": "Best TH16 Attack Strategies", "url": "https://cocmasters.pl/en/blog/najlepsze-strategie-ataku-th16", "date": "2026-10-08"},
+    "highground": {"title": "Best Attack Strategies and Armies, Town Hall 5", "url": "https://www.highgroundgaming.com/clash-of-clans-best-attack-strategies-armies-town-hall-level-5/", "date": "2025-02-05"}
+  },
+  "armies": [
+    {
+      "name": "Giants and Wall Breakers", "strategy": "TH3-6 War: Giants and Wall Breakers", "mode": "war",
+      "town_halls": [3, 8], "needs": [["giant"]],
+      "works": "Splash defences (Mortar, Wizard Tower) can be reached from the side the Giants enter.",
+      "fails": "The troops behind the Giants arrive before them and take the splash damage.",
+      "entry": "The shortest way to the Mortar or Wizard Tower; the widest open side when they aren't known.",
+      "waves": "Giants first and together, Wall Breakers next, then Wizards and Archers behind; a few ranged troops kept for the end.",
+      "spells": "Heal on the Giants once they are under fire; Rage as they reach the first defences.",
+      "heroes": "With the troops behind the Giants.",
+      "prefer": {"waves": "roles", "spells": "with_push", "side": "widest"}, "sources": ["cocfarm", "highground"]
+    },
+    {
+      "name": "Mass Dragons", "strategy": "TH7-9 War: Mass Dragons", "mode": "war",
+      "town_halls": [7, 13], "needs": [["dragon"]],
+      "works": "Air Defenses stand toward the edges, where the Dragons reach them early.",
+      "fails": "Air Defenses in the core under Wizard Towers; Dragons sent in one at a time.",
+      "entry": "The side with the most Air Defenses near it, the Dragons in a line along it.",
+      "waves": "All the Dragons together in one line; Balloons just behind them.",
+      "spells": "Rage on the Dragons as they near the next Air Defense, not at the edge.",
+      "heroes": "With the Dragons, to clear the outside.",
+      "prefer": {"waves": "all", "spells": "late", "side": "air_defenses"},
+      "good_on": {"ad_layout": "spread"}, "bad_on": {"ad_layout": "core"}, "sources": ["cocfarm", "trophycoach", "th8guide"]
+    },
+    {
+      "name": "Electro Dragons", "strategy": "TH10-12 War: Electro Dragon spam", "mode": "war",
+      "town_halls": [10, 16], "needs": [["electro_dragon"]],
+      "works": "Buildings close together, for the chain lightning; Air Defenses apart from each other.",
+      "fails": "Air Defenses in the core; Giant Air Bombs or many splash defences on the way in.",
+      "entry": "The side with the most Air Defenses near it, close together.",
+      "waves": "A Lava Hound 3 to 5 seconds ahead if there is one, Balloons, then the Electro Dragons close together.",
+      "spells": "The first Rage as the group reaches the outer ring; Freeze kept for the back of the base.",
+      "heroes": "The Queen clears one side; the Warden with the Dragons, in the air.",
+      "prefer": {"waves": "tanks_first", "spells": "with_push", "side": "air_defenses"},
+      "good_on": {"ad_layout": "spread"}, "bad_on": {"ad_layout": "core"}, "sources": ["cocfarm", "basedrop", "trophycoach", "cocmasters"]
+    },
+    {
+      "name": "Queen walk and Yetis", "strategy": "TH13-15 War: Queen walk and Yetis", "mode": "war",
+      "town_halls": [12, 15], "needs": [["archer_queen"], ["healer"], ["yeti", "super_yeti", "witch", "golem_witch_squad", "bowler", "super_bowler"]],
+      "works": "The Queen has a corner she can reach safely and clears one side before the army goes.",
+      "fails": "Single-target Infernos in the core reach her; a sealed core stops the Yetis.",
+      "entry": "The side the Queen has cleared.",
+      "waves": "The tank first, then Yetis together behind it; ranged troops last.",
+      "spells": "Invisibility on the Queen when hurt, Earthquakes on the walls before the army, Rage once it is inside, Freeze for the core.",
+      "heroes": "The Queen first and alone with her Healers; the others with the army.",
+      "prefer": {"waves": "tanks_first", "spells": "with_push", "side": "widest"}, "sources": ["cocfarm", "trophycoach"]
+    },
+    {
+      "name": "Champion charge and Yetis or Root Riders", "strategy": "TH16-19 War: Champion charge Yetis", "mode": "war",
+      "town_halls": [15, 19], "needs": [["royal_champion"], ["yeti", "super_yeti", "root_rider", "pekka_titan_squad", "witch", "super_witch"]],
+      "works": "Closed bases with strong air defence; the Champion clears one side first.",
+      "fails": "The army goes before the way is clear and walks round the base; a sealed core.",
+      "entry": "The side the Champion has cleared.",
+      "waves": "The tank first, then the main troops together once the way is clear.",
+      "spells": "Invisibility on the Champion, Earthquakes on the walls, Rage in the core and not early (it spreads the troops out), Freeze kept for the core.",
+      "heroes": "The Champion first; the Warden with the army, his ability as it meets the core.",
+      "prefer": {"waves": "tanks_first", "spells": "late", "side": "widest"}, "sources": ["cocfarm", "cocmasters", "trophycoach"]
+    },
+    {
+      "name": "Champion and Dragons", "strategy": "", "mode": "war",
+      "town_halls": [15, 19], "needs": [["royal_champion"], ["dragon", "electro_dragon", "dragon_rider"]],
+      "works": "Air Defenses apart from each other; the Champion takes one side of them first.",
+      "fails": "Air Defenses in the core under Wizard Towers.",
+      "entry": "The side with the most Air Defenses near it.",
+      "waves": "The Champion clears her side, then all the Dragons together, down with 1:40 left at the latest.",
+      "spells": "Invisibility on the Champion; Rage with the Dragons; Freeze for the back of the base.",
+      "heroes": "The Champion first; the Warden's ability at the hardest place, by the Town Hall.",
+      "prefer": {"waves": "all", "spells": "with_push", "side": "air_defenses"},
+      "good_on": {"ad_layout": "spread"}, "bad_on": {"ad_layout": "core"}, "sources": ["cocmasters", "trophycoach"]
+    },
+    {
+      "name": "Valkyries", "strategy": "", "mode": "war",
+      "town_halls": [8, 19], "needs": [["valkyrie"]],
+      "works": "Compartments opened by Earthquakes, buildings close together on both sides of the way in.",
+      "fails": "The heroes fall before the Valkyries are in; Rage lands behind the troops, on empty ground.",
+      "entry": "The side with the strongest defences near it, while the army is whole.",
+      "waves": "All the Valkyries together.",
+      "spells": "Four Earthquakes on the walls, one Rage on the way in just before the troops, the next deeper in 4 s later, Heal once they are in the fight.",
+      "heroes": "Just ahead of the Valkyries, or with them.",
+      "prefer": {"waves": "all", "spells": "ahead", "side": "widest"}, "sources": ["cocfarm"]
+    },
+    {
+      "name": "Hog Riders", "strategy": "", "mode": "war",
+      "town_halls": [7, 13], "needs": [["hog_rider"]],
+      "works": "Defences follow each other in a ring the Hogs can go round.",
+      "fails": "Giant Bombs or the Clan Castle's troops catch the whole group.",
+      "entry": "A side with many defences near its edge.",
+      "waves": "Two groups, the larger first, the other 2 to 3 seconds later; Archers at the end.",
+      "spells": "Heal where the group will be between defences, one after the other; Poison on the Clan Castle's troops.",
+      "heroes": "With the first group.",
+      "prefer": {"waves": "halves", "spells": "with_push", "side": "widest"}, "sources": ["th8guide", "trophycoach"]
+    },
+    {
+      "name": "Barch", "strategy": "TH* Farming: Barch", "mode": "farming",
+      "town_halls": [3, 19], "needs": [["barbarian", "barch_squad"], ["archer", "barch_squad"]],
+      "works": "Collectors and storages on the outside, away from splash defences.",
+      "fails": "The loot is in the core.",
+      "entry": "Round the whole base.",
+      "waves": "Two waves, Barbarians a step ahead of the Archers.",
+      "spells": "Rage round the outer part with the troops; Heal once a hero is hurt.",
+      "heroes": "With most of the troops.",
+      "prefer": {"waves": "2"}, "sources": ["cocfarm", "highground"]
+    }
+  ]
+}

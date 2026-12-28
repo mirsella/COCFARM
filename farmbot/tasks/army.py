@@ -17,6 +17,7 @@ digits (My Army's digit glyphs, ``fonts/army``, and ``fonts/request``'s
 from __future__ import annotations
 
 import logging
+import math
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -53,8 +54,8 @@ PANEL_TOLERANCE = 45  # a pixel this far from it (any channel) is a card's
 CARD_COLUMN = 0.35  # share of a band's pixel column that is card: a card's column
 CARD_ROW = 0.5  # ...of a pixel row across the cards: a card's row
 ROW_GAP = 6  # px: card rows broken for no more than this are still one card
-SIZE_SHORT = 0.85  # of the cards' size in the other rows: a row's cards found smaller are cut short by art in
-# the rows' own brown (a Totem Spell's): taken at that size from their top
+SIZE_SHORT = 0.945  # of the cards' size in the other rows: a row's cards found smaller are cut short by art in
+# the rows' own brown (a Totem Spell's; ten Earthquakes' 74 px of 81): taken at that size from their top
 ROW_EDGE = 3  # px: ...but a run thinner than this at its top or bottom (a line: the card's shadow, the siege row's 2 px rim) isn't the card's
 SLIVER = 0.3  # of a card's width: a run of card columns narrower than this is a mark, not a card
 EDGE_JUMP = 35  # brightness: a card's left edge (its shadow, then its frame)
@@ -96,6 +97,7 @@ THIN_LINE = 2  # px: a piece no wider than this on a label's line is the badge's
 BADGE_SHORT, BADGE_TALL = 0.78, 3  # of / px over the line's usual height: pieces shorter or taller are the badge's, not digits
 COUNT_VALUE = 215  # a card's "xN" is this bright: the paler seam where its digits touch ("x10") isn't
 COUNT_AREA = (0.48, 0.25)  # of a card: its "xN", from its top left corner
+COUNT_X = 0.11  # of a card's width: its "x" starts left of this (~0.06), its first digit right of it (~0.18)
 COUNT_GAP = 0.8  # a gap wider than this (of a glyph's height) ends the "xN"
 COUNT_TALL = 1.5  # and so does a first digit taller than this (of the "x"'s height)
 DIGIT_TALL = 1.2  # or a later digit taller than this (of the first digit's)
@@ -117,7 +119,7 @@ def _ordinal(n: int) -> str:
 
 
 # A name the game gives two ids: the one the home village's export lists
-# (BOB's lists Meteor Golem 4000177, not 4000167).
+# (Max's lists Meteor Golem 4000177, not 4000167).
 HOME_IDS = {"meteor_golem": 4000177}
 
 
@@ -310,7 +312,15 @@ def _split(masks: list[tuple[int, np.ndarray]], font=None) -> list[np.ndarray]:
             else:
                 out.append(mask)
             continue
-        out += _cut(mask, max(2, round(w / (DIGIT_WIDTH * h))) if w >= JOINED * h else 1)
+        if w < JOINED * h:
+            out.append(mask)
+            continue
+        digits = w / (DIGIT_WIDTH * h)
+        parts = max(2, round(digits))
+        if font is not None:  # (between two counts, wide "00"s say: the one whose worst digit reads better)
+            parts = max({max(2, math.floor(digits)), max(2, math.ceil(digits))},
+                        key=lambda n: (min(font.classify(m)[1] for m in _cut(mask, n)), n == parts))
+        out += _cut(mask, parts)
     return out
 
 
@@ -402,8 +412,10 @@ def _glyph_labels(screen: np.ndarray, vision, region: Rect | None = None) -> lis
         if len(group) < 3:
             continue
         masks = [(x, ((labels[y:y + ph, x:x + pw] == i) * 255).astype(np.uint8)) for x, y, pw, ph, i in group]
-        slash = next((k for k, (_, m) in enumerate(masks) if 0 < k < len(masks) - 1
-                      and (lambda c: c[0].startswith("slash") and c[1] >= SLASH_LIKENESS)(slashes.classify(m))), None)
+        # (the likest, not the first: the 7 of "207/300" looks like one too)
+        likeness = {k: c[1] for k, (_, m) in enumerate(masks) if 0 < k < len(masks) - 1
+                    and (c := slashes.classify(m))[0].startswith("slash") and c[1] >= SLASH_LIKENESS}
+        slash = max(likeness, key=likeness.get, default=None)
         if slash is None:
             continue
         n, m = _digits(_split(masks[:slash], digits), digits), _digits(_split(masks[slash + 1:], digits), digits)
@@ -627,8 +639,8 @@ def _count(screen: np.ndarray, card: Rect, lines: list[tuple[Rect, str]], vision
             if i and (x - (found[i - 1][0] + found[i - 1][1].shape[1]) > COUNT_GAP * mask.shape[0] or mask.shape[0] > tall):
                 break
             pieces.append(mask)
-        if len(pieces) < 2:
-            continue
+        if len(pieces) < 2 or found[0][0] > COUNT_X * card.w:
+            continue  # (no "x": lost in the card's art, a Lightning Spell's, and its "11" read as 1 with the first 1 taken for it)
         digits = _digits(_split([(0, p) for p in pieces[1:]], font), font)  # (the first is the "x")
         if digits.isdigit() and 0 < int(digits) < 1000:
             return int(digits)
@@ -675,6 +687,10 @@ def _read_row(game: Game, screen: np.ndarray, band: Rect, row: str, lines, visio
                 area, visible = _shown_art(screen, card, shown)
                 unit = None if visible is not None and visible < MIN_SHOWN else _best(area, pictures, (row,), visible)
                 if unit is None:
+                    from farmbot.tasks import recipes
+
+                    if recipes._activate(screen, card):  # (not read: taken out of the row, it couldn't be put back)
+                        raise ArmyReadError(f"a super troop that isn't active is in it (the {n} {row} card)")
                     raise ArmyReadError(f"a {row} card the bot has no picture for (the {n})")
                 if unit in here:  # (a unit shows once in a row: two cards can't both be it)
                     raise ArmyReadError(f"two {row} cards look like the same unit ({_name(unit)})")
@@ -710,6 +726,28 @@ def _name(unit: int) -> str:
     from farmbot import army
 
     return army.name_of(unit) or str(unit)
+
+
+def _without_art(entries: list[Entry], used: int) -> list[Entry]:
+    """``entries`` with one count shortened to its first digits, if they fill
+    more than the row's label says (``used``) and only that makes them add
+    up: a white streak of the card's art beside its "xN" read as one digit
+    more (live, 26 Dec: 7 Lightning Spells read as 72). Else as they are."""
+    from farmbot import army
+
+    sizes = [army.housing(e["id"]) for e in entries]
+    if not all(isinstance(size, int) and size > 0 for size in sizes):
+        return entries
+    over = sum(size * e["count"] for size, e in zip(sizes, entries)) - used
+    if over <= 0:
+        return entries
+    fits = [(i, int(said[:n])) for i, e in enumerate(entries) for said in (str(e["count"]),)
+            for n in range(1, len(said)) if (e["count"] - int(said[:n])) * sizes[i] == over]
+    if len(fits) != 1:
+        return entries
+    at, count = fits[0]
+    log.info("My Army: %d %s, not %d: the row's label says so", count, _name(entries[at]["id"]), entries[at]["count"])
+    return [{**e, "count": count} if i == at else e for i, e in enumerate(entries)]
 
 
 def _check_row(row: str, entries: list[Entry], used: int) -> None:
@@ -757,7 +795,8 @@ def _glyph_counts(read: dict[str, tuple[Rect, int, int]], screen: np.ndarray, vi
 
 def _hero_columns(screen: np.ndarray, troop: Rect) -> list[Rect]:
     """The hero columns, left of the troops: runs of their purple across the
-    pixel rows near their tops."""
+    pixel rows near their tops (a hero being upgraded has a grey one: not
+    among them)."""
     y = int(troop.y + HERO_ROW * troop.h)
     right = max(int(troop.x - CARDS_LEFT * troop.h), 0)
     hsv = cv2.cvtColor(screen[y:y + int(HERO_ROWS * troop.h), :right], cv2.COLOR_BGR2HSV)
@@ -873,7 +912,7 @@ def read_army(game: Game, heroes: bool = True, unread: set[str] | None = None) -
     size = card_size(screen, bands)
     for row, band in bands.items():
         try:
-            entries = _read_row(game, screen, band, row, lines, vision, pictures, size)
+            entries = _without_art(_read_row(game, screen, band, row, lines, vision, pictures, size), read[row][1])
             _check_row(row, entries, read[row][1])
         except ArmyReadError as exc:
             if unread is None:
@@ -890,7 +929,7 @@ def read_army(game: Game, heroes: bool = True, unread: set[str] | None = None) -
     troop = labels["troop"][0]
     columns = _hero_columns(screen, troop)
     if "hero" in read:
-        if len(columns) != read["hero"][1]:
+        if len(columns) != read["hero"][1]:  # (its n, not its room: a hero being upgraded isn't counted)
             raise ArmyReadError(f"{len(columns)} hero columns found, the heroes' label says {read['hero'][1]}")
     elif columns:
         raise ArmyReadError("the heroes' label can't be read")

@@ -77,5 +77,5 @@ def advice(old: str, new: str, problems: list[str]) -> str:
     """What to tell the user when the game updated from ``old`` to ``new``
     and ``problems`` were seen."""
     return (f"The game updated from {old} to {new}, and COCFARM may not see it as before: "
-            + "; ".join(problems) + ". If attacks or upgrades go wrong, update COCFARM (Advanced → App → "
-            "Check now), or teach the changed buttons again (Advanced → Pictures).")
+            + "; ".join(problems) + ". If attacks or upgrades go wrong, update COCFARM (Settings → App → "
+            "Check now), or teach the changed buttons again (Settings → Pictures).")

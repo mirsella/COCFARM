@@ -10,7 +10,7 @@ size, each battle starts its sides and points somewhere new, and heroes
 and their abilities each get their own moment.
 
 Every function takes the game's ``random.Random``, so tests can seed it.
-With ``on`` False (that habit switched off on the "Like a person" page)
+With ``on`` False (that habit switched off on the "Like a person" tab)
 each one gives the plain value back. Each habit that takes time also says
 how much it adds on average (the ``*_extra`` functions), so the page can
 tell what switching it on would cost, even while it's off.
@@ -50,13 +50,13 @@ HABITS = (
           "(written to the touchscreen; a plain swipe where that isn't possible).", "touch"),
     Habit("fatigue", "Slow down over a session",
           "Waits between taps grow a little the longer it has played without a break: up to a quarter longer "
-          "after an hour. A break (When to play) makes it fresh again.", "touch"),
+          "after an hour. A break (How it plays) makes it fresh again.", "touch"),
     Habit("chore_order", "Village jobs in a new order",
           "Collecting, the loot cart and gravestones (and the clan chat and Clan Capital) go in a different order "
           "each round; on the builder base, the Clock Tower and the elixir cart. The collectors are emptied "
           "every few rounds, give or take two, not on the dot.", "village"),
     Habit("odd_hours", "Start and stop off the hour",
-          "With playing hours set (When to play), each day it starts 5-25 minutes into the first hour and stops "
+          "With playing hours set (How it plays), each day it starts 5-25 minutes into the first hour and stops "
           "5-25 minutes before the last one ends.", "village"),
     Habit("offline_breaks", "Close the game when not playing",
           "On a break, outside your playing hours and once the day's attacks are done, the game is closed (the "

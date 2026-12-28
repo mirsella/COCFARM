@@ -1,7 +1,8 @@
 """Build COCFARM (farmbot) as a folder with COCFARM.exe in it, and zip it.
 
     pip install -e . pyinstaller
-    python packaging/build.py
+    python packaging/build.py            # texts may still wait for their translation
+    python packaging/build.py --release  # none may: what the workflow runs for a release
 
 Run it on Windows to get a Windows exe (PyInstaller can't cross-compile);
 the GitHub Actions "windows-exe" workflow does that on every push, and
@@ -61,7 +62,7 @@ Automating Clash of Clans breaks Supercell's Terms of Service.
 UNUSED_FILES = [
     "cv2/opencv_videoio_ffmpeg*.dll",  # video codecs
     "PySide6/opengl32sw.dll",  # software OpenGL fallback
-    "PySide6/QtOpenGL.pyd",
+    "PySide6/QtOpenGL.pyd", "PySide6/Qt6OpenGL.dll",  # (no other file in the build loads it)
     "PySide6/Qt6Pdf.dll", "PySide6/Qt6Qml*.dll", "PySide6/Qt6Quick*.dll", "PySide6/Qt6VirtualKeyboard.dll",
     "PySide6/translations",
     "PySide6/plugins/tls", "PySide6/plugins/networkinformation", "PySide6/plugins/platforminputcontexts",
@@ -119,6 +120,24 @@ def make_zip(folder: Path, archive: Path) -> Path:
     return archive
 
 
+def languages_ready(problems: list[str], release: bool) -> bool:
+    """Whether the language files (``problems``: what locales.check found)
+    allow a build. New and changed texts are translated in one pass at a
+    release, so only a release needs them all: any other build names them
+    and goes on. Anything else wrong stops every build."""
+    import locales
+
+    waiting = [] if release else [p for p in problems if locales.waits(p)]
+    wrong = [p for p in problems if p not in waiting]
+    if waiting:
+        texts = {p.split(": ", 1)[1] for p in waiting if locales.NEEDED in p}
+        print(f"warning: {len(texts)} text(s) wait for their translation (shown in English until the next release):\n  "
+              + "\n  ".join(sorted(texts)), file=sys.stderr)  # (stderr: takes any character on any console)
+    if wrong:
+        print("error: the language files need work first:\n  " + "\n  ".join(wrong), file=sys.stderr)
+    return not wrong
+
+
 def main() -> int:
     # dist/COCFARM is a working COCFARM once run (the Start menu may point to
     # it): its settings and accounts would go with it.
@@ -127,13 +146,10 @@ def main() -> int:
         print(f"error: {APP} holds a COCFARM's own data ({', '.join(kept)}); "
               "move them somewhere safe (or delete them) first", file=sys.stderr)
         return 1
-    # Every language says what the English says: a text changed since it was translated stops the build.
     sys.path.insert(0, str(ROOT / "packaging"))
     import locales
 
-    problems = locales.check()
-    if problems:
-        print("error: the language files need work first:\n  " + "\n  ".join(problems), file=sys.stderr)
+    if not languages_ready(locales.check(), release="--release" in sys.argv[1:]):
         return 1
     shutil.rmtree(DIST, ignore_errors=True)
     shutil.rmtree(ROOT / "build", ignore_errors=True)
@@ -145,6 +161,7 @@ def main() -> int:
         "--add-data", f"{ROOT / 'farmbot' / 'profiles'}{os.pathsep}farmbot/profiles",
         "--add-data", f"{ROOT / 'locales'}{os.pathsep}locales",  # the window's languages (farmbot/i18n.py)
         "--add-data", f"{ROOT / 'farmbot' / 'ocr.ps1'}{os.pathsep}farmbot",  # Windows' OCR: reads player names
+        "--add-data", f"{ROOT / 'farmbot' / 'attack_knowledge.json'}{os.pathsep}farmbot",  # what suits each army
         "--add-data", f"{ROOT / 'farmbot' / 'ocr_lines.ps1'}{os.pathsep}farmbot",  # and finds war maps' text
         # Their modules only: --collect-all also copied their source next to
         # the exe (4 MB, 3 MB of it Fluent's pictures), which runs from the

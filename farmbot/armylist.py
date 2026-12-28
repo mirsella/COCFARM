@@ -19,11 +19,12 @@ FILE = "armies.json"
 VERSION = 1
 MAX_NAME = 40
 DEFAULT_NAME = "My army"
+OWN_NAME = "The army you had before"  # the player's, from before the bot changed it (armydata.own)
 
 
 @dataclass
 class Choice:
-    kind: str  # "none" | "army" | "recipe" | "unsaved"
+    kind: str  # "none" | "army" | "recipe" | "unsaved" | "builtin" (a strategy's) | "own" (OWN_NAME)
     name: str  # "" for none
     army: list | None  # entries; None = a recipe not read (or couldn't be read)
     unreadable: bool = False  # a recipe read but whose totals didn't add up
@@ -94,9 +95,12 @@ def _clean(name: str) -> str:
 
 
 def unique(data: dict, name: str, *, exclude: str | None = None) -> str:
-    """``name`` cleaned up, with " 2", " 3"... if an army already has it."""
+    """``name`` cleaned up, with " 2", " 3"... if an army already has it
+    (or a built-in strategy's: ``strategies.bringing`` goes by the name)."""
+    from farmbot import strategies
+
     name = _clean(name)
-    taken = {k for k in data["armies"] if k != exclude}
+    taken = {k for k in data["armies"] if k != exclude} | set(strategies.BY_NAME) | {OWN_NAME}
     if name not in taken:
         return name
     n = 2
@@ -112,6 +116,18 @@ def add_army(data: dict, name: str, entries: list) -> str:
     name = unique(data, name)
     data["armies"][name] = [dict(e) for e in entries]
     return name
+
+
+def _same(a: list, b: list) -> bool:
+    def units(entries: list) -> list:
+        return sorted((e.get("id"), e.get("count")) for e in entries if isinstance(e, dict))
+
+    return units(a) == units(b)
+
+
+def keep(data: dict, name: str, entries: list) -> str:
+    """``entries`` in the list, under ``name`` or the name the same army has there; its name."""
+    return next((n for n, there in data["armies"].items() if _same(there, entries)), None) or add_army(data, name, entries)
 
 
 def rename(data: dict, old: str, new: str) -> str:
@@ -156,18 +172,29 @@ def _recipe_choice(item: list) -> Choice:
     return Choice("recipe", item[0], item[1], bool(item[2]))
 
 
-def choices(data: dict, profile: str) -> list[Choice]:
+def choices(data: dict, profile: str, builtin: list[tuple[str, list]] = (), own: list | None = None) -> list[Choice]:
+    """The dropdown: none, the army the player had (``own``), the saved
+    armies A to Z, ``profile``'s recipes in the game's order, then the
+    built-in strategies' armies (``builtin``: name, entries)."""
     out = [Choice("none", "", None)]
+    if own:
+        out.append(Choice("own", OWN_NAME, own))
     for name in sorted(data["armies"], key=str.casefold):
         out.append(Choice("army", name, data["armies"][name]))
     for item in data["recipes"].get(profile, {}).get("list", []):
         out.append(_recipe_choice(item))
-    return out
+    return out + [Choice("builtin", name, entries) for name, entries in builtin]
 
 
 def picked(data: dict, profile: str, attack) -> Choice:
     """What the dropdown shows for these attack settings."""
+    from farmbot import strategies
+
     if attack.army:
+        if strategies.bringing(attack) is not None:
+            return Choice("builtin", attack.army_name, attack.army)
+        if attack.army_name == OWN_NAME:
+            return Choice("own", OWN_NAME, attack.army)
         saved = data["armies"].get(attack.army_name)
         if saved is not None and saved == attack.army:
             return Choice("army", attack.army_name, saved)
@@ -182,7 +209,7 @@ def picked(data: dict, profile: str, attack) -> Choice:
 
 def apply(attack, choice: Choice) -> None:
     """Make ``choice`` the attack settings' army: exactly one of army and recipe."""
-    if choice.kind in ("army", "unsaved"):
+    if choice.kind not in ("recipe", "none"):
         attack.army = [dict(e) for e in choice.army or []]
         attack.army_name = choice.name
         attack.recipe = ""
@@ -204,6 +231,7 @@ def adopt(data: dict, profile: str, attack) -> bool:
         note_recipe(data, profile, attack.recipe)
         changed = before != json.dumps(data["recipes"].get(profile))
     if attack.army and not attack.army_name:
-        attack.army_name = add_army(data, DEFAULT_NAME, attack.army)
-        changed = True
+        before = len(data["armies"])
+        attack.army_name = keep(data, DEFAULT_NAME, attack.army)
+        changed = changed or len(data["armies"]) != before
     return changed

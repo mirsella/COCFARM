@@ -59,6 +59,11 @@ WEEKEND_HOURS = 72
 MAX_RAIDS = 6  # raid attacks a weekend (5, and a bonus one)
 # The last raid_capital's raids: (district, % before, % after), None where unread.
 results: list[tuple[str, int | None, int | None]] = []
+# What kept the last raid_capital from raiding, when it's for the player to know ("" for nothing).
+problem = ""
+ARMY_NOT_FULL = ("The capital army isn't full, so the game won't raid with it. Fill it in the game: "
+                 "Clan Capital, a district's Attack, Edit army.")
+MAP_NOT_OPEN = "The raid map didn't open, so no raids were made. It's tried again every hour."
 
 # The raid map is drawn the same for every clan: each district's stars (the
 # middle one) and the district's building, which is tapped to pick it.
@@ -366,6 +371,8 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
     Returns how many raids were made; raises NotAllowed when the game
     refuses them for this weekend. ``history``: the account's raid results
     (which army did what on which district), for picking the army."""
+    global problem
+    problem = ""
     results.clear()
     if not ready(game):
         return 0
@@ -381,6 +388,7 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
     try:
         if not _open_raid_map(game):
             log.warning("Clan Capital: the raid map didn't open")
+            problem = MAP_NOT_OPEN
             return 0
         while done < MAX_RAIDS and _raid_once(game, cfg, history):
             done += 1
@@ -595,6 +603,8 @@ def _raid_once(game: Game, cfg, history: Path | None = None) -> bool:
     if go is None or not _coloured(game.screen, go, hue=(35, 85)):
         log.warning("Clan Capital: the capital army isn't full, so the game won't attack with it; "
                     "fill it in the game (Edit army)")
+        global problem
+        problem = ARMY_NOT_FULL
         game.click(T.CLOSE)
         return False
     game.tap_match(go)
@@ -616,7 +626,9 @@ def _raid_once(game: Game, cfg, history: Path | None = None) -> bool:
     after = _log_result(game, name, middle, font, before)
     results.append((name, before, after))
     if plan is not None and before is not None and after is not None:
-        capital_army.note_result(history, name, plan.name, after - before)
+        share = capital_army.share_of_left(before, after)
+        if share is not None:
+            capital_army.note_result(history, name, plan.name, share)
     return True
 
 
@@ -851,7 +863,6 @@ def enemy_bars(screen: np.ndarray) -> list[tuple[int, int]]:
 
 
 def _bars(screen: np.ndarray) -> list[tuple[int, int]]:
-    
     top, bottom = bar_area(screen.shape[0])
     hsv = cv2.cvtColor(screen[top:bottom], cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]

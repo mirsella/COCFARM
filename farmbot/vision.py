@@ -10,6 +10,7 @@ on phones), matched as well.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import weakref
@@ -23,6 +24,8 @@ import numpy as np
 from farmbot import imagefile, native
 from farmbot.geometry import Rect
 from farmbot.text import Font, TextStyle
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -223,8 +226,14 @@ def _half(area: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def _scores(image: np.ndarray, picture: np.ndarray, bar: float) -> np.ndarray:
     """The score of ``picture`` at every place in ``image``; with the Rust search, 0 for those under ``bar``."""
+    # The Rust matcher shrinks this already half-size picture again. If a
+    # one-pixel shift changes it as much as its entire contrast, that extra
+    # reduction can miss a perfect match (End Battle on a narrow screen).
     search = native.search(image)
     if search is None:
+        return cv2.matchTemplate(image, picture, cv2.TM_CCOEFF_NORMED)
+    if np.diff(picture.astype(np.int16), axis=0).std() >= picture.std():
+        log.debug("Matching detailed %s template with OpenCV to avoid further downsampling", picture.shape)
         return cv2.matchTemplate(image, picture, cv2.TM_CCOEFF_NORMED)
     scores = np.zeros((image.shape[0] - picture.shape[0] + 1, image.shape[1] - picture.shape[1] + 1), np.float32)
     hits = search.hits(picture, bar)
@@ -364,6 +373,23 @@ def _scale_pool() -> ThreadPoolExecutor:
         return _scale_executor
 
 
+# A name with a folder of pictures (the Air Defense at each level, the dark elixir
+# storage) is looked for picture by picture; over much of a screen that is a third
+# of a second, so they are looked for side by side. Threads of their own: Game's
+# (game.find_pool) wait for these, and these for _scale_pool's, never the other way.
+SIDE_BY_SIDE = 4  # pictures at least
+SIDE_BY_SIDE_AREA = 200_000  # px looked at, at least: a small region is done sooner than handed out
+_picture_executor: ThreadPoolExecutor | None = None
+
+
+def picture_pool() -> ThreadPoolExecutor:
+    global _picture_executor
+    with _scale_lock:
+        if _picture_executor is None:
+            _picture_executor = ThreadPoolExecutor(SCALE_THREADS, thread_name_prefix="farmbot-picture")
+        return _picture_executor
+
+
 class Vision:
     def __init__(self, library: TemplateLibrary, default_threshold: float = 0.85, adaptive: bool = True):
         self.library = library
@@ -409,81 +435,91 @@ class Vision:
         ``name``'s pictures found (the rest, not on screen, would each be
         ruled out at a dozen sizes)."""
         threshold = self.default_threshold if threshold is None else threshold
-        matches: list[Match] = []
-        masks = getattr(self.library, "mask", lambda _: None)
-        for tname, image in self.library.get(name):
-            if first and matches:
-                break
-            mask = masks(tname)
-            if mask is not None:
-                # A cut-out (map objects, seen at the map's one size): its own size only.
-                matches.extend(match_template(screen, image, threshold, region, tname, mask=mask))
-                continue
-            cached = self.scales.get(tname, 1.0)
-            found = match_template(screen, _resized(image, cached), threshold, region, tname)
-            if found and tname not in self.scales:
-                # Seen at its own size: later misses mean it isn't there, so
-                # they skip the look at the window size below (half the work).
+        pictures = self.library.get(name)
+        if first:
+            for tname, image in pictures:
+                hits = self._find_picture(screen, tname, image, threshold, region)
+                if hits:
+                    return hits
+            return []
+        area = _crop(screen, region)[0]
+        if len(pictures) < SIDE_BY_SIDE or area.shape[0] * area.shape[1] < SIDE_BY_SIDE_AREA:
+            found = [self._find_picture(screen, tname, image, threshold, region) for tname, image in pictures]
+        else:
+            _half(area)  # (once, for all of them)
+            found = list(picture_pool().map(
+                lambda p: self._find_picture(screen, p[0], p[1], threshold, region), pictures))
+        return sorted((m for hits in found for m in hits), key=lambda m: -m.score)
+
+    def _find_picture(self, screen: np.ndarray, tname: str, image: np.ndarray, threshold: float,
+                      region: Rect | None) -> list[Match]:
+        """Where one of a name's pictures matches (what is kept from look to look is kept
+        per picture, so several can be looked for at once)."""
+        mask = getattr(self.library, "mask", lambda _: None)(tname)
+        if mask is not None:
+            # A cut-out (map objects, seen at the map's one size): its own size only.
+            return match_template(screen, image, threshold, region, tname, mask=mask)
+        cached = self.scales.get(tname, 1.0)
+        found = match_template(screen, _resized(image, cached), threshold, region, tname)
+        if found and tname not in self.scales:
+            # Seen at its own size: later misses mean it isn't there, so
+            # they skip the look at the window size below (half the work).
+            self.scales[tname] = 1.0
+        if not found and cached != 1.0 and tname not in self.fixed_scales:
+            # A size learned once (say, mid-animation) can be wrong for
+            # good: fall back to the picture's own size.
+            found = match_template(screen, image, threshold, region, tname)
+            if found:
                 self.scales[tname] = 1.0
-            if not found and cached != 1.0 and tname not in self.fixed_scales:
-                # A size learned once (say, mid-animation) can be wrong for
-                # good: fall back to the picture's own size.
-                found = match_template(screen, image, threshold, region, tname)
-                if found:
-                    self.scales[tname] = 1.0
-            if not found and self.scales.get(tname) == 1.0 and self.window_scale != 1.0 and self._two_sizes(tname):
-                found = match_template(screen, _resized(image, self.window_scale), threshold, region, tname)
-                if found:
-                    self.scales[tname] = self.window_scale
-            # Seen at its own size once, it may still really be the window size: a
-            # button that only just passes at its own size (the Next button on an
-            # 860 x 672 screen, popping in) mustn't lock that size in. Looked at
-            # again now and then (each look costs a match).
-            relook = self.scales.get(tname) == 1.0 and tname not in self.fixed_scales
-            # Nor may a size learned as a window popped in (Find Now! at 1.06x, drawn at 1.10x
-            # once open): it's measured again when the picture comes nearer at it, and now and then.
-            learned = cached != 1.0 and tname not in self.fixed_scales
-            if not found and self.adaptive and self.window_scale != 1.0 and (
-                    relook or tname not in self.scales
-                    or (learned and self._ready(
-                        tname, at_learned := self._near_size(screen, image, region, threshold, [cached])[0]))):
-                sizes, near = None, 0.0
-                if relook:
-                    # One look at the window size, between rests.
-                    if self._ready(tname) or self._there_now(screen, image, tname, threshold, region):
-                        if match_template(screen, _resized(image, self.window_scale), threshold - ADAPTIVE_NEAR, region):
-                            sizes = [1.0, self.window_scale]
-                        else:
-                            # ... or at any other size (caught popping in, on a phone).
-                            near, size = self._near_size(screen, image, region, threshold)
-                            if near >= threshold - ADAPTIVE_NEAR:
-                                sizes = [size]
-                            else:
-                                self._rest[tname] = (ADAPTIVE_REST, 0.0)
-                else:
-                    # Most misses are buttons that simply aren't on screen: a quick
-                    # look at each likely size, on a half-size screenshot, rules
-                    # them out before the fine search. (Some screens, phones among
-                    # them, draw windows a little off these sizes: close to one is
-                    # worth the search, around the size that came closest.)
-                    near, size = self._near_size(screen, image, region, threshold)
-                    if near >= threshold - ADAPTIVE_NEAR and (
-                            self._ready(tname, near) or self._there_now(screen, image, tname, threshold, region)):
-                        sizes = [size]
-                    elif learned and near < threshold - ADAPTIVE_NEAR:
-                        if native.LIBRARY is not None:  # (near may be higher than it came: _near_size)
-                            near = min(near, at_learned)
-                        self._rest[tname] = (ADAPTIVE_REST, near)
-                if sizes:
-                    scale, score = best_scale(screen, image, sizes, region, threshold - 0.01)
-                    if score >= threshold:
-                        self.scales[tname] = scale
-                        found = match_template(screen, _resized(image, scale), threshold, region, tname)
+        if not found and self.scales.get(tname) == 1.0 and self.window_scale != 1.0 and self._two_sizes(tname):
+            found = match_template(screen, _resized(image, self.window_scale), threshold, region, tname)
+            if found:
+                self.scales[tname] = self.window_scale
+        # Seen at its own size once, it may still really be the window size: a
+        # button that only just passes at its own size (the Next button on an
+        # 860 x 672 screen, popping in) mustn't lock that size in. Looked at
+        # again now and then (each look costs a match).
+        relook = self.scales.get(tname) == 1.0 and tname not in self.fixed_scales
+        # Nor may a size learned as a window popped in (Find Now! at 1.06x, drawn at 1.10x
+        # once open): it's measured again when the picture comes nearer at it, and now and then.
+        learned = cached != 1.0 and tname not in self.fixed_scales
+        if not found and self.adaptive and self.window_scale != 1.0 and (
+                relook or tname not in self.scales
+                or (learned and self._ready(
+                    tname, at_learned := self._near_size(screen, image, region, threshold, [cached])[0]))):
+            sizes, near = None, 0.0
+            if relook:
+                # One look at the window size, between rests.
+                if self._ready(tname) or self._there_now(screen, image, tname, threshold, region):
+                    if match_template(screen, _resized(image, self.window_scale), threshold - ADAPTIVE_NEAR, region):
+                        sizes = [1.0, self.window_scale]
                     else:
-                        self._rest[tname] = (ADAPTIVE_REST, near)
-                        self._nearly.add(tname)
-            matches.extend(found)
-        return sorted(matches, key=lambda m: -m.score)
+                        # ... or at any other size (caught popping in, on a phone).
+                        near, size = self._near_size(screen, image, region, threshold)
+                        if near >= threshold - ADAPTIVE_NEAR:
+                            sizes = [size]
+                        else:
+                            self._rest[tname] = (ADAPTIVE_REST, 0.0)
+            else:
+                # Most misses are buttons that simply aren't on screen: a quick
+                # look at each likely size, on a half-size screenshot, rules
+                # them out before the fine search. (Some screens, phones among
+                # them, draw windows a little off these sizes: close to one is
+                # worth the search, around the size that came closest.)
+                near, size = self._near_size(screen, image, region, threshold)
+                if near >= threshold - ADAPTIVE_NEAR and (
+                        self._ready(tname, near) or self._there_now(screen, image, tname, threshold, region)):
+                    sizes = [size]
+                elif learned and near < threshold - ADAPTIVE_NEAR:
+                    if native.LIBRARY is not None:  # (near may be higher than it came: _near_size)
+                        near = min(near, at_learned)
+                    self._rest[tname] = (ADAPTIVE_REST, near)
+            if sizes:
+                scale, score = best_scale(screen, image, sizes, region, threshold - 0.01)
+                if score >= threshold:
+                    self.scales[tname] = scale
+                    found = match_template(screen, _resized(image, scale), threshold, region, tname)
+        return found
 
     def _near_size(self, screen: np.ndarray, image: np.ndarray, region: Rect | None, threshold: float,
                    sizes: list[float] | None = None) -> tuple[float, float]:

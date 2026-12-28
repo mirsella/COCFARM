@@ -18,6 +18,221 @@ from farmbot.update import STATE, _load, _save, parse_version
 KINDS = ["New", "Improved", "Fixed"]
 
 NOTES: dict[str, list[tuple[str, str, str]]] = {
+    "1.16.0": [
+        ("Fixed", "The first tour fits small screens",
+         "On a small laptop screen with Windows' scale at 125% or more, the tour's Next button and the window's title "
+         "bar were off the screen. COCFARM is now drawn to fit."),
+        ("Improved", "Problems say what to do",
+         "A game in another language, a missing emulator instance, an emulator run as administrator, or a folder "
+         "COCFARM can't save in: each is named, with the way out. The tour's check says what keeps your village from "
+         "loading, and a farm waiting to start again shows what went wrong."),
+        ("Improved", "Builder Base troops all go in and fight",
+         "Troops the game didn't take at first are sent again, from another spot if needed. Hurt troops still use their "
+         "ability."),
+        ("Fixed", "One account, one profile",
+         "An account whose name reads a little differently no longer gets a second or third profile. Copies you already "
+         "have are kept, and COCFARM tells you which they are."),
+        ("Fixed", "Battles no longer hang behind a firewall",
+         "When a firewall on the PC held back COCFARM's connection to the emulator, every tap waited 30 seconds. It "
+         "now switches to a second way in after 3 seconds."),
+        ("Improved", "Quicker rounds while all upgrades are busy",
+         "With every builder, the laboratory and the pet house busy, the list of upgrades is opened every 10 minutes "
+         "or once a builder is free, not before every battle."),
+        ("Improved", "Quicker past the bases you don't want",
+         "The next base's loot is read while it loads, so skipping a base takes up to a second less. It's still read "
+         "twice, and the pause after Next is as long as before."),
+        ("Fixed", "Any one is enough took every base",
+         "With one of the minimums at 0, every base was attacked. Now only the minimums you set count."),
+        ("Fixed", "War attacks that were lost or left unused",
+         "A war or ranked attack is fought even if its base loads slowly or the connection drops. In the last 3 hours "
+         "it plays, any base under 3 stars is attacked if there's no other, and stars are checked again just before "
+         "Attack!."),
+        ("Fixed", "The clan war comes before closing for upgrades",
+         "With Close COCFARM between upgrades on, war attacks, war donations and ranked attacks are now made before it "
+         "closes."),
+        ("Fixed", "Back in time for the clan war",
+         "Closed or paused while every builder is busy, COCFARM now comes back when battle day begins, and for the war's "
+         "last hours if you have attacks left, not just for the next upgrade."),
+        ("New", "Your army is checked before war attacks",
+         "Before war and ranked attacks the bot looks at your army. An army recipe you changed since is used again, and "
+         "you're told what's missing: heroes, spells, Clan Castle troops. If the bot asks your clan for troops, a war "
+         "attack waits up to 30 minutes for them, never in the war's last hours."),
+        ("Improved", "No time lost on wars you're not in",
+         "An account that isn't in the clan war, or has no attacks left, looks at it once or twice and then leaves it "
+         "alone until the next one."),
+        ("Improved", "Flying and ground armies told apart better",
+         "It goes by how much of the army flies, not by how many cards do. The way in, the Grand Warden and Air "
+         "Defense targets follow from it."),
+        ("Improved", "Heroes the game won't let down",
+         "They are tried further out from the base, with the army behind them. If a side takes no hero at all, the attack "
+         "moves to another side before the army and spells go in. Troops the game refuses are tried further out too, so "
+         "the army stays with its heroes."),
+        ("Improved", "A hero walk without its hero",
+         "If the Archer Queen isn't in the army, the Royal Champion walks instead, and the other way round."),
+        ("Improved", "Less time lost in battles",
+         "With an army too big for one screen, heroes already sent are no longer tapped again and still use their "
+         "abilities. An empty slot isn't taken for Clan Castle troops, and nothing is waited for that didn't go down."),
+        ("Improved", "Donations reach every request",
+         "Requests further up the clan chat are filled too. When others fill a Clan Castle meanwhile, COCFARM gives what "
+         "still fits and goes on, and a troop request that couldn't be sent is tried again the next round."),
+        ("Improved", "Stays quick when left on for days",
+         "COCFARM used more and more memory while an upgrade was running. It now stays the same for weeks, and a long "
+         "history no longer holds the window up after each battle."),
+        ("New", "Learn from my battles",
+         "Home village → Attacking: COCFARM tries small attack changes, one at a time, and keeps what does better for your "
+         "army. Off until you turn it on; your own settings are never changed."),
+        ("New", "Pick what your Lightning Spells hit",
+         "Home village → Army → Lightning goes for: an Air Defense, a Wizard Tower, the Monolith and more. They "
+         "land at its corner, so the buildings beside it are hit too."),
+        ("Improved", "Strong defenses are found more often",
+         "Inferno Towers of every level, far more Scattershots, and the newest Firespitters, Revenge Towers and Air "
+         "Defenses are seen on enemy bases when an attack is planned."),
+        ("Improved", "Faster Revive Spells",
+         "The next fallen hero is brought back right after the first, instead of after a long wait with the spell selected."),
+        ("Fixed", "A lost connection before or during a battle",
+         "COCFARM taps Try Again at once and attacks again, instead of waiting for the battle to end with no troops sent."),
+        ("Improved", "Change settings in words, understood better",
+         "Break times, playing hours and plain orders like \"stop attacking\" are now read by COCFARM itself. A number "
+         "you didn't give is never set, and turning attacks off is no longer shown as turning them on."),
+        ("Improved", "AI suggestions stick to your numbers",
+         "What to do next is picked only from steps your loot, searches and attacks call for, with the numbers behind it."),
+        ("Fixed", "Slow answers from Ollama",
+         "On some PCs every question waited up to 20 seconds before Ollama even got it. It's now asked right away."),
+        ("Improved", "The attack commander uses Rage your way",
+         "With \"Rage ahead of the troops\" on, it now follows that setting, and it learns from damage as well as stars."),
+        ("Improved", "Clan Games challenges with full storages",
+         "A home village challenge that's going is finished though your storages are full, as in the Builder Base."),
+        ("New", "Switch accounts by Builder Base attacks",
+         "Farms → Or every so many in the Builder Base: those attacks counted by themselves. Farms that play only the "
+         "Builder Base now switch after their attacks too: before, they never did."),
+        ("Fixed", "Builder Base battles that lose connection",
+         "COCFARM now notices within seconds and plays on, instead of waiting for a result that never comes."),
+        ("Improved", "Farms come back after a long outage",
+         "A farm that keeps failing, say with the internet down all night, now tries again every hour instead of "
+         "stopping for good. After a single failed round it plays on right away."),
+        ("Fixed", "War battles aren't given up after a hiccup",
+         "If something goes wrong in a war or ranked battle, COCFARM sends what's left of your army and lets the battle play "
+         "out, instead of surrendering it."),
+        ("Fixed", "New buildings in the upgrade list",
+         "A building marked New, with its name in green, no longer keeps COCFARM from knowing what's left to upgrade."),
+        ("Improved", "War attacks made from the Builder Base too",
+         "A farm playing the Builder Base sails home every half hour while war attacks are on, and makes the ones left."),
+        ("Improved", "Fewer war attacks left unused",
+         "In a war's last 3 hours, if no base fits your settings, COCFARM attacks one where stars can still be won."),
+        ("Improved", "Full storages don't hold up the search",
+         "Once a storage is full, bases aren't turned down for holding too little of it. With gold and elixir full, "
+         "COCFARM looks for dark elixir alone. Your minimums stay as you set them."),
+        ("Fixed", "You're told when raids can't be made",
+         "On a Raid Weekend, if the capital army isn't full or the raid map won't open, you get a message instead of "
+         "missing the weekend's raids without knowing."),
+        ("Fixed", "Raid armies are judged fairly",
+         "With \"Pick the army\" on, an army that finishes off a nearly destroyed district now counts as a success."),
+        ("New", "Fill your clan's war bases",
+         "Wars & raids → Clan wars: on preparation day, COCFARM gives troops to every base on your clan's war map. Pick "
+         "the army and its order (Ice Golem, Furnace, Ice Golem, then Archers to start with), for everyone or for each "
+         "Clan Castle size. Full bases are skipped, and half-filled ones get only what's missing."),
+        ("New", "Farming setups bring their army",
+         "Load a built-in Barch setup on the Attacking tab and COCFARM builds its army too, sized to your camps. Heroes "
+         "and siege machines stay as they are. Turn off \"Use this army too\" to keep your own."),
+        ("New", "Play in the emulator yourself",
+         "How it plays → Hours & breaks → Pause while you play in the emulator: click in its window and the farm stops "
+         "tapping at once, then carries on once you've left it alone for 3 minutes (or as long as you set)."),
+        ("New", "Close the emulator outside your hours",
+         "How it plays → Hours & breaks: the emulator is closed while COCFARM may not play, and opened again when it "
+         "may."),
+        ("New", "Control your farms from the browser page",
+         "Settings → App → Dashboard in a browser → Allow control: start, pause and stop each farm from a browser, "
+         "and change its mode. Each account has its own Start: where accounts share an emulator, the farm switches to the "
+         "one you start once its battle is done. The page now looks like this window, fits phones, tablets and computers, and updates by itself."),
+        ("New", "Every account on the browser page",
+         "Pick an account at the top to see its own loot, attacks and village: who's building what and when it's done, "
+         "the laboratory, the pets and its heroes. On a tablet or computer it's all on one screen."),
+        ("Improved", "A PIN for the browser page",
+         "Set one in Settings → App → PIN and devices and type it once on each device. Without a PIN, other devices can "
+         "only look. The old address with its token no longer works, and \"Open from other devices\" is off until you turn "
+         "it on again."),
+        ("Improved", "A simpler window",
+         "Each page shows the settings most players use. The rest are under a \"More\" row, or show up once you turn on "
+         "the switch they belong to. Nothing was removed, and your settings are kept."),
+        ("New", "Find a setting",
+         "Type a word in the box at the top of the side bar (or press Ctrl+F) and pick the setting: the window opens it."),
+        ("Improved", "Some pages have new names",
+         "When to play and Like a person are now part of How it plays, Advanced is now Settings, the Village tabs are "
+         "now Collecting, and Farms has its own place in the side bar."),
+        ("Improved", "A History you can read at a glance",
+         "Pick today, 7 days, 30 days or all time. Gold, elixir and dark elixir each have their own bars, and the "
+         "attacks are listed day by day."),
+        ("Improved", "A much quicker window",
+         "Pages, settings and the theme change without the window freezing. A page that takes a moment shows its "
+         "outline meanwhile."),
+        ("Improved", "A calmer look",
+         "Settings that belong together sit in one panel, their text is bigger, and only Start stands out."),
+        ("Improved", "Easier settings",
+         "A More row says what you've changed in it, and clicking anywhere on a switch's row turns it."),
+        ("Improved", "What you open stays in view",
+         "Open a section or turn on a switch, and what it brings in moves to the middle of the window. It opens "
+         "smoothly too."),
+        ("Improved", "See what belongs to an open section",
+         "An open section has a box round it in a colour of its own, and one inside another looks different."),
+        ("Improved", "The side bar opens and closes smoothly",
+         "Its names fade and the page moves over with it. Press the button again part-way and it turns round."),
+        ("Fixed", "Scrolling no longer changes a setting",
+         "The mouse wheel only scrolls the page, also when the pointer is over a slider such as Builders to use."),
+        ("Fixed", "Loot totals no longer go below zero",
+         "One storage misread by a digit could take millions off your totals. Such a gain now counts as unknown, in "
+         "your past attacks too."),
+        ("Improved", "All time opens at once",
+         "History keeps every attack, but no longer reads them all each time. All time also shows what each month "
+         "brought, and its bars turn into quarters and years as they add up."),
+        ("Improved", "See what Start will do at a glance",
+         "Ready to farm on the Dashboard shows the village, the bases it attacks, what else it does and when, side by "
+         "side."),
+        ("Fixed", "The Dashboard fits a small window",
+         "Its right side was cut off while B.O.B was being unlocked and the side bar was open."),
+        ("Fixed", "Long links show from their start",
+         "Your Discord webhook and Telegram bot token showed only their end."),
+        ("New", "Undo",
+         "Deleted a mode or a setup, or cleared your army or storage sizes? Press Undo to get it back."),
+        ("Improved", "Clan Games: the bot learns what pays",
+         "It remembers how long each challenge took at your Town Hall and picks the ones with the most points a "
+         "minute. All your accounts share what it learns, and it's kept from month to month."),
+        ("New", "Clan Games: more challenges",
+         "Such as Inferno Towers, Bombs Away!, Lord of Destruction, Gold Storage Raid, Builder Basher, and the ones "
+         "that need a hero you use."),
+        ("Fixed", "Clan Games: loot challenges with full storages",
+         "They count even when nothing fits in your storages, so they're no longer skipped or traded in."),
+        ("Fixed", "Clan Games: the wrong challenge could be started",
+         "The bot now checks which challenge it opened before it starts it."),
+        ("New", "Lightning on the Air Defenses",
+         "War and ranked attacks with an air army now go from one Air Defense to the next, moving on once each is "
+         "destroyed. Home village → Army → Spells → Lightning on the Air Defenses does the same when farming."),
+        ("New", "A commander for your attacks",
+         "Settings → Help → Attack commander, off until you turn it on: it plans war and ranked attacks (the "
+         "side, the waves, the spells) and can give orders during the battle, by COCFARM's own rules or your Ollama."),
+        ("Improved", "Rage waits for your troops on their way in",
+         "With Rage ahead of the troops on, the first Rage Spell is down before your troops are, and the others land "
+         "deeper in the base, so your troops run through them instead of leaving them behind."),
+        ("Fixed", "Troops from reward popups are always sent out",
+         "In special events, a reward's troops could stay on the bar to the end of the battle: when your own army was "
+         "all out already, and with event troops like the Ice Minion."),
+        ("Fixed", "Earthquakes used on every scenery",
+         "On a scenery with the card's own colours, such as a desert, the Earthquake card could be read a little off "
+         "and count as not brought: the walls then stayed up for your troops."),
+        ("New", "Dark elixir mode",
+         "Pick it on the Dashboard to farm dark elixir: Lightning Spells go on the drills, the troops toward the dark "
+         "elixir storage, and the battle ends once most of it is taken. Bring 5 or 6 Lightning Spells."),
+        ("Fixed", "Renaming a profile keeps its modes",
+         "A renamed account lost the modes you had saved for it."),
+        ("Fixed", "Upgrades start right away on the next account",
+         "What the last account had nothing to upgrade for was skipped on the next one too, for up to an hour."),
+        ("Fixed", "League bonus battles go round the whole base",
+         "With opposite sides on, the troops went in from only two."),
+        ("Fixed", "The game closes with nothing left to research",
+         "With Close the game on, a free laboratory with nothing it can start kept the game open while every builder "
+         "was busy."),
+        ("Fixed", "The elixir cart is found wherever it shows",
+         "On the Builder Base, a cart a little out of its usual place on the screen was missed, even when full."),
+    ],
     "1.15.0": [
         ("New", "Modes: pick how an account plays",
          "Dashboard → Mode: Farm, War, Ranked, Donate only, Builder only or Both villages, each with its own army, "
