@@ -100,7 +100,7 @@ def test_the_bot_makes_ranked_attacks_before_farming_and_not_again_for_an_hour(m
     now = [datetime(2026, 11, 10, 12)]
     bot = Bot(game, cfg, now=lambda: now[0])
     calls = []
-    monkeypatch.setattr(ranked, "attacks", lambda g, c, **k: calls.append(1) or 2)
+    monkeypatch.setattr(ranked, "attacks", lambda g, c, back, **k: calls.append(1) or back(True) or back(False) or 2)
     monkeypatch.setattr(game, "zoom_out", lambda **k: None)
     bot.ranked_attacks()
     assert not calls  # off unless switched on
@@ -144,3 +144,43 @@ def test_the_ranked_army_is_made_once_and_only_with_an_attack_to_make(make_game,
     monkeypatch.setattr(ranked.starlog, "record", lambda *a, **k: None)
     done = ranked.attacks(game, Config(), prepare=lambda: made.append(len(tapped)))
     assert made == ([0] if left else []) and done == (1 if left else 0)  # (made before the first battle)
+
+
+@pytest.mark.parametrize("clears", [True, False])
+def test_a_reward_over_battle_is_closed_and_the_menu_tried_again(make_game, monkeypatch, clears):
+    # Seen live: the Star Bonus opened over Battle after a ranked battle, and the attacks left waited an hour.
+    game, _ = make_game(lambda d: None)
+    covered = [True]
+    monkeypatch.setattr(ranked, "open_menu", lambda g: not covered[0])
+    monkeypatch.setattr(ranked, "ranked_button", lambda g: None)
+
+    def settle(g):
+        covered[0] = not clears
+        return screens.Screen.HOME
+
+    monkeypatch.setattr(ranked.screens, "settle", settle)
+    if clears:
+        assert ranked.attacks(game, Config()) == 0
+    else:
+        with pytest.raises(ranked.RankedError):
+            ranked.attacks(game, Config())
+
+
+def test_a_failed_look_is_tried_again_and_loot_joins_the_run_totals(make_game, monkeypatch):
+    game, _ = make_game(lambda d: None)
+    cfg, moved = Config(), []
+    cfg.ranked.enabled = True
+    bot = Bot(game, cfg)
+    game.mobile = SimpleNamespace(before_collection=lambda: "before", transfer=lambda *a: moved.append(a))
+    monkeypatch.setattr(bot, "_settled_resources", lambda: "after")
+
+    def one_then_stuck(g, c, back, **k):
+        back(True)
+        raise ranked.RankedError("covered")
+
+    monkeypatch.setattr(ranked, "attacks", one_then_stuck)
+    for n in (1, 2):
+        with pytest.raises(ranked.RankedError):
+            bot.ranked_attacks()
+        assert bot.session["ranked"] == len(moved) == n
+    assert moved[0] == ("Ranked battle", "before", "after")

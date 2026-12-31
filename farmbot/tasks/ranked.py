@@ -72,13 +72,16 @@ def _to_battle(game: Game) -> bool:
     return attack.into_battle(game, BATTLE_WAIT, "Ranked")
 
 
-def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], None] | None = None) -> int:
+def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], None] | None = None,
+            back: Callable[[bool], None] | None = None) -> int:
     """Every ranked attack there is to make, from the home village and back
     to it. Returns how many were made. ``prepare``: run once, from the home
-    village, when there's an attack to make (the army made for it)."""
+    village, when there's an attack to make (the army made for it).
+    ``back``: run after each one, told whether the home village shows."""
     done = 0
     while done < most:
-        if not open_menu(game):
+        # (A reward may open over Battle a moment after the village shows: dealt with, then tried again.)
+        if not open_menu(game) and not (screens.settle(game) is screens.Screen.HOME and open_menu(game)):
             raise RankedError("the battle menu didn't open; is the home village showing?")
         button = ranked_button(game)
         if button is None:
@@ -101,7 +104,10 @@ def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], Non
             attack.attack_for_keeps(game, cfg)
         starlog.record(game, cfg, "ranked")
         done += 1
-        if screens.settle(game) is not screens.Screen.HOME:
+        home = screens.settle(game) is screens.Screen.HOME
+        if back is not None:
+            back(home)
+        if not home:
             break
     screens.settle(game)  # (closes the battle menu, or whatever a tap left open)
     return done

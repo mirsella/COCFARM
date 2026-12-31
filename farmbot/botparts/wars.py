@@ -90,13 +90,22 @@ class WarsMixin:
             return
         self.checkpoint()
         self.status("Ranked battles")
-        self._ranked_after = now + RANKED_LOOK
         self.game.town_hall = self.village.town_hall if self.village is not None else None  # (for the commander)
         self.game.ledger.begin("home", "battle")
         cfg = self._fight_config("Ranked", self.config.ranked.strategy)
         looks: list[ready.Look | None] = []
-        made = ranked.attacks(self.game, cfg, prepare=lambda: looks.append(self._army_ready("Ranked", cfg)))
-        self.session["ranked"] += made
+        mobile = getattr(self.game, "mobile", None)
+        held = mobile.before_collection() if mobile else None
+
+        def back(home: bool) -> None:
+            nonlocal held
+            self.session["ranked"] += 1
+            if mobile and home:  # (its loot counts in the run's totals)
+                mobile.transfer("Ranked battle", held, self._settled_resources())
+                held = mobile.before_collection()
+
+        made = ranked.attacks(self.game, cfg, prepare=lambda: looks.append(self._army_ready("Ranked", cfg)), back=back)
+        self._ranked_after = now + RANKED_LOOK  # (not after a failure: tried again next round)
         if made:
             log.info("Ranked: %d attack(s) made", made)
             self._tell_missing("Ranked", looks[-1] if looks else None, cfg, now.date())
