@@ -71,6 +71,14 @@ def collect_resources(game: Game, kinds: tuple[str, ...] = ("gold", "elixir", "d
 
 
 CART_BELOW_LABEL = 1.9  # the cart sits this many label heights below its label
+# A phone draws the label bigger than its picture, at a size that changes with the
+# zoom: seen from 0.65 there, with nothing else on 115 screenshots above 0.58.
+PHONE_CART_THRESHOLD = 0.62
+
+
+def cart_threshold(ui_scale: float) -> float:
+    """How alike the loot cart's label must be to its picture."""
+    return PHONE_CART_THRESHOLD if ui_scale > PHONE_UI_SCALE else COLLECTOR_THRESHOLD
 
 
 def collect_loot_cart(game: Game) -> bool:
@@ -80,7 +88,7 @@ def collect_loot_cart(game: Game) -> bool:
     if not (game.has(T.LOOT_CART) and game.has(T.LOOT_CART_COLLECT)):
         return False
     game.refresh()
-    label = game.find(T.LOOT_CART, threshold=COLLECTOR_THRESHOLD)
+    label = game.find(T.LOOT_CART, threshold=cart_threshold(game.ui_scale))
     if label is None:
         return False
     game.tap(label.x, label.y + round(CART_BELOW_LABEL * label.h))

@@ -65,9 +65,9 @@ ANY_SIZE = {T.UPGRADE, T.UPGRADE_MORE, T.ADD_WALL, T.ARMY_ATTACK, T.LOOT_CART, T
             T.DATA_EXPORT, T.EXPORT_COPY}
 ANY_SIZES = (1.3, 1.2, 1.1, 1.4, 0.85)
 OWN_SIZES = {T.ARMY_ATTACK: (0.6, 0.67, 0.74, 0.81),
-             # On a phone, labels over the village's buildings are drawn 1.10-1.14 times
-             # the PC's pictures once the screen is scaled to the buttons (8 sizes).
-             T.LOOT_CART: (1.1, 1.12, 1.14),
+             # On a phone, labels over the village's buildings are drawn 1.08-1.18 times
+             # the PC's pictures once the screen is scaled to the buttons, by the zoom.
+             T.LOOT_CART: (1.08, 1.1, 1.12, 1.14, 1.16, 1.18),
              # "Challenge Progress": 1.04x on a 2400 x 1080 phone, and its small letters fit within 0.02 only.
              T.CG_NOTE: (1.02, 1.04, 1.06, 1.08),
              # More Settings: 1.08x on the same phone (a long line of small letters: within 0.01).

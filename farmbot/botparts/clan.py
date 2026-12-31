@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 
 from farmbot import human
+from farmbot.game import T
 from farmbot.tasks import browse, clan, village
 
 log = logging.getLogger("farmbot.bot")  # (its lines keep the name they had in bot.py)
@@ -25,7 +26,9 @@ class ClanMixin:
         if not self._zoom_due or not self.game.has(name):
             return True
         self.game.refresh()
-        return self.game.find(name, threshold=village.COLLECTOR_THRESHOLD) is not None
+        cart = name == T.LOOT_CART
+        threshold = village.cart_threshold(self.game.ui_scale) if cart else village.COLLECTOR_THRESHOLD
+        return self.game.find(name, threshold=threshold) is not None
 
     def _clan_visit(self) -> None:
         cfg = self.config

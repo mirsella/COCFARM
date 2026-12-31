@@ -28,7 +28,8 @@ from farmbot.text import TextStyle
 # (What farmbot/villageparts holds, and what's imported here only for it, stays farmbot.tasks.village.<name>:
 # tests, the bot and other tasks reach it there)
 from farmbot.villageparts.collecting import (_castle_spots, _white_letters, CART_BELOW_LABEL, castle_labels,
-                                             CASTLE_LOOKS, CASTLE_TAPS, collect_loot_cart, collect_resources,
+                                             cart_threshold, CASTLE_LOOKS, CASTLE_TAPS, collect_loot_cart,
+                                             collect_resources,
                                              COLLECTOR_PICTURES, COLLECTOR_THRESHOLD, LABEL_LIKENESS, LABEL_TAPS,
                                              MAX_SPOTS, near_side_buttons, SIDE_BUTTONS)
 from farmbot.villageparts.obstacles import (_hazy, _in_village, _lowest, _obstacle_bright_title, _obstacle_payment,
