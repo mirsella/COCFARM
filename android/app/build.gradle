@@ -20,8 +20,8 @@ android {
         applicationId = 'org.cocfarm.marble'
         minSdk = 33
         targetSdk = 35
-        versionCode = 23
-        versionName = '0.23'
+        versionCode = 28
+        versionName = '0.28'
         ndk { abiFilters(*abis) }
     }
 
@@ -76,7 +76,7 @@ tasks.register('stageRunnerAssets', Sync) {
     into assets
     from tasks.named('packBot')
     from('../..') {
-        include 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/Apache-2.0.txt'
+        include 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/Apache-2.0.txt', 'licenses/OFL-1.1.txt'
         into 'notices'
     }
 }

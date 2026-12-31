@@ -1,9 +1,12 @@
 <resources>
     <style name="MarbleTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#101510</item>
-        <item name="android:colorAccent">#D9F774</item>
-        <item name="android:statusBarColor">#101510</item>
-        <item name="android:navigationBarColor">#101510</item>
+        <item name="android:windowBackground">@color/back</item>
+        <item name="android:colorAccent">@color/gold</item>
+        <item name="android:colorBackgroundFloating">@color/panel</item>
+        <item name="android:fontFamily">@font/hanken_regular</item>
+        <item name="android:statusBarColor">@color/back</item>
+        <item name="android:navigationBarColor">@color/back</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">@color/logo_back</item>
     </style>
 </resources>

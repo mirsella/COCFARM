@@ -2,9 +2,14 @@ package org.cocfarm.marble;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -15,14 +20,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class Ui {
-    static final int BACK = 0xff101510;
-    static final int PANEL = 0xff232c21;
-    static final int PICKED = 0xff46543f;
-    static final int TEXT = 0xfff2f5ea;
-    static final int MUTED = 0xffa9b6a0;
-    static final int LIME = 0xffd9f774;
-    static final int WARN = 0xffffca8b;
-    private static final int RIPPLE = 0x40d9f774;
+    static final int BACK = 0xff3a0d20;
+    static final int PANEL = 0xff54182f;
+    static final int PICKED = 0xff7a2a46;
+    static final int TEXT = 0xfff8ebda;
+    static final int MUTED = 0xffc9a5ae;
+    /** What is read less often, on a filled row too. */
+    static final int SOFT = 0xffe3c6c9;
+    static final int GOLD = 0xffffc44a;
+    static final int WARN = 0xffff9b7a;
+    static final int ELIXIR = 0xfff58be6;
+    static final int DARK = 0xffb3a4ff;
+    private static final int RIPPLE = 0x40ffc44a;
 
     private Ui() {}
 
@@ -39,7 +48,11 @@ final class Ui {
 
     /** A background that shows where it's tapped. */
     private static Drawable pressable(Context context, int fill, int ripple) {
-        return new RippleDrawable(ColorStateList.valueOf(ripple), surface(context, fill, 10), surface(context, -1, 10));
+        return new RippleDrawable(ColorStateList.valueOf(ripple), surface(context, fill, 12), surface(context, -1, 12));
+    }
+
+    static Drawable pressable(Context context, int fill) {
+        return pressable(context, fill, RIPPLE);
     }
 
     static TextView text(Context context, String value, int size, int color) {
@@ -47,17 +60,46 @@ final class Ui {
         text.setText(value);
         text.setTextSize(size);
         text.setTextColor(color);
+        text.setTypeface(context.getResources().getFont(R.font.hanken_regular));
+        text.setFontFeatureSettings("tnum"); // figures line up, and don't shift as they change
         return text;
     }
 
     static TextView title(Context context, String value, int size) {
         TextView text = text(context, value, size, TEXT);
-        text.setTypeface(medium());
+        text.setTypeface(strong(context));
         return text;
     }
 
-    private static Typeface medium() {
-        return Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    /** A heading, in words only: this typeface's 1 reads as an I. */
+    static TextView heading(Context context, String words, int size) {
+        TextView text = text(context, words, size, TEXT);
+        text.setTypeface(context.getResources().getFont(R.font.marcellus));
+        text.setAccessibilityHeading(true);
+        return text;
+    }
+
+    static Typeface strong(Context context) {
+        return context.getResources().getFont(R.font.hanken_semibold);
+    }
+
+    /** A row's background, filled up to {@code share} of its width. */
+    static Drawable band(Context context, int fill, int filled, float share) {
+        GradientDrawable whole = surface(context, fill, 8);
+        return new LayerDrawable(new Drawable[]{whole, new ColorDrawable(filled) {
+            private final Path shape = new Path();
+
+            @Override public void draw(Canvas canvas) {
+                float radius = dp(context, 8);
+                shape.rewind();
+                shape.addRoundRect(new RectF(getBounds()), radius, radius, Path.Direction.CW);
+                canvas.save();
+                canvas.clipPath(shape);
+                canvas.clipRect(0, 0, getBounds().width() * share, getBounds().height());
+                super.draw(canvas);
+                canvas.restore();
+            }
+        }});
     }
 
     static Button button(Context context, String label, boolean primary, View.OnClickListener action) {
@@ -65,7 +107,7 @@ final class Ui {
         button.setAllCaps(false);
         button.setText(label);
         button.setTextSize(14);
-        button.setTypeface(medium());
+        button.setTypeface(strong(context));
         button.setStateListAnimator(null); // no shadow
         button.setMinimumHeight(0);
         button.setMinimumWidth(0);
@@ -73,7 +115,7 @@ final class Ui {
         button.setMinWidth(0);
         button.setPadding(dp(context, 9), 0, dp(context, 9), 0);
         button.setOnClickListener(action);
-        fill(button, primary ? LIME : PANEL);
+        fill(button, primary ? GOLD : PANEL);
         return button;
     }
 
@@ -99,8 +141,8 @@ final class Ui {
 
     static void icon(ImageButton button, int icon, int fill) {
         button.setImageResource(icon);
-        button.setImageTintList(ColorStateList.valueOf(fill == LIME ? BACK : TEXT));
-        button.setBackground(pressable(button.getContext(), fill, fill == LIME ? 0x38000000 : RIPPLE));
+        button.setImageTintList(ColorStateList.valueOf(fill == GOLD ? BACK : TEXT));
+        button.setBackground(pressable(button.getContext(), fill, fill == GOLD ? 0x38000000 : RIPPLE));
     }
 
     static ImageView image(Context context, int icon, int color) {

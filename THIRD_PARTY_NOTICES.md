@@ -38,6 +38,15 @@ None of them has been modified.
   for the libraries OpenCV includes, are in `licenses/opencv-python` in the
   download.
 
+## Hanken Grotesk and Marcellus (Android app)
+
+- Copyright 2021 The Hanken Grotesk Project Authors
+  (<https://github.com/marcologous/hanken-grotesk>). The app has two weights of
+  it, with fewer characters than the original.
+- Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI)
+  (astigma@astigmatic.com), with Reserved Font Names "Marcellus". Unmodified.
+- License: SIL Open Font License 1.1 ([`licenses/OFL-1.1.txt`](licenses/OFL-1.1.txt)).
+
 ## Also included
 
 - **Python**: Python Software Foundation License. <https://docs.python.org/3/license.html>

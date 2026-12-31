@@ -1,66 +1,33 @@
 package org.cocfarm.marble;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.graphics.Typeface;
-import android.text.format.DateFormat;
+import android.content.res.ColorStateList;
 import android.view.Gravity;
-import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
-/** Local account view. Legacy run summaries stay in History without guessed individual scores. */
+/** What the last runs say of the account played last: its upgrades and its loot. */
 final class Dashboard {
-    private static final int AQUA = 0xff80d6d0;
     private static final int RECENT = 30;
+    private static final long OLD = 24 * 3_600_000L;
     private final Activity context;
-    private final Runnable refresh;
-    final LinearLayout tabs;
-    ScrollView scroll;
-    int page;
     private final List<JSONObject> recent = new ArrayList<>();
     private JSONObject latest;
 
-    Dashboard(Activity context, Runnable refresh) {
+    Dashboard(Activity context) {
         this.context = context;
-        this.refresh = refresh;
-        tabs = Ui.row(context);
-        for (String label : new String[] {"Overview", "Plan", "History"}) {
-            int position = tabs.getChildCount();
-            Button tab = Ui.button(context, label, false, v -> {
-                page = position;
-                refresh.run();
-                scroll.scrollTo(0, 0);
-            });
-            Ui.cell(tabs, tab, 0, 48, 0);
-        }
     }
 
-    boolean show(LinearLayout parent, File[] files) {
-        for (int i = 0; i < tabs.getChildCount(); i++) {
-            Button tab = (Button) tabs.getChildAt(i);
-            tab.setBackgroundColor(i == page ? Ui.PANEL : Ui.BACK);
-            tab.setTextColor(i == page ? Ui.LIME : Ui.MUTED);
-            tab.setSelected(i == page);
-        }
-        if (page == 2) return true;
+    void read(File[] files) {
         recent.clear();
         latest = null;
         for (int n = 0; n < Math.min(files.length, RECENT); n++) {
@@ -77,42 +44,9 @@ final class Dashboard {
             }
             if (include) recent.add(run);
         }
-        if (latest == null) {
-            Ui.line(parent, Ui.title(context, page == 0 ? "Home & Builder Base" : "Upcoming upgrades", 21), 22);
-            note(parent, page == 0
-                    ? "After the first village export, compare stars, damage and loot per minute here."
-                    : "A village export supplies job times. A Build list visit adds prices and available workers.");
-            if (files.length > 0) note(parent, "Earlier runs are still in History.");
-        } else if (page == 0) {
-            note(parent, "Latest account  ·  " + recent.size() + (recent.size() == 1 ? " recent run" : " recent runs"));
-            village(parent, false);
-            village(parent, true);
-            if (!latest.isNull("pointsMinute"))
-                note(parent, "Clan Games  ·  " + latest.optDouble("pointsMinute") + " points/min of active play");
-            note(parent, "Totals include collections and conversions, before upgrades and search fees. "
-                    + "Loot per minute counts gold and elixir from measured battles, including search time. "
-                    + "Interrupted and unread balances are excluded.");
-            learning(parent);
-        } else plan(parent);
-        return false;
     }
 
-    private void note(LinearLayout parent, String text) {
-        Ui.line(parent, Ui.text(context, text, 14, Ui.MUTED), 8);
-    }
-
-    private void pair(LinearLayout parent, String label, String value, int color) {
-        LinearLayout row = Ui.row(context);
-        row.addView(Ui.text(context, label, 15, Ui.TEXT), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView number = Ui.title(context, value, 15);
-        number.setTextColor(color);
-        number.setGravity(Gravity.END);
-        number.setPadding(Ui.dp(context, 8), 0, 0, 0);
-        row.addView(number);
-        Ui.line(parent, row, 9);
-    }
-
-    private static List<JSONObject> items(JSONObject obj, String key) {
+    static List<JSONObject> items(JSONObject obj, String key) {
         List<JSONObject> items = new ArrayList<>();
         JSONArray a = obj.optJSONArray(key);
         for (int i = 0; a != null && i < a.length(); i++) {
@@ -121,228 +55,202 @@ final class Dashboard {
         return items;
     }
 
-    private static String mean(double sum, int n) {
-        return n > 0 ? String.format(Locale.US, "%.2f", sum / n) : "—";
+    private void note(LinearLayout parent, String text, int margin) {
+        Ui.line(parent, Ui.text(context, text, 14, Ui.MUTED), margin);
     }
 
-    private static String number(long value) {
-        return String.format(Locale.US, "%,d", value);
+    private TextView pair(LinearLayout parent, String label, String value, int size, int margin) {
+        LinearLayout row = Ui.row(context);
+        TextView name = Ui.text(context, label, 16, Ui.TEXT);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(Ui.title(context, value, size));
+        Ui.line(parent, row, margin);
+        return name;
     }
 
-    private static String strategy(JSONObject result) {
-        JSONArray stages = result.optJSONArray("strategy");
-        if (stages == null) {
-            String how = result.optString("strategy", result.optString("kind", "Home"));
-            if (result.optBoolean("unconfirmed")) return "Unconfirmed opening";
-            return result.optInt("event") > 0 ? how + " + event" : how;
+    // Loot.
+
+    void loot(LinearLayout parent) {
+        parent.removeAllViews();
+        if (latest == null) {
+            note(parent, "Your loot shows here after the first run.", 16);
+            return;
         }
-        if (stages.length() == 0) return "Unrecorded entry";
-        JSONObject first = stages.optJSONObject(0);
-        if (first == null || first.optBoolean("fallback")) return "Fallback entry";
-        return first.isNull("flank") ? "Single entry" : "Split entry";
+        village(parent, "Home village", 12);
+        village(parent, "Builder Base", 40);
+        note(parent, recent.size() == 1 ? "From the last run" : "From the last " + recent.size() + " runs", 28);
     }
 
-    private void village(LinearLayout parent, boolean builder) {
-        String title = builder ? "Builder Base" : "Home village";
-        int accent = builder ? AQUA : Ui.LIME;
-        int count = 0, scored = 0, measured = 0, stars = 0, damage = 0, second = 0, timed = 0;
-        long loot = 0, gold = 0, elixir = 0, dark = 0;
-        int totals = 0, excluded = 0;
-        double seconds = 0;
-        Map<String, int[]> groups = new LinkedHashMap<>();
+    private void village(LinearLayout parent, String title, int margin) {
+        long gold = 0, elixir = 0, dark = 0;
+        int count = 0, scored = 0, measured = 0, stars = 0, damage = 0;
+        String player = latest.optString("player");
         for (JSONObject run : recent) {
             for (JSONObject total : items(run, "totals")) {
                 if (!title.equals(total.optString("name"))) continue;
                 JSONObject accounts = total.optJSONObject("accounts");
-                if (accounts != null) {
-                    total = accounts.optJSONObject(latest.optString("player"));
-                    if (total == null) continue;
-                }
-                totals++;
+                if (accounts != null) total = accounts.optJSONObject(player);
+                if (total == null) continue;
                 gold += total.optLong("gold");
                 elixir += total.optLong("elixir");
                 dark += total.optLong("dark");
-                excluded += total.optInt("excluded");
             }
             for (JSONObject village : items(run, "villages")) {
                 if (!title.equals(village.optString("name"))) continue;
-                for (JSONObject r : items(village, "results")) {
+                for (JSONObject battle : items(village, "results")) {
                     // Earlier versions stored only the run-level identity.
-                    if (r.has("player") && !latest.optString("player").equals(r.optString("player"))) continue;
+                    if (battle.has("player") && !player.equals(battle.optString("player"))) continue;
                     count++;
-                    if (r.optInt("stages") == 2) second++;
-                    JSONArray gain = r.optJSONArray("credited");
-                    double time = r.optDouble("seconds", 0) + r.optDouble("search", 0);
-                    if (gain != null && time > 0) {
-                        loot += gain.optLong(0) + gain.optLong(1);
-                        seconds += time;
-                        timed++;
-                    }
-                    if (!r.isNull("damage")) {
-                        damage += r.optInt("damage");
+                    if (!battle.isNull("damage")) {
+                        damage += battle.optInt("damage");
                         measured++;
                     }
-                    if (r.isNull("stars")) continue;
-                    scored++;
-                    stars += r.optInt("stars");
-                    int[] group = groups.computeIfAbsent(strategy(r), name -> new int[2]);
-                    group[0]++;
-                    group[1] += r.optInt("stars");
+                    if (!battle.isNull("stars")) {
+                        stars += battle.optInt("stars");
+                        scored++;
+                    }
                 }
             }
         }
-        Ui.line(parent, Ui.title(context, title, 21), 20);
-        String field = builder ? "builderLevels" : "homeLevels";
-        int levels = latest.optInt(field);
-        if (levels > 0) {
-            int previous = levels;
-            for (JSONObject run : recent) {
-                JSONObject state = run.optJSONObject("progress");
-                if (latest.optString("player").equals(state.optString("player")) && state.optInt(field) > 0)
-                    previous = state.optInt(field);
+        if (gold == 0 && elixir == 0 && dark == 0 && count == 0) return;
+        Ui.line(parent, Ui.heading(context, title, 24), margin);
+        earned(parent, "Gold", gold, R.drawable.ic_coin, Ui.GOLD);
+        earned(parent, "Elixir", elixir, R.drawable.ic_drop, Ui.ELIXIR);
+        if (dark != 0) earned(parent, "Dark elixir", dark, R.drawable.ic_drop, Ui.DARK);
+        if (count == 0) return;
+        pair(parent, "Battles", String.valueOf(count), 16, 24);
+        if (scored > 0) pair(parent, "Average stars", String.format(Locale.US, "%.1f", (double) stars / scored), 16, 10);
+        if (measured > 0) pair(parent, "Average damage", Math.round((double) damage / measured) + "%", 16, 10);
+    }
+
+    private void earned(LinearLayout parent, String label, long amount, int icon, int color) {
+        TextView name = pair(parent, label, String.format(Locale.US, "%,d", amount), 22, 12);
+        name.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0);
+        name.setCompoundDrawableTintList(ColorStateList.valueOf(color));
+        name.setCompoundDrawablePadding(Ui.dp(context, 10));
+    }
+
+    // Upgrades.
+
+    /** Somebody who upgrades: what they're on, and what the plan gives them next. */
+    private static final class Worker {
+        final JSONObject job;
+        final long ends;
+        JSONObject next;
+
+        /** {@code next}: planned for somebody free since the run, or null for one at work on {@code job}. */
+        Worker(JSONObject job, JSONObject next) {
+            this.job = job;
+            this.next = next;
+            ends = UpgradeAlarm.ends(job);
+        }
+
+        boolean free() {
+            return ends <= System.currentTimeMillis();
+        }
+    }
+
+    private List<Worker> workers() {
+        List<Worker> workers = new ArrayList<>();
+        for (JSONObject job : UpgradeAlarm.jobs(latest)) workers.add(new Worker(job, null));
+        // The plan goes on: what somebody does after their next upgrade is told by when that one ends.
+        List<Worker> later = new ArrayList<>(workers);
+        for (JSONObject next : items(latest, "plan")) {
+            if (!next.has("cost")) continue;
+            Worker taker = null;
+            for (Worker worker : later) {
+                if (taker == null && worker.ends == UpgradeAlarm.ends(next)
+                        && UpgradeAlarm.worker(worker.job).equals(UpgradeAlarm.worker(next))) taker = worker;
             }
-            int change = levels - previous;
-            note(parent, (builder ? "Builder Hall " + latest.optInt("builderHall") : "Town Hall " + latest.optInt("hall"))
-                    + "  ·  " + number(levels) + (builder ? " tracked levels" : " building levels")
-                    + (change == 0 ? "" : " (" + (change > 0 ? "+" : "") + change + ")"));
+            if (taker == null) workers.add(new Worker(next, next));
+            else if (workers.contains(taker)) taker.next = next;
+            later.remove(taker);
+            if (next.has("finish")) later.add(new Worker(after(next), null));
         }
-        if (totals > 0) {
-            String label = "Total across " + totals + (totals == 1 ? " run" : " runs");
-            if (excluded > 0) label += "  ·  " + excluded + " unverified changes excluded";
-            note(parent, label);
-            Ui.line(parent, Ui.text(context, Runs.amounts(gold, elixir, dark, builder), 15, Ui.TEXT), 2);
+        workers.sort(Comparator.comparingLong(worker -> worker.ends));
+        return workers;
+    }
+
+    /** {@code next} as a job under way, ending when it's planned to. */
+    private static JSONObject after(JSONObject next) {
+        try {
+            return new JSONObject(next.toString()).put("at", next.optLong("finish"));
+        } catch (org.json.JSONException e) {
+            throw new IllegalStateException(e); // (it's one already)
         }
-        if (count == 0) {
-            note(parent, "No individual battles recorded yet.");
+    }
+
+    void upgrades(LinearLayout parent) {
+        parent.removeAllViews();
+        List<Worker> home = new ArrayList<>();
+        List<Worker> away = new ArrayList<>();
+        if (latest != null) for (Worker worker : workers()) (UpgradeAlarm.home(worker.job) ? home : away).add(worker);
+        if (home.isEmpty() && away.isEmpty()) {
+            note(parent, "Your builders show here after the first run.", 16);
             return;
         }
-        note(parent, count + (count == 1 ? " battle" : " battles") + (builder ? "  ·  " + second + " reached stage 2" : ""));
-        LinearLayout stats = Ui.row(context);
-        metric(stats, "Avg. stars", mean(stars, scored), accent);
-        metric(stats, "Damage", measured == 0 ? "—" : Math.round((double) damage / measured) + "%", accent);
-        metric(stats, "Loot/min", timed == 0 ? "—" : number(Math.round(loot * 60 / seconds)), accent);
-        Ui.line(parent, stats, 10);
-        for (var entry : groups.entrySet()) {
-            int[] g = entry.getValue();
-            pair(parent, entry.getKey() + "  ×" + g[0], mean(g[1], g[0]) + " stars", accent);
+        if (!home.isEmpty()) rows(parent, home, true);
+        if (!away.isEmpty()) {
+            Ui.line(parent, Ui.heading(context, "Builder Base", 20), home.isEmpty() ? 12 : 28);
+            rows(parent, away, false);
         }
-        if (scored < count || measured < count || timed < count)
-            note(parent, "Readings: stars " + scored + "/" + count + ", damage " + measured + "/" + count
-                    + ", loot " + timed + "/" + count + ".");
+        long read = latest.optLong("observed") * 1000;
+        if (read > 0 && System.currentTimeMillis() - read > OLD)
+            note(parent, "Read " + UpgradeAlarm.when(context, read), 20);
     }
 
-    private void metric(LinearLayout row, String label, String value, int color) {
-        LinearLayout column = Ui.stack(context);
-        TextView figure = Ui.title(context, value, 22);
-        figure.setTextColor(color);
-        figure.setTypeface(Typeface.DEFAULT_BOLD);
-        Ui.line(column, figure, 0);
-        Ui.line(column, Ui.text(context, label, 13, Ui.MUTED), 1);
-        row.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
-    }
-
-    private void plan(LinearLayout parent) {
-        Ui.line(parent, Ui.title(context, "Upgrade schedule", 21), 20);
-        if (latest.optLong("observed") > 0)
-            note(parent, "Village export  ·  " + DateFormat.format("MMM d, HH:mm", latest.optLong("observed") * 1000));
-        String day = "";
-        for (JSONObject item : items(latest, "plan")) {
-            long at = item.optLong("at") * 1000;
-            String date = DateFormat.format("EEE, MMM d", at).toString();
-            boolean home = item.optString("place").equals("home");
-            boolean proposed = item.has("cost");
-            if (!day.equals(date)) {
-                day = date;
-                Ui.line(parent, Ui.title(context, day, 17), 18);
-            }
-            long missing = item.optLong("missing");
-            String time = DateFormat.format("HH:mm", at).toString();
-            if (!proposed) {
-                pair(parent, item.optString("name"), time, home ? Ui.LIME : AQUA);
-                note(parent, (home ? "Home" : "Builder Base") + (item.optBoolean("paid")
-                        ? "  ·  Started this run, estimated finish" : "  ·  Finish from village export"));
-                continue;
-            }
-            String resource = item.optString("resource").replace("dark", "dark elixir");
-            String cost = number(item.optLong("cost")) + " " + resource;
-            String slot = item.optString("slot");
-            String worker = slot.equals("lab") ? "Lab" : slot.equals("pets") ? "Pet House" : "Builder";
-            if (missing > 0) {
-                pair(parent, item.optString("name"), "Short " + number(missing), Ui.WARN);
-                note(parent, cost + "  ·  " + worker + " free at " + time);
-            } else {
-                pair(parent, item.optString("name"), "Start " + time, Ui.LIME);
-                note(parent, worker + "  ·  " + cost + (item.has("finish")
-                        ? "  ·  Finish " + DateFormat.format("MMM d, HH:mm", item.optLong("finish") * 1000)
-                        : "  ·  Duration unknown"));
-            }
-        }
-        if (day.isEmpty()) note(parent, "No confirmed upgrade times or prices in this run.");
-        note(parent, "Starts are projections using the last observed balance. Boosts can change finish times. "
-                + "No future earnings are assumed.");
-    }
-
-    private void learning(LinearLayout parent) {
-        String player = latest.optString("player");
-        if (!player.matches("[a-f0-9]{20}")) return;
-        Ui.line(parent, Ui.title(context, "Strategy learning", 18), 22);
-        note(parent, latest.has("samples") ? latest.optInt("samples") + " eligible battles at the last run."
-                : "No active trials at the last run.");
-        Button reset = Ui.button(context, "Reset learning for this account", false, v ->
-                new AlertDialog.Builder(context).setTitle("Reset strategy learning?")
-                        .setMessage("Return to the standard formations and target selection. Keep your run history and settings.")
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Reset", (dialog, which) -> reset(player)).show());
-        Ui.enable(reset, !RemoteService.playing);
-        reset.setMinHeight(Ui.dp(context, 48));
-        Ui.line(parent, reset, 10);
-    }
-
-    private void reset(String player) {
-        if (RemoteService.playing) return;
-        Path dir = new File(context.getFilesDir(), "cocfarm/learning/" + player).toPath();
-        try {
-            Files.createDirectories(dir);
-            Path tmp = dir.resolve("generation.tmp");
-            Files.write(tmp, Long.toString(System.currentTimeMillis()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            Files.move(tmp, dir.resolve("generation"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            Toast.makeText(context, "Standard strategies will apply next run.", Toast.LENGTH_LONG).show();
-        } catch (IOException e) {
-            Toast.makeText(context, "Learning could not be reset.", Toast.LENGTH_LONG).show();
+    /** A row each, filled by how far its upgrade has come. */
+    private void rows(LinearLayout parent, List<Worker> workers, boolean home) {
+        long now = System.currentTimeMillis();
+        int margin = 12;
+        for (Worker worker : workers) {
+            boolean free = worker.free();
+            boolean act = free && home; // what the bot can start is lit
+            int strong = act ? Ui.BACK : Ui.TEXT;
+            String job = worker.job.optString("name").replace(" research →", " →") // its icon says so
+                    .replace("→ ", "→\u00a0"); // a level never stands on a line of its own
+            LinearLayout words = Ui.stack(context);
+            LinearLayout top = Ui.row(context);
+            top.setBaselineAligned(true);
+            top.setGravity(Gravity.NO_GRAVITY);
+            TextView name = Ui.title(context, free ? UpgradeAlarm.capital(UpgradeAlarm.worker(worker.job)) : job, 16);
+            name.setTextColor(strong);
+            top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView time = Ui.title(context, free ? "Free" : span(worker.ends - now), 16);
+            time.setTextColor(free && !home ? Ui.GOLD : strong);
+            time.setPadding(Ui.dp(context, 12), 0, 0, 0);
+            top.addView(time);
+            Ui.line(words, top, 0);
+            if (worker.next != null) Ui.line(words, Ui.text(context, "Next: " + UpgradeAlarm.cost(worker.next), 14,
+                    act ? Ui.BACK : worker.next.optLong("missing") > 0 ? Ui.WARN : Ui.SOFT), 2);
+            LinearLayout row = Ui.row(context);
+            row.setMinimumHeight(Ui.dp(context, 52));
+            row.setPadding(Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10));
+            row.setBackground(Ui.band(context, act ? Ui.GOLD : Ui.PANEL, Ui.PICKED,
+                    act ? 0 : free ? 1 : come(worker, now)));
+            int icon = switch (worker.job.optString("slot")) {
+                case "lab" -> R.drawable.ic_lab;
+                case "pets" -> R.drawable.ic_pet;
+                default -> R.drawable.ic_builder;
+            };
+            Ui.cell(row, Ui.image(context, icon, strong), 20, 20, 0);
+            Ui.cell(row, words, 0, 0, 14);
+            words.getLayoutParams().height = -2;
+            Ui.line(parent, row, margin);
+            margin = 6;
         }
     }
 
-    void details(LinearLayout parent, JSONObject run) {
-        JSONObject p = run.optJSONObject("progress");
-        if (p == null) return;
-        List<JSONObject> transfers = items(p, "transfers");
-        if (!transfers.isEmpty()) Ui.line(parent, Ui.title(context, "Collections and conversions", 15), 12);
-        for (JSONObject item : transfers) {
-            JSONArray gain = item.optJSONArray("credited");
-            String source = item.optString("source");
-            boolean builder = item.optBoolean("builder") || "Elixir cart".equals(source) || "Builder collectors".equals(source);
-            note(parent, source + "  ·  " + (gain == null ? "Change unverified"
-                    : Runs.amounts(gain.optLong(0), gain.optLong(1), gain.optLong(2), builder)));
-        }
-        for (JSONObject v : items(run, "villages")) {
-            for (JSONObject r : items(v, "results")) {
-                String score = (r.isNull("stars") ? "?" : r.optString("stars")) + "★  "
-                        + (r.isNull("damage") ? "?" : r.optString("damage")) + "%";
-                String label = r.isNull("strategy") ? v.optString("name") : strategy(r);
-                pair(parent, label, score, Ui.TEXT);
-                note(parent, (r.isNull("seconds") ? "Duration unknown" : Math.round(r.optDouble("seconds")) + "s fighting")
-                        + (r.has("search") ? "  ·  " + Math.round(r.optDouble("search")) + "s searching" : "")
-                        + (r.isNull("credited") ? "  ·  Loot excluded" : ""));
-                int n = 0;
-                for (JSONObject s : items(r, "strategy")) {
-                    note(parent, "Stage " + (++n) + "  ·  " + s.optString("entry") + (s.optBoolean("fallback") ? " fallback" : "")
-                            + (s.isNull("flank") ? "" : " + flank") + (s.isNull("hero") ? "" : "  ·  " + s.optString("hero"))
-                            + (s.has("survivors") ? "  ·  " + s.optInt("survivors") + " survived" : "")
-                            + (s.isNull("seconds") ? "" : "  ·  " + Math.round(s.optDouble("seconds")) + "s")
-                            + (s.isNull("stars") ? "" : "  ·  " + s.optInt("stars") + "★")
-                            + (s.isNull("damage") ? "" : "  " + s.optInt("damage") + "%"));
-                }
-            }
-        }
+    /** The share of its upgrade that's done, 0 where the last run couldn't tell how long that takes in all. */
+    private static float come(Worker worker, long now) {
+        long full = worker.job.optLong("full") * 1000;
+        return full <= 0 ? 0 : Math.max(0, 1 - (float) (worker.ends - now) / full);
+    }
+
+    private static String span(long time) {
+        long minutes = Math.max(1, (time + 59_999) / 60_000);
+        if (minutes < 60) return minutes + " min";
+        if (minutes < 24 * 60) return minutes / 60 + " h " + minutes % 60 + " min";
+        return minutes / (24 * 60) + " d " + minutes / 60 % 24 + " h";
     }
 }

@@ -1,0 +1,7 @@
+<resources>
+    <!-- The rest of the palette is in Ui.java, whose BACK, PANEL and GOLD these follow. -->
+    <color name="back">#3A0D20</color>
+    <color name="panel">#54182F</color>
+    <color name="gold">#FFC44A</color>
+    <color name="logo_back">#4A0F26</color>
+</resources>

@@ -15,11 +15,24 @@ the first battle on your phone.
 1. Install the APK, grant **TwinHalls** superuser access in KernelSU, and allow it
    to display over other apps. The app says which of the two is still missing. Set
    the game's language to English.
-2. Tap **Start**: Clash of Clans opens with the controls over it, and the bot
+2. Tap **Full farm**: Clash of Clans opens with the controls over it, and the bot
    plays.
 3. Tap the status on the controls to open them, for this run's loot and the
    settings. The bot stands still while they're open, and folds them itself after
    a minute.
+
+A finished run closes Clash and the controls, unless you're touching the game. Its
+result stays as a notification. Turn **Close Clash when done** off to keep playing by
+hand. A run you stop never closes the game. **Queue upgrades**, beside **Full farm**,
+is for a free builder when you want your phone back: it opens the game, starts the
+upgrades it can pay for, sends the Builder's Apprentice and closes both, at any hour.
+It doesn't collect, look at the Treasury or count storages. It goes by what the last
+run read, as long as your name still shows at the top left. It reads the village data
+only the first time, after three days, or when it can't tell when something ends (an
+upgrade you started by hand, say).
+
+**Tournament attacks** is off on a fresh install. Turned on, every ranked attack left
+is made before farming. Sign up for the tournament yourself.
 
 **Daily Star Bonuses** is on by default. Choose **Home**, **Builder** or
 **Both** under **Play in**. The bot finishes each
@@ -63,10 +76,10 @@ The run panel and History show totals for each village. These include battle
 loot, collectors, carts, Treasury withdrawals and other measured rewards.
 The Alchemist subtracts the input and adds the output. Upgrade spending
 (including research and pets) and measured gold search fees appear separately.
-Overview sums recent runs that recorded totals. Player input or unreadable
+Loot sums recent runs that recorded totals. Player input or unreadable
 balances exclude that change; battle stars and damage still count. The CSV
 keeps the original net battle changes. History keeps the whole run when
-accounts change. Overview counts only the selected account's identified
+accounts change. Loot counts only the selected account's identified
 results. The app lists an upgrade as paid only after reading the exact
 resource debit. An uncertain payment pauses further spending for the run.
 
@@ -111,6 +124,9 @@ gold or elixir reaches **Stop at storage** (90% by default). Turn on **Earn
 the Star Bonus first** to require both the storage target and the bonus.
 It never spends gems.
 
+The bot plays the Clan Games' challenges, never their rewards: once the games are over it
+leaves the board alone, and you pick them yourself within the week.
+
 With **Extra battles for the games** on, Clan Games challenges take priority
 over either stopping rule. Leave it off for a short run. Trading in an active
 challenge starts a ten-minute wait. An expired challenge can be discarded
@@ -142,15 +158,12 @@ village, pick it at **Play in** first.
 
 ## Results, planning and learning
 
-**Overview** groups the latest account's battles from the last 30 runs. Loot
-per minute uses the gold and elixir credited to storage over the combined
-search and battle time. Loot includes rewards that land with a battle.
-Missing or interrupted balance readings contribute neither time nor loot
-to that rate. **History** keeps earlier versions' summaries and adds individual
+**Loot** adds up the latest account's loot and battles from the last 30 runs,
+rewards that land with a battle included. **History** keeps earlier versions' summaries and adds individual
 results, search fees, purchases, collector income and Treasury transfers.
 Builder damage spans both stages (up to 200%); an unread star count stays unknown.
 
-**Plan** starts with the finish times in the village export. As the bot
+**Upgrades** starts with the finish times in the village export. As the bot
 visits the Build list, it reads prices and durations from the visible rows.
 It assigns the next affordable job when each worker becomes available,
 using your priorities to break ties. Builders, research and pets share the
@@ -158,22 +171,34 @@ same balance. A shortfall or unreadable duration stops the forecast for
 that worker. The plan assumes no future loot or boosts and never authorizes
 spending. Newly started jobs may need a fresh export to show their timers.
 
-**Learn from local battles** is on by default for phone runs with history
-and an identified account. It compares a four-second Electro Dragon opening
-with the standard six seconds, keeping event troops separate. Builder trials
-compare a confirmed flank with a single entry on one stage at a time.
-Each group starts with eight regular battles. A change needs 45 measured
-battles per side, at least five extra damage points, a positive 90% confidence
-interval and no loss in star pace. Losing trials can end early.
+**Upgrades** has a row for each builder, the laboratory and the Pet House, filled by
+how far its upgrade has come, with the upgrade planned after it. A free one is gold. When
+an upgrade ends, a notification says so and what comes next, with **Queue upgrades**
+(starts the next upgrades and closes Clash) and **Full farm**, which comes first when
+the last run left too little loot for any of them. Android
+keeps the alarm, so neither the app nor Clash has to stay open. The times come from
+the village export of the last run: a boost or an upgrade started by hand since then
+shows after the next run. Builder Base upgrades are announced too, but the bot
+doesn't start them. Another notification says when both villages have a Star Bonus to
+earn. Each kind has its own switch in Android's notification settings: builders,
+laboratory, Pet House, the Builder Base's two, Star Bonuses and run alerts. **Loot** adds up the last 30 runs, and **History** lists them.
+
+Star Bonus and ranked battles with ten Electro Dragons go in on the edge that faces the
+Town Hall, away from the Air Defenses: Lightning on those first, then a dragon on each
+flank, then the rest six seconds later. Without a clear Town Hall, the army goes in
+where the settings say. The Builder Base splits its Power P.E.K.K.A.s into two lanes.
+These win, so nothing else is tried out any more.
 
 After 24 comparable searches, useful loot per second can justify accepting
 an earlier target. Explicit minimums still apply. Clan Games uses recorded
-completion times and success rates for eligible challenges. Disable learning
-in the controls to use standard tactics. **Reset learning for this account**
-in Overview starts fresh on the next run and keeps settings and history.
+completion times and success rates for eligible challenges.
 
-It has played Clan Games, the home village and the Builder Base on a POCO F5. It's
-slower there than from a computer.
+Pictures, touches and window checks go through one process that stays open as root
+(`RootTool.java` and `farmbot/roottool.py`), which is several times as fast as starting
+`screencap` or `input` each time. If it stops working, the bot goes back to those and
+says so in its log.
+
+It has played Clan Games, the home village and the Builder Base on a POCO F5.
 
 ## Build from source
 

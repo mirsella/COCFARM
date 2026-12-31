@@ -1,7 +1,6 @@
 package org.cocfarm.marble;
 
 import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -65,15 +64,13 @@ public final class RemoteService extends Service {
     static final String SHOW = "org.cocfarm.marble.REMOTE_SHOW";
     /** SHOW, with the bot in this app. */
     static final String HERE = "org.cocfarm.marble.REMOTE_HERE";
-    /** With HERE: what to tell the bot once it's ready ("start" or "continue"). */
+    /** With HERE: what to tell the bot once it's ready ("start", "continue" or "queue": only start upgrades). */
     static final String THEN = "then";
     private static final String DO = "org.cocfarm.marble.REMOTE_DO";
     private static final String TAG = "CocfarmRemote";
     private static final String SOCKET = "cocfarm-panel";
     /** The window's name, by which the bot's touch check knows it. */
     private static final String WINDOW = "org.cocfarm.marble/remote";
-    private static final String CHANNEL = "cocfarm_remote";
-    private static final String ALERTS = "cocfarm_run_alerts";
     private static final int NOTIFICATION = 43;
     private static final int ALERT = 44;
     private static final int COMPACT_WIDTH = 236;
@@ -141,10 +138,7 @@ public final class RemoteService extends Service {
         windows = getSystemService(WindowManager.class);
         notifications = getSystemService(NotificationManager.class);
         prefs = getSharedPreferences("remote", MODE_PRIVATE);
-        notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Playing",
-                NotificationManager.IMPORTANCE_LOW));
-        notifications.createNotificationChannel(new NotificationChannel(ALERTS, "Run alerts",
-                NotificationManager.IMPORTANCE_DEFAULT));
+        Notices.setUp(this);
     }
 
     @Override public int onStartCommand(Intent command, int flags, int startId) {
@@ -188,6 +182,7 @@ public final class RemoteService extends Service {
         String then = command.getStringExtra(THEN);
         if (then != null) {
             hidden = false;
+            UpgradeAlarm.dismiss(this, !then.equals("queue"));
             if (connected) say("do", then);
             else whenReady = then;
             render();
@@ -253,7 +248,10 @@ public final class RemoteService extends Service {
                 JSONObject said = new JSONObject(line);
                 JSONObject state = said.optJSONObject("state");
                 JSONObject run = state == null ? null : state.optJSONObject("run");
-                if (run != null) Runs.keep(this, run); // here, not in hear(): after Close, the run's end still comes
+                if (run != null) {
+                    Runs.keep(this, run); // here, not in hear(): after Close, the run's end still comes
+                    if (!run.optString("ended").isEmpty()) UpgradeAlarm.check(this);
+                }
                 main.post(() -> hear(said));
             }
         } catch (JSONException e) {
@@ -516,14 +514,14 @@ public final class RemoteService extends Service {
         full.setVisibility(expanded ? View.VISIBLE : View.GONE);
         summary.setText(text);
         boolean plays = next.equals("pause");
-        Ui.icon(quick, plays ? R.drawable.ic_pause : R.drawable.ic_play, plays ? Ui.PANEL : Ui.LIME);
+        Ui.icon(quick, plays ? R.drawable.ic_pause : R.drawable.ic_play, plays ? Ui.PANEL : Ui.GOLD);
         quick.setContentDescription(capital(next));
         detail.setText(text);
         hide.setText(closes() ? "Close" : "Hide");
         action.setText(active() ? "Stop" : "Start");
-        Ui.fill(action, active() ? Ui.PANEL : Ui.LIME);
+        Ui.fill(action, active() ? Ui.PANEL : Ui.GOLD);
         second.setText(active() ? capital(next) : "Continue");
-        Ui.fill(second, next.equals("resume") ? Ui.LIME : Ui.PANEL);
+        Ui.fill(second, next.equals("resume") ? Ui.GOLD : Ui.PANEL);
         second.setVisibility(active() || endedFull() ? View.VISIBLE : View.GONE);
         for (View button : new View[]{quick, action, second}) Ui.enable(button, connected);
         renderRun();
@@ -577,7 +575,8 @@ public final class RemoteService extends Service {
         shownRun = now;
         did.removeAllViews();
         Ui.line(did, Ui.text(this, "Played for " + Runs.length(run), 13, Ui.MUTED), 4);
-        Runs.show(did, run);
+        Runs.loot(did, run);
+        Runs.details(did, run);
     }
 
     /** What the bot offers to set. A tap asks for the change; it shows once the bot has made it. */
@@ -602,8 +601,8 @@ public final class RemoteService extends Service {
                 Switch shown = new Switch(this);
                 shown.setChecked(on);
                 shown.setClickable(false); // the whole row is
-                shown.setThumbTintList(ColorStateList.valueOf(on ? Ui.LIME : Ui.MUTED));
-                shown.setTrackTintList(ColorStateList.valueOf(on ? Ui.LIME : Ui.MUTED));
+                shown.setThumbTintList(ColorStateList.valueOf(on ? Ui.GOLD : Ui.MUTED));
+                shown.setTrackTintList(ColorStateList.valueOf(on ? Ui.GOLD : Ui.MUTED));
                 Ui.cell(row, shown, 52, 40, 8);
                 row.setOnClickListener(v -> set(key, on ? "false" : "true"));
             } else {
@@ -702,8 +701,8 @@ public final class RemoteService extends Service {
     // Notifications.
 
     private Notification notification() {
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-                .setColor(Ui.LIME).setSmallIcon(R.drawable.ic_status)
+        Notification.Builder builder = new Notification.Builder(this, Notices.PLAYING)
+                .setColor(Ui.GOLD).setSmallIcon(R.drawable.ic_status)
                 .setContentTitle(text()).setShowWhen(false).setOnlyAlertOnce(true).setOngoing(true)
                 .setContentIntent(press("show"));
         if (connected) {
@@ -717,11 +716,12 @@ public final class RemoteService extends Service {
     }
 
     private void alert(String title, String text) {
-        notifications.notify(ALERT, new Notification.Builder(this, ALERTS)
-                .setColor(Ui.LIME).setSmallIcon(R.drawable.ic_status)
+        notifications.notify(ALERT, new Notification.Builder(this, Notices.RUNS)
+                .setColor(Ui.GOLD).setSmallIcon(R.drawable.ic_status)
                 .setContentTitle(title).setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
-                .setContentIntent(press("show")).build());
+                .setContentIntent(playing ? press("show") : PendingIntent.getActivity(this, 0,
+                        new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
     }
 
     private PendingIntent press(String what) {
@@ -759,6 +759,8 @@ public final class RemoteService extends Service {
         }
         if (panel != null && panel.isAttachedToWindow()) windows.removeViewImmediate(panel);
         panel = null;
+        notifications.cancel(NOTIFICATION); // one shown while it was stopping would stay
+        UpgradeAlarm.check(this); // what the run itself found, a Star Bonus to earn
         if (watcher != null) watcher.run();
         super.onDestroy();
     }

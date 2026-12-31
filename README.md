@@ -14,10 +14,10 @@ Supercell Oy.
    Use Android 13 or later, grant root and overlay access, and set the game to
    English. This fork has no verified public APK feed. Update checks and online
    recovery downloads default to off.
-2. Tap **Start** and watch the first run. Touching the screen pauses the bot.
+2. Tap **Full farm** and watch the first run. Touching the screen pauses the bot.
    The controls let you change villages, daily goals and optional Home jobs.
-3. Open **Overview** for measurable battle results, **Plan** for upgrade times
-   and costs, or **History** for individual runs.
+3. Open **Upgrades** for who is free and what comes next, **Loot** for measurable
+   battle results, or **History** for individual runs.
 
 The package remains `org.cocfarm.marble`. Use the same signing key for an
 in-place update so Android keeps your settings, armies and run history.
