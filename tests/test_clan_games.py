@@ -122,12 +122,6 @@ def test_the_army_window_shows_which_units_are_there(repo_vision):
     assert not {"golem", "lava_hound", "jump_spell"} & there
 
 
-def test_rewards_pick_items_first(repo_vision):
-    game = showing(repo_vision, "rewards_tab")
-    infos = game.find_all(T.CG_INFO, threshold=clan_games.REWARD_SURE)
-    assert any(abs(i.x - 461) < 15 and abs(i.y - 404) < 15 for i in infos)  # tier I's item
-
-
 # -- a whole look ------------------------------------------------------------
 def test_play_starts_the_best_challenge_it_can_do(repo_vision, monkeypatch):
     """Every challenge reads as Star Collector here: the 300-point one is started."""
@@ -241,9 +235,9 @@ def test_settings_round_trip():
     from farmbot import config, form
 
     cfg = config.Config()
-    assert not cfg.clan_games.enabled and cfg.clan_games.trade_in and cfg.clan_games.rewards
+    assert not cfg.clan_games.enabled and cfg.clan_games.trade_in
     names = {f.path for f in form.FIELDS}
-    assert {"clan_games.enabled", "clan_games.trade_in", "clan_games.rewards"} <= names
+    assert {"clan_games.enabled", "clan_games.trade_in"} <= names
 
 
 def test_play_trades_in_a_challenge_it_cant_do(repo_vision, monkeypatch):
@@ -332,7 +326,6 @@ def test_the_round_plays_the_games_only_while_they_run(make_game, monkeypatch):
     calls = []
     monkeypatch.setattr(clan_games, "play", lambda game, cfg, builder, memory, full=(), per_battle=None, **_: calls.append(1) or clan_games.Visit(
         going=True, wait=clan_games.LOOK_EVERY))
-    monkeypatch.setattr(clan_games, "collect_rewards", lambda game: calls.append("rewards") or None)
 
     bot, device, _ = _games_bot(make_game, datetime(2026, 11, 23, 12, 0), enabled=False)
     bot._clan_games()
@@ -341,6 +334,10 @@ def test_the_round_plays_the_games_only_while_they_run(make_game, monkeypatch):
     bot, _, _ = _games_bot(make_game, datetime(2026, 11, 12, 12, 0))
     bot._clan_games()
     assert calls == []  # no games
+
+    bot, device, _ = _games_bot(make_game, datetime(2026, 11, 30, 12, 0))
+    bot._clan_games()
+    assert calls == [] and device.taps == []  # over: the rewards are the player's to pick
 
     bot, _, clock = _games_bot(make_game, datetime(2026, 11, 23, 12, 0))  # naive local time, as the bot has it
     bot._clan_games()
@@ -1659,7 +1656,6 @@ def test_the_own_army_goes_back_when_the_games_end_with_a_challenge_going(make_g
     kept = clan_games.memory_path(tmp_path / "Ava.village.json")
     memory = clan_games.Memory(going=("Shock Proof", "unit"))
     memory.save(kept, datetime(2026, 11, 28, 9, 0))
-    monkeypatch.setattr(clan_games, "collect_rewards", lambda game: [])
     after, built, _ = _own_army_bot(make_game, monkeypatch, tmp_path, when=datetime(2026, 12, 1, 12, 0))
     after._clan_games()
     after._own_army()

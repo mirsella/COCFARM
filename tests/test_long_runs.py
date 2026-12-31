@@ -152,23 +152,6 @@ def test_the_history_page_is_filled_in_when_its_looked_at(app, tmp_path, monkeyp
         window.close()
 
 
-def test_the_rewards_pictures_dont_pile_up(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    from farmbot.clangamesparts import rewards
-
-    monkeypatch.setattr(rewards, "LOGS", tmp_path)
-    mine = tmp_path / "clan_games_notes.png"  # (not one of the bot's: left alone)
-    mine.write_bytes(b"x")
-    for day in range(1, 29):
-        (tmp_path / f"clan_games_202601{day:02}-120000_rewards.png").write_bytes(b"x")
-    game = SimpleNamespace(refresh=lambda: np.zeros((4, 4, 3), np.uint8))
-    rewards._save(game, "rewards")
-    kept = sorted(p.name for p in tmp_path.glob("clan_games_2*.png"))
-    assert len(kept) == 20 and mine.exists()
-    assert kept[0] == "clan_games_20260110-120000_rewards.png" and "20260110" not in kept[-1]  # the oldest went
-
-
 def test_the_log_report_skips_the_lines_that_say_nothing(monkeypatch):
     from types import SimpleNamespace
 

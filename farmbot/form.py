@@ -241,7 +241,6 @@ FIELDS = [
     Field("clan_games.clear_out", "bool"),
     Field("clan_games.stuck_after", "text"),
     Field("clan_games.fight_on", "bool"),
-    Field("clan_games.rewards", "bool"),
     Field("clan.request_every_minutes", "int", 1, 600),
     # Schedule
     Field("schedule.enabled", "bool"),

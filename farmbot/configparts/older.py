@@ -37,7 +37,9 @@ REMOVED_SETTINGS = {"web.token",  # a password in the address: it's a PIN now, s
                     # Walls are always the cheapest (taking the first one shown saved little).
                     "walls.pick",
                     # Recording raids was a tool for working on the raids, not a setting.
-                    "capital.record"}
+                    "capital.record",
+                    # The Clan Games' rewards are the player's to pick.
+                    "clan_games.rewards"}
 
 
 # One unit each to donate became lists: older files' choices carry over.

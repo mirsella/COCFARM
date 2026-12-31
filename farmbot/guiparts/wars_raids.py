@@ -124,7 +124,7 @@ class WarsRaidsMixin:
                       "The score to stop at. 4,000 is the tier with the bonus reward, where many players stop; "
                       "10,000 is the most a player can earn.", {"4000": "4,000", "10000": "10,000"}, width=80)
         yield
-        stuck = MoreCard(FIF.GAME, "More Clan Games options", "Challenges it can't do, fighting on, and the rewards")
+        stuck = MoreCard(FIF.GAME, "More Clan Games options", "Challenges it can't do, and fighting on")
         _add_expanding(games, stuck)
         yield
         self.switch(stuck, "clan_games.trade_in", FIF.SYNC, "Trade in a challenge it can't do",
@@ -143,11 +143,6 @@ class WarsRaidsMixin:
         self.switch(stuck, "clan_games.fight_on", Glyph.SWORDS, "Fight on for the challenge",
                     "During a stars or buildings challenge, battles are fought to the end.")
         yield
-        self.switch(stuck, "clan_games.rewards", FIF.CERTIFICATE, "Pick the rewards",
-                    "Once the games end, one in each tier you reached. New: check the picks in the game.")
-        yield
-        self._explain("clan_games.rewards", "Once the games end, picks a reward in each tier you reached: magic items "
-                      "first, then gems, then the rest. New: check the picks in the game.")
         self.shown_when("clan_games.enabled", "clan_games.goal", stuck)
         self._missing_pictures(page, catalog.CLAN_GAMES)
 

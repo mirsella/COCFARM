@@ -445,8 +445,6 @@ PICTURES: list[Picture] = [
             "challenge is going: the word \"Choose\".", CLAN_GAMES),
     Picture(T.CG_TITLE, "Clan Games sign", "Clan Games board, top left: the words \"Clan Games\".", CLAN_GAMES),
     Picture(T.CG_CHALLENGES_TAB, "Challenges tab", "Clan Games board, top: the word \"Challenges\".", CLAN_GAMES),
-    Picture(T.CG_REWARDS_TAB, "Rewards tab", "Clan Games board, top: the word \"Rewards\" (the tab not picked).",
-            CLAN_GAMES),
     Picture(T.CG_MEDAL, "Challenge medal", "Clan Games board: the silver medal after a challenge's points, in "
             "colour.", CLAN_GAMES),
     Picture(T.CG_GOING, "Challenge going", "Clan Games board, with a challenge going: the stopwatch at the top left "
@@ -459,8 +457,6 @@ PICTURES: list[Picture] = [
             "on the red button.", CLAN_GAMES),
     Picture(T.CG_TRASH_TITLE, "Trash Challenge?", "After Trash: the title \"Trash Challenge?\".", CLAN_GAMES),
     Picture(T.CG_CLOSE, "Clan Games close", "Clan Games board, top right: the red X.", CLAN_GAMES),
-    Picture(T.CG_INFO, "Reward item", "Clan Games board, Rewards tab: the \"i\" on an item's reward; add one in "
-            "colour and one greyed.", CLAN_GAMES, folder=True),
     Picture(T.WAR_BUTTON, "War button", "Home village, left edge, during a war: the middle of the crossed swords "
             "(not the red badge or the timer).", WAR),
     Picture(T.WAR_RETURN_HOME, "War: Return Home", "War map, bottom left: the words \"Return Home\".", WAR),

@@ -228,7 +228,6 @@ class T:
     CG_CHOOSE = "clan_games/choose"  # "Choose" over the caravan while no challenge is going
     CG_TITLE = "clan_games/title"  # the "Clan Games" sign, top left of the board
     CG_CHALLENGES_TAB = "clan_games/challenges_tab"  # the board's "Challenges" tab
-    CG_REWARDS_TAB = "clan_games/rewards_tab"  # its "Rewards" tab
     CG_MEDAL = "clan_games/medal"  # the medal after a challenge's points (in colour: it can be started)
     CG_GOING = "clan_games/going"  # the stopwatch on the challenge that's going
     CG_START = "clan_games/start"  # a challenge's "Start" (green; grey while another one goes)
@@ -236,7 +235,6 @@ class T:
     CG_TRASH_TITLE = "clan_games/trash_title"  # "Trash Challenge?" (then Okay)
     CG_CLOSE = "clan_games/close"  # the board's red X
     CG_NOTE = "clan_games/note"  # "Challenge Progress", on the note after a battle that helped the challenge
-    CG_INFO = "clan_games/info"  # the "i" on a reward that's an item (Rewards tab)
     WAR_BUTTON = "war/button"  # the crossed swords of the war button, left of the home village
     WAR_RETURN_HOME = "war/return_home"  # "Return Home", bottom left of the war map
     WAR_BATTLE_DAY = "war/battle_day"  # "Battle Day" under the war's timer

@@ -204,7 +204,7 @@ class ClanGamesMixin:
     def _clan_games(self) -> None:
         """Clan Games (beta): a challenge the farm can do while the games
         run (looked at again once it may be over, or sooner when the caravan
-        says "Choose"), then the rewards once they're over."""
+        says "Choose"). The rewards after them are the player's to pick."""
         cfg = self.config.clan_games
         if not cfg.enabled or self._not_yet("clan", "the Clan Games"):
             return
@@ -223,7 +223,7 @@ class ClanGamesMixin:
                 kept, ends.astimezone(now.tzinfo) if now.tzinfo else ends.astimezone().replace(tzinfo=None))
             self._games_memory.explore = explore
         self._own_army()
-        if stage is None or (stage == "rewards" and not cfg.rewards):
+        if stage != "games":
             return
         ends = ends.astimezone(now.tzinfo) if now.tzinfo else ends.astimezone().replace(tzinfo=None)
         # After a battle the village notes how far the challenge is ("Completed!": the board is looked at
@@ -277,16 +277,6 @@ class ClanGamesMixin:
                                    "taken.", "", "good")
             self._games_quiet = 0
             self._games_going = (visit.name, visit.kind) if visit.going or visit.started else None
-            return
-        mobile = getattr(self.game, "mobile", None)
-        if mobile:
-            before = mobile.before_collection()
-        done = clan_games.collect_rewards(self.game)
-        if mobile and done:
-            mobile.transfer("Clan Games", before, self._settled_resources())
-        self._games_after = ends if done is not None else now + timedelta(hours=3)
-        if done:
-            self.notifier.send("Clan Games", "Picked the Clan Games rewards: check them in the game.", "", "good")
 
     def _games_player(self, memory) -> None:
         """Who plays the challenges, for what's learned of them: the Town

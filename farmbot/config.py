@@ -607,7 +607,7 @@ class CapitalConfig:
 
 @dataclass
 class ClanGamesConfig:
-    """Clan Games (beta): a challenge the farm can do, then the rewards."""
+    """Clan Games (beta): the challenges the farm can do."""
 
     enabled: bool = False
     # The score to play up to: "4000" (the bonus reward tier: some stop
@@ -641,9 +641,6 @@ class ClanGamesConfig:
     # When the bot stops by itself with no challenge going, one it can't do is
     # trashed: the 10 minutes pass while it's off.
     swap_at_end: bool = False
-    # Once the games are over, a reward from each tier the clan unlocked:
-    # an item first, then gems, then the first one.
-    rewards: bool = True
 
 
 @dataclass

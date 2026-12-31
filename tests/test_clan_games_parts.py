@@ -16,7 +16,7 @@ PARTS = sorted(p for p in (Path(__file__).parent.parent / "farmbot" / "clangames
 # replaces another).
 REPLACED = {
     "_choose", "_close_popup", "_glyph_fraction", "_green", "_ocr", "_open_tile", "_show_page", "_title",
-    "catch_note", "close_board", "collect_rewards", "going", "note_says", "open_board", "phase", "play",
+    "catch_note", "close_board", "going", "note_says", "open_board", "phase", "play",
     "read_board", "read_going", "read_popup", "read_progress", "read_score", "read_tiles", "ready", "stuck_after",
     "tell"}
 

@@ -1,7 +1,8 @@
-"""Clan Games (beta): take a challenge the farm can do, and pick the rewards.
+"""Clan Games (beta): take a challenge the farm can do.
 
-The games run once a month, from the 22nd 08:00 UTC for six days; the
-rewards are picked in the week after. The board opens from the event
+The games run once a month, from the 22nd 08:00 UTC for six days. The
+rewards, in the week after, are the player's to pick: the bot never opens
+the board then. The board opens from the event
 buttons at the bottom of the home village (the bearded builder with a log;
 the "<" at their end folds them away, and ">" brings them back), or from
 the caravan at the top of the village, which says "Choose" while no
@@ -36,11 +37,6 @@ nothing but the 10 minutes.
 
 Of those it can do, the one with the most points for the minutes it takes
 is started. How long each really took is learned (:mod:`farmbot.gameslearn`).
-
-The rewards: one from each tier the clan unlocked, from the board's Rewards
-tab, once the games are over. A magic item first (a reward with an "i" on
-it), then gems, then the first one. These screens only show in that week:
-each step is saved to ``logs/`` to check on.
 """
 
 from __future__ import annotations
@@ -74,8 +70,6 @@ from farmbot.clangamesparts.board import (_clock, _close_popup, _green, _popup_b
 from farmbot.clangamesparts.memory import _same_picture, _signature, Memory, memory_path, STRETCH, Tile, Visit
 from farmbot.clangamesparts.reading import (_completed, _fraction, _glyph_fraction, _ocr, catch_note, FRACTION_FONTS,
                                             FRACTION_LIKENESS, MOST_NEEDED, NOTE_BAR, NOTE_SETTLE, NOTE_WAIT)
-from farmbot.clangamesparts.rewards import (_colourful, _save, COLOURFUL, CONFIRM_WORDS, LOGS, REWARD_COLUMN,
-                                            reward_picks, REWARD_SURE)
 from farmbot.clangamesparts.telling import (_has, _never, _plain, BATTLE_MINUTES, battles_for, BUILDINGS,
                                             BUILDINGS_PER_BATTLE, classify, FIGHT_FOR, GUESS_BATTLES, hero_in,
                                             HERO_WORDS, key_of, known_name, loot_for, LOOT_OF, NAME_ALIKE, NAMES,
@@ -83,7 +77,7 @@ from farmbot.clangamesparts.telling import (_has, _never, _plain, BATTLE_MINUTES
                                             SAIL_MINUTES, SINGLE, single, SINGLE_BATTLES, WALL_BREAKERS, WORD_ALIKE,
                                             WORTH)
 from farmbot.clangamesparts.timings import (BOARD_CLOSE_WAIT, BOARD_POLL, CLOSE_SETTLE, LOOK_AGAIN, LOOK_EVERY,
-                                            LOOK_POLL, OPEN_WAIT, POPUP_WAIT, REWARD_TAP_WAIT, SCROLL_WAIT,
+                                            LOOK_POLL, OPEN_WAIT, POPUP_WAIT, SCROLL_WAIT,
                                             TILES_POP_IN, TRASH_OKAY_TIMEOUT, TRASH_WAIT, TRASHED_WAIT, UNFOLD_WAIT,
                                             UNSURE_WAIT)
 from farmbot.clangamesparts.units import (_unit_pictures, ARMY_SIZES, ARMY_SURE, in_army, UNIT_AHEAD, unit_on,
@@ -849,51 +843,3 @@ def _choose(game: Game, tiles: list[Tile], builder: bool, memory: Memory | None,
             continue
         return tile
     return None
-
-
-# -- rewards ---------------------------------------------------------------
-def collect_rewards(game: Game) -> bool | None:
-    """Pick a reward from each tier the clan unlocked (the Rewards tab,
-    once the games are over). True once picked, False if there was none
-    to pick, ``None`` if it couldn't be done (each step is saved to logs/)."""
-    from farmbot import wordbuttons
-
-    if not (game.has(T.CG_TITLE) and game.has(T.CG_REWARDS_TAB)):
-        return None
-    if not open_board(game):
-        log.info("Clan Games rewards: the board didn't open")
-        return None
-    try:
-        game.click(T.CG_REWARDS_TAB)
-        game.wait(REWARD_TAP_WAIT)
-        _save(game, "rewards")
-        screen = game.refresh()
-        infos = game.find_all(T.CG_INFO, threshold=REWARD_SURE) if game.has(T.CG_INFO) else []
-        # The rewards: tiles in colour in the tiers' columns, found from their
-        # "i"s and from colour along the same rows.
-        rows = sorted({round(m.y / 20) * 20 for m in infos})
-        columns = sorted({round(m.x / 20) * 20 for m in infos})
-        tiers: list[list[tuple[int, int]]] = []
-        for cx in columns:
-            rewards = [(cx - 35, ry + 35) for ry in rows if _colourful(screen, cx - 35, ry + 35) >= COLOURFUL]
-            if rewards:
-                tiers.append(rewards)
-        if not tiers:
-            log.info("Clan Games rewards: none to pick (or not told apart: see logs/)")
-            return False
-        picked = 0
-        for x, y in reward_picks(screen, infos, tiers):
-            game.tap(x, y)
-            game.wait(REWARD_TAP_WAIT)
-            found = wordbuttons.read(game.refresh())
-            for rect, text in found:
-                if wordbuttons._plain(text) in CONFIRM_WORDS:
-                    game.tap(rect.x + rect.w // 2, rect.y + rect.h // 2)
-                    game.wait(REWARD_TAP_WAIT)
-                    break
-            picked += 1
-        _save(game, "rewards_after")
-        log.info("Clan Games rewards: picked %d (check them in the game: these screens are new to the bot)", picked)
-        return True
-    finally:
-        close_board(game)

@@ -18,5 +18,4 @@ BOARD_CLOSE_WAIT = 0.8  # after closing the board
 LOOK_POLL = 0.3  # between quick looks (a note, a window, a tile's popup)
 TRASH_OKAY_TIMEOUT = 2  # for Trash's Okay
 TRASHED_WAIT = 0.8  # after trashing a challenge
-REWARD_TAP_WAIT = 1.0  # after tapping the rewards tab or a reward
 UNSURE_WAIT = 2 * 60  # s to another look at a board that shows neither one going nor any to start
