@@ -10,6 +10,7 @@ from pathlib import Path
 from farmbot import diag, human, screens, townhall, upgradable
 from farmbot.config import search_minimums_for
 from farmbot.game import T
+from farmbot.mobile import visit
 from farmbot.tasks import craft, export, search, snacks, village
 from farmbot.tasks.search import Loot
 
@@ -216,6 +217,30 @@ class VillageMixin:
         if cfg.bot.remove_obstacles is True and self._obstacles_due("home"):
             self._extra(self._remove_home_obstacles)
 
+    def _queue_visit(self) -> None:
+        """The upgrades and nothing else, for somebody waiting to have their
+        phone back: the village as the last run left it, if it's still that
+        one (else read as ever), then straight to the list."""
+        self.game.ledger.begin("home", "village")
+        self.status("Looking for free builders")
+        village.leave_battle(self.game)
+        village.clear_popups(self.game)
+        if self._left_selected:
+            village.deselect(self.game)
+        else:
+            self.game.deselect()
+        self._left_selected = False
+        self._zoom_due = self._centre_due = True
+        mobile = getattr(self.game, "mobile", None)
+        if not (mobile and visit.recall(mobile)):
+            self.read_storage_max()
+            self.know_village()
+        self.checkpoint()
+        self._daily_stars("home")  # (for the app to tell when there's a bonus to earn)
+        self._builders_left = self._upgrade_report = None
+        if self.config.upgrade.enabled:
+            self._extra(self._queue_upgrades)
+
     def _obstacles_ran(self) -> dict[str, datetime]:
         """When this account's obstacles were last removed, by village."""
         cache = self.__dict__.setdefault("_obstacles_at", {})
@@ -289,7 +314,12 @@ class VillageMixin:
             if tries < VILLAGE_TRIES and screens.identify(self.game) is screens.Screen.HOME:
                 self._village_tries[account] = (today, tries + 1)
                 self.status("Reading the village data (Settings → Data Export)")
+                mobile = getattr(self.game, "mobile", None)
+                name = visit.look(mobile) if mobile else None
                 self._keep_village(export.copy_village(self.game), now)
+                if mobile and self.village is not None:
+                    mobile.sync()
+                    mobile.name = name
         if self.village is not None:
             self._fit_search_minimums()
             if self._on_village:

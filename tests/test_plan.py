@@ -130,7 +130,7 @@ class CountingBattle(SimulatedBattle):
 
 
 def run(make_game, cards, for_stars, focus="side", spells="bat", delay=None, field=None, taps=None, war_map=False,
-        quake_aim="path", funnel="off", push=True, daily=False, counts=None):
+        quake_aim="path", funnel="off", push=True, daily=False, counts=None, ranked=False, again=None):
     battle = CountingBattle(cards) if field is None else CountingBattle(cards, field)
     if counts:
         counts.setattr(attack, "read_count", lambda *a: battle.cards[0]["count"])
@@ -156,9 +156,9 @@ def run(make_game, cards, for_stars, focus="side", spells="bat", delay=None, fie
     if delay is not None:
         cfg.attack.star_spell_delay = delay
         cfg.human.enabled = False  # waits to the moment: the delay shows as it is
-    cfg.bot.star_bonus_only = daily
+    cfg.bot.star_bonus_only = daily or ranked
     target = attack.Loot(800_000, 900_000, 0) if daily else None
-    attack.attack(game, cfg, target=target, for_stars=for_stars, war_map=war_map, push=push)
+    attack.attack(game, cfg, target=target, for_stars=for_stars, war_map=war_map, push=push, again=again)
     return battle, times, line
 
 
@@ -503,15 +503,26 @@ def test_daily_electro_dragons_clear_the_flanks_then_push_together(make_game, mo
     assert max(math.dist(a, b) for a in drops[2:] for b in drops[2:]) < math.dist(*drops[:2])
 
 
-def test_daily_dragons_aim_for_the_hall_across_from_the_launchers(make_game, monkeypatch):
+@pytest.mark.parametrize("kind", [{"daily": True}, {"ranked": True}])
+def test_dragons_aim_for_the_hall_across_from_the_launchers(make_game, monkeypatch, kind):
     read = attack.BaseRead("air", air_defenses=[(530, 520), (580, 540)], electro_dragons=True)
     monkeypatch.setattr(attack, "read_army_and_base", lambda *a: read)
     monkeypatch.setattr(attack.scout.Scout, "town_hall", lambda self: (1080, 245))
-    battle, times, line = run(make_game, [("troop", 10)], for_stars=True, delay=0, daily=True, counts=monkeypatch)
+    battle, times, line = run(make_game, [("troop", 10)], for_stars=True, delay=0, counts=monkeypatch, **kind)
     drops = [p for _, p in battle.deployed]
     assert len(drops) == 10 and one_side(drops, line) == "ne"
     assert times[2][1] - times[1][1] >= attack.FUNNEL_WAIT - 0.01
     assert all(min(drops[0][0], drops[1][0]) < x < max(drops[0][0], drops[1][0]) for x, _ in drops[2:])
+
+
+def test_dragons_left_by_a_failed_step_follow_the_ones_already_in(make_game, monkeypatch):
+    read = attack.BaseRead("air", electro_dragons=True)
+    monkeypatch.setattr(attack, "read_army_and_base", lambda *a: read)
+    monkeypatch.setattr(attack.scout.Scout, "town_hall", lambda self: (1080, 245))
+    battle, times, line = run(make_game, [("troop", 6)], for_stars=True, delay=0, counts=monkeypatch,
+                              ranked=True, again=["sw"])
+    assert one_side([p for _, p in battle.deployed], line) == "sw"
+    assert times[2][1] - times[1][1] < attack.FUNNEL_WAIT
 
 
 def test_heroes_open_the_funnel_and_the_troops_follow(make_game, monkeypatch):

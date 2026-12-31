@@ -279,6 +279,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._army_done: tuple | None = None  # attack.army as last built (or given up on)
         self._army_tries = 0
         self.storage_full = False  # set when the storages in bot.stop_when_full are all full
+        self.queue_only = False  # a visit home for the upgrades alone, then the run is done
         self.past_full = False  # the player had it carry on after full storages: they don't stop this run
         self.resting_full = False  # bot.keep_on_when_full: full, so not attacking (the rest goes on)
         # Mode "auto": the village being farmed now, and the ones whose storages are already full.
@@ -660,6 +661,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             self.game.refresh()
             stars = read(self.game)
             if stars is not None and (not stars.done or done):
+                mobile = getattr(self.game, "mobile", None)
+                if mobile:
+                    mobile.saw_bonus(where, stars)
                 return stars
             done = stars is not None and stars.done
         return None
@@ -1109,6 +1113,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
     def playing(self) -> str:
         """The village being farmed: "home" or "builder" (mode "auto" starts
         at home and moves to the builder base once the storages are full)."""
+        if self.queue_only:
+            return "home"
         mode = self.config.bot.mode
         if self._games_building():
             return "builder"  # a Clan Games Builder Base challenge going
@@ -1165,6 +1171,10 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 raise builder.BuilderError("couldn't sail back to the home village")
         self._look_after_update(home=where in (screens.Screen.HOME, screens.Screen.BUILDER))
         self._upgrade_idle, self._round_walls = False, 0
+        if self.queue_only:
+            self._queue_visit()
+            self._bonus_stop = self._queued()
+            return False
         self.maintain_village()
         if self._games_building():  # a Clan Games Builder Base challenge just started: its battles are there
             self._no_battle()
@@ -1558,6 +1568,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             raise
         self._settle_attack(None)
         why = getattr(self, "_doing", "")  # (with storage_full: what it stopped for)
+        if self._bonus_stop or self.storage_full:
+            self._read_new_timers()
         if self.storage_full and self.config.clan_games.swap_at_end:
             try:
                 self._extra(self._games_at_end)

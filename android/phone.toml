@@ -8,8 +8,9 @@ mode = "auto"
 auto_first = "home"
 # With building upgrades enabled, fund free builders after earning the bonuses.
 star_bonus_only = true
-mobile_learning = true
 farm_for_builders = true
+# Close Clash of Clans, and these controls, once a run is done. A run you stop leaves it open.
+close_when_done = true
 treasury_near_full = false
 # With star_bonus_only off, stop at 90% gold or elixir (finish_star_bonus: and the day's Star Bonus).
 stop_when_full = ["gold", "elixir"]
@@ -34,6 +35,10 @@ apprentice = true
 lab_assistant = true
 alchemist = true
 wait_for_town_hall = false
+
+[ranked]
+# The day's tournament attacks, before farming. You sign up yourself.
+enabled = false
 
 [clan_games]
 enabled = true

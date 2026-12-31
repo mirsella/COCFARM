@@ -10,7 +10,7 @@ in ms, how it ``ended``, whether ``full`` storages ended it, and what it did: ``
 ``name``, ``battles`` and loot (and ``stars`` and ``damage`` on average), the ``score`` and points ``gained`` in the
 Clan ``games``, and ``other`` things in words),
 ``{"aside": true}`` (let touches through to the game), ``{"alert": {title, text}}``,
-``{"bye": true}``. From it: ``{"do": "start" | "continue" | "stop" | "pause" | "resume"}``,
+``{"bye": true}``. From it: ``{"do": "start" | "continue" | "queue" | "stop" | "pause" | "resume"}``,
 ``{"set": {key, value}}``, ``{"open": bool}`` (its controls are unfolded),
 ``{"bounds": [left, top, right, bottom]}``, ``{"unseen": bool}`` (whether pictures of the
 screen leave it out).
@@ -56,7 +56,8 @@ class Panel:
         self.paused = threading.Event()  # Pause was tapped
         self.open = threading.Event()  # unfolded: somebody's reading or tapping it
         self.start = threading.Event()  # Start was tapped
-        self.past_full = False  # ...or Continue: full storages don't stop this run
+        # ...with "continue": full storages don't stop this run; "queue": it only starts upgrades.
+        self.how = "start"
         self.ready = threading.Event()  # they have answered, or the phone hasn't the app
         self.on_stop: Callable[[], None] = lambda: None
         self.used = 0.0  # when something was last tapped there (monotonic)
@@ -200,10 +201,10 @@ class Panel:
             log.info("On the phone: %s", what)
         if what == "pause":
             self.paused.set()
-        elif what in ("resume", "start", "continue", "stop"):
+        elif what in ("resume", "start", "continue", "queue", "stop"):
             self.paused.clear()
-        if what in ("start", "continue"):
-            self.past_full = what == "continue"
+        if what in ("start", "continue", "queue"):
+            self.how = what
             self.start.set()
         elif what == "stop":
             self.on_stop()
@@ -228,7 +229,6 @@ def points(command: str) -> list[tuple[int, int]] | None:
 ON_OFF = [["true", "On"], ["false", "Off"]]
 SETTINGS: list[tuple[str, str, list[list[str]]]] = [
     ("bot.mode", "Play in", [["auto", "Both"], ["home", "Home"], ["builder", "Builder"]]),
-    ("bot.mobile_learning", "Learn from local battles", ON_OFF),
     ("bot.star_bonus_only", "Daily Star Bonuses", ON_OFF),
     ("bot.farm_for_builders", "Farm for idle Home builders after bonuses", ON_OFF),
     ("bot.treasury_near_full", "Collect Treasury at 80%", ON_OFF),
@@ -239,11 +239,13 @@ SETTINGS: list[tuple[str, str, list[list[str]]]] = [
     ("upgrade.apprentice", "Assign Builder’s Apprentice", ON_OFF),
     ("upgrade.lab_assistant", "Assign Lab Assistant", ON_OFF),
     ("upgrade.alchemist", "Alchemist: fullest to emptiest", ON_OFF),
+    ("ranked.enabled", "Tournament attacks", ON_OFF),
     ("builder.scout_pekka", "Choose P.E.K.K.A. entry", ON_OFF),
     ("bot.full_share", "Stop at storage", [["0.75", "75%"], ["0.9", "90%"], ["0.99", "Full"]]),
     ("bot.finish_star_bonus", "Earn the Star Bonus first", ON_OFF),
     ("clan_games.enabled", "Clan Games", ON_OFF),
     ("clan_games.extra_battles", "Extra battles for the games", ON_OFF),
+    ("bot.close_when_done", "Close Clash when done", ON_OFF),
     ("schedule.enabled", "Playing hours and breaks", ON_OFF),
     ("battery.pause_below", "Pause at battery", [["10", "10%"], ["20", "20%"], ["40", "40%"]]),
 ]

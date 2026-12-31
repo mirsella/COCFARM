@@ -69,6 +69,7 @@ KNOWN = tuple(dict.fromkeys((*PICKABLE, *gamedata.BUILDINGS.values(), *gamedata.
 NAMES_FROM_RIGHT = 440  # the rows' names start this far from the screen's right edge, at most
 OCR_ZOOM = 1.5  # the list's text made this much bigger first: the OCR reads it better
 LIKENESS = 0.75  # how alike a read name must be to the building it's closest to
+FILTERED = "fiitened"  # "Filtered", over the rows while the list's filter is on (as _plain has it)
 COUNT = re.compile(r"\s*[x×]\s*\d+\s*$")  # "Cannon x 6": six of them, one upgrade each
 # What the OCR mixes up in the game's font: each is read as the other.
 SAME = str.maketrans({"0": "o", "1": "i", "l": "i", "|": "i", "!": "i", "r": "n", "q": "g", "5": "s"})
@@ -167,6 +168,7 @@ def read(game: Game, lst: BuildList = HOME, which: str = "buildings",
         return None
     log.info("Upgrades: names read in the list: %s", ", ".join(f"{t!r}" for _, t in lines) or "none",
              extra=FILE_ONLY)  # (in the log file only: for when a pick isn't found)
+    game.list_filtered = any(SequenceMatcher(None, _plain(t), FILTERED).ratio() >= LIKENESS for _, t in lines)
     return [(y0 + r.y + r.h // 2, building(text, which)) for r, text in lines]
 
 

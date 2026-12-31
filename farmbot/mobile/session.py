@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from farmbot import gameslearn, history, tuner
-from farmbot.mobile import learning, progress
+from farmbot.mobile import learning, progress, visit
 from farmbot.tasks.search import Loot
 
 log = logging.getLogger(__name__)
@@ -71,13 +71,21 @@ class Session:
         self.durations = {}
         self.observed_at = {}
         self.observed_rows = set()
+        self.name = None  # the player name's letters at the top left (see visit.py)
+        self.recalled = set()  # the prices an earlier run saw, until this one opens their list
+        self.carried = []  # what earlier runs paid for since the village export
+        self.unfiltered = False  # the builders' list was read without its filter
+        self.window_time = None  # how long the upgrade being paid for takes, by its window
         self.available = {}
         self.balance = None
+        self.bonus = {}  # when each village's Star Bonus could be earned, or will be again
         self.home = {}
-        self.trials = self.challenges = None
-        self.search = None
-        self.eligible = False
-        self.epoch = 0
+        self.challenges = self.search = None
+
+    @property
+    def quick(self):
+        """A visit for the upgrades alone: the player is waiting for the phone."""
+        return getattr(self.bot, "queue_only", False)
 
     @property
     def started(self):
@@ -115,6 +123,23 @@ class Session:
         else:
             self.search_needed = False
 
+    def saw_bonus(self, where, stars):
+        """Keep when the Star Bonus of the village on screen is there to earn, for the app to tell."""
+        now = int(time.time())
+        known = self.bonus.get(where)
+        if not stars.done:
+            if known is None or known > now:
+                self.bonus[where] = now
+        elif known is None or known <= now:  # earned since: the game counts down to the next one
+            from farmbot.mobile import bonus
+
+            self.bonus[where] = now + 86_400  # (first: a look that fails isn't made again every round)
+            wait = bonus.next_in(self.bot.game, where)
+            if wait is None:
+                log.warning("Star Bonus: the next one's time is unknown; taken as a day from now, the latest it can be")
+            else:
+                self.bonus[where] = now + wait
+
     def spending(self, upgrade):
         """Leave enough gold for matchmaking until the Home bonus is complete."""
         cfg = self.bot.config
@@ -146,32 +171,17 @@ class Session:
     def sync(self):
         bot = self.bot
         key = self.current_player()
-        enabled = bot.config.bot.mobile_learning and bool(bot.config.bot.history)
-        if (key, enabled) == self.policy:
+        policy = key, bool(bot.config.bot.history)
+        if policy == self.policy:
             return
+        seen = {} if self.key else self.bonus  # before the player was known
         if self.key != key:
             self.reset_state()
-        # A settings toggle during combat invalidates that comparison even
-        # if the player switches learning back on before the result.
-        self.eligible = False
-        self.trials = self.challenges = None
-        self.key, self.policy = key, (key, enabled)
-        self.folder = self.root / key if key else None
-        if not key or not enabled:
-            return
-        # A dashboard reset creates a new generation. Older search log lines
-        # stay available as history but no longer influence decisions.
-        marker = self.folder / "generation"
-        try:
-            if marker.exists():
-                self.epoch = int(marker.read_text())
-        except (ValueError, OSError) as exc:
-            log.warning(
-                "Cannot verify the learning generation; using standard tactics: %s", exc
-            )
-            return
-        self.folder = self.folder / str(self.epoch)
-        self.trials = learning.Trials(self.folder / "formations.json")
+        self.challenges = None
+        self.key, self.policy = key, policy
+        # What this player's battles taught: how loot offers and challenges turn out.
+        self.folder = self.root / key if all(policy) else None
+        self.bonus = {**visit.bonus(self), **seen, **self.bonus}
 
     def observe_tab(self, game, tab, lst):
         """Use a list the upgrade task already opened. No new taps or swipes."""
@@ -193,6 +203,11 @@ class Session:
         names = jobs.eligible_names(game, tab, rows, lst)
         timers = jobs.durations(game.screen, names)
         self.observed_rows.update(page)
+        if names and not getattr(game, "list_filtered", False):
+            # This list's prices as they are now, over an earlier run's.
+            old = {offer for offer in self.recalled if offer[0] == slot}
+            self.recalled -= old
+            self.prices -= old
         for row, name in names.items():
             if row.price > 0:
                 offer = (slot, name, row.kind, row.price)
@@ -207,10 +222,10 @@ class Session:
         if self.available.get(slot):
             self.available[slot] -= 1
         item = (slot, name, row.kind, row.price)
-        self.payments[self.key].append(
-            (item, int(time.time()), self.durations.get(item))
-        )
+        seconds = self.window_time or self.durations.get(item)
+        self.payments[self.key].append((item, int(time.time()), seconds))
         self.balance = after
+        visit.remember(self)  # (Android can end the app before the run is over)
 
     def uncertain_payment(self, name):
         self.unverified.append(name)
@@ -257,7 +272,7 @@ class Session:
 
     def clan_games(self, memory, known):
         self.sync()
-        if self.trials is None:
+        if self.folder is None:
             # Keep name resolution for attempts in progress, without recording.
             memory.learned = None
             return
@@ -271,45 +286,21 @@ class Session:
     def matchmaking(self, kept, targets, dark, games):
         self.sync()
         self.search = kept
-        if self.trials:
-            self.trials.current = None
         self.home = {"player": self.key}
-        self.eligible = bool(
-            self.trials
-            and targets
-            and not (
-                games
-                or dark
-                or self.bot.config.bot.learn_attacks
-                or tuner.planned_by_commander(self.bot.config)
-            )
-        )
-        if not self.eligible:
+        if (
+            self.folder is None
+            or not targets
+            or games
+            or dark
+            or self.bot.config.bot.learn_attacks
+            or tuner.planned_by_commander(self.bot.config)
+        ):
             return targets
-        kept.line.update(player=self.key, epoch=self.epoch)
+        kept.line["player"] = self.key
         rate = learning.search_rate(
-            kept.path, self.key, kept.line["kind"], targets.room, self.epoch
+            kept.path, self.key, kept.line["kind"], targets.room
         )
         return replace(targets, rate=rate)
-
-    def funnel(self, delay, event, count, routed, side):
-        # One variable: give the same two flank dragons four instead of six
-        # seconds. Do not mix the event reinforcement army into ordinary runs.
-        if (
-            self.eligible
-            and event is not None
-            and routed
-            and count == 10
-            and self.search.line["kind"] == "stars"
-            and self.bot.config.bot.mobile_learning
-        ):
-            level = self.bot.village.town_hall if self.bot.village else 0
-            if self.trials.choose(f"dragons-{level}-event{event}"):
-                delay = 4.0
-        self.home.update(
-            strategy=f"Dragons · {int(delay)}s", entry=side, event=event, routed=routed
-        )
-        return delay
 
     def fought(self, record, result):
         kept = self.search
@@ -333,7 +324,7 @@ class Session:
             return
         if "seconds" not in record.detail:
             # A stop after matchmaking can leave only the account id.
-            # Do not reuse the previous battle's score or enter a trial.
+            # Do not reuse the previous battle's score.
             kept.done()
             return
         gain = (
@@ -343,8 +334,6 @@ class Session:
         )
         valid = (
             not record.interrupted
-            and self.bot.config.bot.mobile_learning
-            and self.eligible
             and kept.line.get("player") == self.key == self.current_player()
             and not self.home.get("unconfirmed")
         )
@@ -352,71 +341,12 @@ class Session:
         if valid and gain is not None and record.detail.get("event") == 0:
             kept.line["credited"] = [gain.gold, gain.elixir, gain.dark]
         kept.done(record.taken, self.result)
-        if self.trials:
-            self.trials.finish(
-                record.stars, record.damage, record.detail["seconds"], valid=valid
-            )
 
-    def builder(self, cfg, games):
-        self.sync()
-        self.stages = []
-        if self.trials:
-            self.trials.current = None
-        self.eligible = bool(
-            self.trials
-            and cfg.scout_pekka
-            and cfg.second_base
-            and not (games or cfg.end_at_damage or cfg.end_at_stars)
-        )
-        if self.eligible:
-            # Decide which stage to test before seeing the layout. Never
-            # change both stages in one trial.
-            self.stage = 1 + self.trials.state.get("builderRounds", 0) % 2
-            self.trials.state["builderRounds"] = (
-                self.trials.state.get("builderRounds", 0) + 1
-            )
-
-    def split(self, stage, hero, entry):
-        if not (
-            self.eligible
-            and self.trials
-            and hero
-            and self.bot.config.bot.mobile_learning
-        ):
-            return True
-        group = f"pekka-{stage}-{hero}-{entry}"
-        if self.stage != stage:
-            # Keep previously established choices on the other stage.
-            return not self.trials.groups.get(group, {}).get("won", False)
-        return not self.trials.choose(group)
-
-    def builder_done(self, result, interrupted):
-        if not self.eligible or not self.trials:
-            return
-        stages = self.stages
-        if len(stages) < self.stage or "seconds" not in stages[self.stage - 1]:
-            self.trials.current = None
-            self.trials.save()
-            return
-        stage = stages[self.stage - 1]
-        stars, damage = result.stars, result.damage
-        if self.stage == 1 and result.stages == 2:
-            stars, damage = 3, 100
-        elif self.stage == 2 and stars is not None and damage is not None:
-            stars, damage = stars - 3, damage - 100
-        if not self.trials.current:
-            self.trials.save()
-            return
-        self.trials.finish(
-            stars,
-            damage,
-            stage["seconds"],
-            survivors=stage.get("survivors", 0),
-            valid=not (interrupted or stage["fallback"] or stage.get("refused"))
-            and self.key == self.current_player()
-            and self.bot.config.bot.mobile_learning
-            and result.screen is not None,
-        )
+    def still_free(self):
+        """The export just read is newer than the counts of free workers, which this run has kept right
+        since it saw them: they hold for it too."""
+        now = max(int(time.time()), getattr(self.bot.village, "timestamp", 0))
+        self.observed_at.update(dict.fromkeys(self.available, now))
 
     def snapshot(self):
         self.sync()
@@ -436,7 +366,7 @@ class Session:
             None if self.unverified else self.balance,
             self.started,
             self.durations,
-            self.payments[self.key],
+            [*self.carried, *self.payments[self.key]],
         )
         result["started"] = [
             dict(name=name, resource=kind, cost=price, player=player)
@@ -444,12 +374,10 @@ class Session:
             for (_, name, kind, price), _, _ in jobs
         ]
         result["transfers"] = self.transfers.copy()
+        if self.bonus:
+            result["bonus"] = self.bonus.copy()
         if self.unverified:
             result["unverified"] = self.unverified.copy()
         if self.key:
             result["player"] = self.key
-        if self.trials:
-            result["samples"] = sum(t["seen"] for t in self.trials.groups.values())
-        if self.challenges:
-            result["pointsMinute"] = self.challenges.pace()
         return result

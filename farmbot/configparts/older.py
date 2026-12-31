@@ -13,7 +13,8 @@ if TYPE_CHECKING:
 # Settings that existed once and were removed (the game dropped Quick Train;
 # dead-base search is out for now; Clan Castle troops come with the siege machine): older farmbot.toml files may still have
 # them, so they're skipped quietly.
-REMOVED_SETTINGS = {"web.token",  # a password in the address: it's a PIN now, set or not (webauth.py)
+REMOVED_SETTINGS = {"bot.mobile_learning",  # nothing is tried out on the phone any more: what wins is played
+                    "web.token",  # a password in the address: it's a PIN now, set or not (webauth.py)
                     "redline.reveal_tap",  # never used: inside a base, grass by buildings can take a troop
                     "profiles.switch_when_full",  # one switch for every farm now: instances.switching()
                     # Every emulator is set to farmbot.standard: the display, cores and memory aren't choices.

@@ -614,6 +614,9 @@ def boost_clock_tower(game: Game) -> bool:
         game.tap_match(button)
         if game.wait_for(T.BB_FREE_BOOST_WINDOW, timeout=WINDOW_TIMEOUT) is not None:
             confirm = game.find(T.BB_FREE_BOOST_CONFIRM)
+            if confirm is not None and asks_for_gems(game, confirm.y):
+                log.warning("Clock Tower: that boost shows gems; leaving it alone")
+                confirm = None
             if confirm is not None:
                 game.tap_match(confirm)
                 game.wait(BOOST_CONFIRM_WAIT)
@@ -1190,8 +1193,6 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False,
     if (layout and layout.plan and sent and len(troops) >= 3
             and all(is_pekka(game, s, cfg, scale) for s in troops)):
         flank = _flank(screen, layout, side, point)
-        if flank and mobile and not mobile.split(1 if first else 2, hero_name, side):
-            flank = None
         if flank:
             # One fresh troop tests the second lane before sending a partner.
             # A refused probe is still ready and goes with the main group.

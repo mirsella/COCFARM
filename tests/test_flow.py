@@ -3640,3 +3640,47 @@ def test_full_storages_dont_stop_a_clan_games_challenge(make_game, monkeypatch, 
     if not stops:
         bot.config.clan_games.extra_battles = False
         assert not _searches(bot) and bot.storage_full
+
+
+@pytest.mark.parametrize("mode", ["auto", "builder"])
+def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mode):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from farmbot import screens
+    from farmbot.tasks import village
+
+    game, _ = make_game(lambda d: blank_screen())
+    cfg = Config()
+    cfg.bot.mode, cfg.upgrade.enabled = mode, True
+    cfg.schedule.enabled, cfg.schedule.active_hours = True, [12]
+    bot = Bot(game, cfg, now=lambda: datetime(2026, 12, 31, 3))
+    assert bot.pause_reason()
+    bot.queue_only = True
+    assert not bot.pause_reason()  # asked for just now
+    ran = []
+    game.mobile = SimpleNamespace(started=[])
+
+    def upgrades():
+        bot._upgrade_report, bot._builders_left = ({}, len(game.mobile.started)), 1
+
+    for name in ("ensure_game_running", "_mend_pinch", "read_storage_max", "know_village"):
+        monkeypatch.setattr(bot, name, lambda name=name: ran.append(name))
+    for name in ("maintain_village", "ranked_attacks", "war_attacks", "builder_cycle"):
+        monkeypatch.setattr(bot, name, lambda: pytest.fail("more than the upgrades"))
+    monkeypatch.setattr(bot, "_queue_upgrades", upgrades)
+    recalled = iter([False, True])
+    monkeypatch.setattr("farmbot.mobile.visit.recall", lambda mobile: next(recalled))
+    monkeypatch.setattr(bot, "check_account", lambda: False)
+    monkeypatch.setattr(screens, "settle", lambda g: screens.Screen.HOME)
+    for name in ("leave_battle", "clear_popups"):
+        monkeypatch.setattr(village, name, lambda g: None)
+    assert not bot.cycle()
+    assert bot._bonus_stop == "No upgrade could start; 1 Home builder still free"
+    assert "know_village" in ran and "read_storage_max" in ran  # nothing kept to go by
+    ran.clear()
+    assert not bot.cycle()
+    assert "know_village" not in ran and "read_storage_max" not in ran
+    game.mobile.started.append(("builders", "Pet House", "elixir", 9_000_000))
+    bot._builders_left = 0
+    assert bot._queued() == "Started Pet House"

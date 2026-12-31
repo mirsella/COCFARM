@@ -28,6 +28,8 @@ from farmbot.cli import LOG_FILE, log_to_file
 from farmbot.config import Config, load_config, new_settings, save_config
 from farmbot.device import AdbDevice, DeviceError
 from farmbot.geometry import Rect
+from farmbot.roottool import NoTool, RootTool, request
+from farmbot.touch import decode_raw
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ ROOT = ("su", "-c")  # and a script: runs it as root
 SETTINGS = "farmbot.toml"
 SHIPPED = "shipped.toml"  # an updated app's own settings, unpacked beside the player's (LocalBot.java)
 TIMEOUT = 30.0  # seconds for a command
+GUARD_LOOKS = 8  # looks 0.1 s apart, before a touch, at a popup that's going away
 
 # ML Kit misreads a short count ("0/9" as "6/0", "0/10000" as "o/100o0") at the size that suits the other
 # readers: a picture less than SMALL px high is given BIGGER times larger (22 of 22 read, against 12).
@@ -69,7 +72,13 @@ class ThisPhone(phone.PhoneDevice):
     """The phone the bot runs on."""
 
     def __init__(self, package: str):
+        self._tool = RootTool(ROOT)
+        self._shoots = True  # until its pictures fail: Android may have changed how they're taken
         super().__init__("", package)
+
+    def close(self) -> None:
+        super().close()
+        self._tool.close()
 
     def _find(self) -> str:
         if root("id -u").strip() != b"0":
@@ -79,8 +88,54 @@ class ThisPhone(phone.PhoneDevice):
     def _shell_command(self, script: str) -> list[str]:
         return [*ROOT, script]
 
+    def _adb(self, *args: str) -> bytes:
+        return self._call([], args)  # (no connection to lose: asked again, a touch could be made twice)
+
     def _send(self, command: list[str], args: tuple[str, ...]) -> bytes:
-        return root(" ".join(args[1:]))  # (adb joins the words of "shell" and "exec-out" the same way)
+        line = " ".join(args[1:])  # (adb joins the words of "shell" and "exec-out" the same way)
+        asked = request(line)
+        if asked is not None:
+            try:
+                return self._tool.ask(asked)
+            except DeviceError as exc:
+                if asked.startswith("cmd input") and not isinstance(exc, NoTool):
+                    raise  # (it may have been made)
+        return root(line)
+
+    def _looked(self, ours: str) -> str:
+        try:
+            windows = self._tool.ask("dump input")
+        except DeviceError as exc:  # (nothing touched yet: the shell may still do it)
+            raise NoTool(str(exc)) from exc
+        return phone.in_front(windows.decode(errors="replace"), self.package, ours)
+
+    def _windows(self) -> str:
+        try:
+            return self._looked(panel.WINDOW)
+        except NoTool:
+            return super()._windows()
+
+    def _touch_game(self, command: list[str], line: str, under: bool) -> bytes:
+        asked, finger = request(line), self._finger
+        if asked is None:
+            return super()._touch_game(command, line, under)
+        ours = "no window" if under else panel.WINDOW
+        try:
+            front = self._looked(ours)
+            if front.startswith("over ") and phone.COPIED in front:
+                root(phone.CLOSE_COPIED)
+            for _ in range(GUARD_LOOKS):
+                if not (front.startswith("over ") and (phone.COPIED in front or panel.WINDOW in front)):
+                    break
+                time.sleep(0.1)
+                front = self._looked(ours)
+            if front != "game" or self._finger != finger:
+                raise DeviceError(f"{phone.REFUSED}: {front if front != 'game' else 'somebody touched the screen'}")
+            return self._tool.ask(asked)
+        except NoTool as exc:
+            if self._finger != finger:  # (a look that hangs takes a while to give up)
+                raise DeviceError(f"{phone.REFUSED}: somebody touched the screen") from exc
+            return super()._touch_game(command, line, under)
 
     def push_bytes(self, data: bytes, remote: str) -> None:
         root(f"cat > {remote}", data)
@@ -88,6 +143,17 @@ class ThisPhone(phone.PhoneDevice):
     def _picture(self) -> np.ndarray:
         time.sleep(max(0.0, self._touched + phone.FRAME_LAG - time.monotonic()))
         self.watch()
+        if self._shoots:
+            try:
+                image = decode_raw(self._tool.ask("shot"))
+                if image is not None:
+                    return image
+                raise DeviceError("a picture of another kind")
+            except NoTool:
+                pass
+            except DeviceError as exc:
+                log.warning("Pictures are taken the slower way from now on: %s", exc)
+                self._shoots = False
         return AdbDevice._screencap(self)
 
 
@@ -165,7 +231,8 @@ class Run:
                 redact.reader = text_reader(reader)
                 device = ThisPhone(cfg.device.package)
                 try:
-                    phone.serve(cfg, path, device, PanelHere, self._stop, self._leave, start=False)
+                    phone.serve(cfg, path, device, PanelHere, self._stop, self._leave, start=False,
+                                ends=True)
                 finally:
                     device.close()
             except Exception:

@@ -7,9 +7,10 @@ import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from farmbot import gamedata, hud, upgradable, wakeup
+from farmbot import gamedata, hud, screens, upgradable, wakeup
 from farmbot.botparts.wars import BATTLE_DAY, LAST_HOURS, RETRY
 from farmbot.device import DeviceError
+from farmbot.mobile import visit
 from farmbot.tasks import upgrade, village
 from farmbot.tasks.search import Loot
 
@@ -142,6 +143,48 @@ class UpgradesMixin:
             self.village.read_on = ""
         self._reread_due.add(self._account)  # (kept per account: a switch reloads the village from the disk)
         self._village_tries.pop(self._account, None)
+
+    def _queue_upgrades(self) -> None:
+        """The upgrades of a quick visit: tried with whatever the storages hold."""
+        self.game.ledger.begin("home", "upgrades")
+        self._home_upgrades(set(upgrade.HOME.resources), upgrade.home_kinds(self.config.upgrade),
+                            walls_after=False, handed=None)
+
+    def _queued(self) -> str:
+        """The last words of a visit for the upgrades alone (``queue_only``)."""
+        if not self.config.upgrade.enabled:
+            return "Home upgrades and helpers is off"
+        if self._upgrade_report is None:
+            return "Couldn't check the upgrades"
+        mobile = getattr(self.game, "mobile", None)
+        names = [name for _, name, _, _ in mobile.started] if mobile else []
+        said = "Started " + ", ".join(names) if names else "No upgrade could start"
+        if self._builders_left:
+            said += f"; {self._builders_left} Home builder{'' if self._builders_left == 1 else 's'} still free"
+        return said
+
+    def _read_new_timers(self) -> None:
+        """The run is done and started upgrades since the last village export: read it again for when
+        they end, which is when the phone's app says a builder is free."""
+        mobile = getattr(self.game, "mobile", None)
+        if not mobile:
+            return
+        if self.queue_only:  # (the player is waiting: only for what nothing else tells)
+            if visit.timers_known(mobile):
+                return
+            self._read_village_again()
+        if self._account not in self._reread_due:
+            return
+        try:
+            if self._left_selected:
+                village.deselect(self.game)
+                self._left_selected = False
+            if screens.settle(self.game) is screens.Screen.HOME:
+                self.know_village()
+                if self._account not in self._reread_due:
+                    mobile.still_free()
+        except Exception as exc:  # the bot is stopping anyway
+            log.warning("Couldn't read when the new upgrades end: %s", exc)
 
     def _town_hall_done_at(self, now: datetime) -> datetime | None:
         """When the Town Hall's upgrade under way ends, by the village data; None if none is."""

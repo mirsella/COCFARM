@@ -1,5 +1,7 @@
 """The upgrade order: what goes first, and what each kind may spend."""
 
+import numpy as np
+
 from farmbot.config import Config, load_config
 from farmbot.form import apply_form, form_values
 from farmbot.tasks import upgrade
@@ -37,7 +39,8 @@ def test_phone_upgrade_rejects_price_changes_gems_and_player_input(tmp_path, mon
     coin = SimpleNamespace(x=1200, y=660, w=32)
     taps = []
     phone = SimpleNamespace(phone_name="phone", player_touch=0)
-    game = SimpleNamespace(device=phone, size=(1718, 773), clock=lambda: 0, wait=lambda _: None,
+    game = SimpleNamespace(device=phone, size=(1718, 773), screen=np.zeros((773, 1718, 3), np.uint8),
+                           clock=lambda: 0, wait=lambda _: None,
                            tap=lambda *xy: taps.append(xy), tap_once=lambda *xy: taps.append(xy),
                            refresh=lambda: None, find=lambda *_: None,
                            find_all=lambda *_: [], has=lambda *_: False, read_number=lambda *_: game.price,

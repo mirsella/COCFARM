@@ -30,7 +30,8 @@ import subprocess
 import threading
 import time
 import urllib.request
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import IO, Any
@@ -119,6 +120,7 @@ IN_FRONT = r"""in_front() {
 }
 """
 SMALL_OVERLAY = 20_000  # px²
+WINDOW_LINE = re.compile(r"^ *(displayId=0, name=|[0-9]+: name=.*, displayId=0,)")
 # Android's popup for a text just copied (on a computer too, with KDE Connect) lies over the
 # bottom left corner, where Battle and the first cards are. This closes it without a touch.
 COPIED = "ClipboardOverlay"
@@ -349,6 +351,29 @@ class ScreenStream:
                 log.debug("Removing the screen stream's port: %s", exc)
 
 
+def in_front(windows: str, package: str, ours: str) -> str:
+    """What the shell's ``in_front`` says (:data:`IN_FRONT`), from what ``dumpsys input`` printed."""
+    focused = re.search(r"^ *FocusedWindows:.*$", windows, re.MULTILINE)
+    lines = [] if focused is None else [
+        line.strip() for line in windows[focused.end():].splitlines() if WINDOW_LINE.match(line)]
+    if not lines or "result=" in lines[0]:
+        return "none"
+    game = re.compile(rf"[ :]{re.escape(package)}/")
+    if not game.search(lines[0]):
+        return "app " + lines[0].split("name=", 1)[-1]
+    for window in lines[1:]:
+        if (ours in window or window.startswith("displayId=")
+                or any(word in window for word in ("NOT_VISIBLE", "NOT_TOUCHABLE", "SPY", "touchableRegion=<empty>"))):
+            continue
+        if game.search(window):
+            return "game"
+        edges = [int(n) for n in re.findall(r"-?\d+", window.split("touchableRegion=", 1)[-1].split(", ownerPid")[0])]
+        if sum((right - left) * (bottom - top) for left, top, right, bottom
+               in zip(*(edges[n::4] for n in range(4)), strict=False)) >= SMALL_OVERLAY:
+            return "over " + window.split("name=", 1)[-1].split(", id=")[0]
+    return "none"
+
+
 class _Watch:
     """A script kept running on the phone; ``_hear`` is given all it says. It must end with its input."""
 
@@ -479,6 +504,7 @@ class PhoneDevice(AdbDevice):
         self._finger = 0.0  # when somebody last touched the screen
         self._frame_input: tuple[float, float] | None = None
         self._asked = 0.0  # when a quiet phone last answered
+        self.took: dict[str, list[float]] = defaultdict(lambda: [0, 0.0])  # pictures and touches: how many, seconds
         super().__init__(self._find(), server_port=0)  # the usual adb server: it holds the phone's pairing
         # A string here is how the bot knows it plays on a phone (farmbot.hud.on_phone).
         self.phone_name = self.shell("getprop", "ro.product.marketname").strip() or "phone"
@@ -546,10 +572,18 @@ class PhoneDevice(AdbDevice):
     def _screencap(self) -> np.ndarray:
         self._stand_by()
         observed = self._finger, self._away
-        image = self._picture()
+        with self._timed("pictures"):
+            image = self._picture()
         self._frame_input = observed
         self._look = _small(image)
         return image
+
+    @contextlib.contextmanager
+    def _timed(self, what: str) -> Iterator[None]:
+        since = time.monotonic()
+        yield
+        self.took[what][0] += 1
+        self.took[what][1] += time.monotonic() - since
 
     def _picture(self) -> np.ndarray:
         time.sleep(max(0.0, self._touched + FRAME_LAG - time.monotonic()))
@@ -612,7 +646,6 @@ class PhoneDevice(AdbDevice):
             controls = self.panel
             where = panel.points(line)
             under = controls is not None and controls.bounds is not None and (where is None or controls.covers(where))
-            guarded = ("shell", (self._in_front_all if under else self._in_front) + GUARD + line)
             if "/dev/input/" in line:
                 self._written = math.inf
             try:
@@ -623,7 +656,8 @@ class PhoneDevice(AdbDevice):
                         if self._held() or self._left.is_set() or self._frame_input != (self._finger, self._away):
                             raise GameLeft("Payment cancelled: the phone was used since the last picture")
                         self._frame_input = None
-                    answer = self._send([*command, *guarded], guarded)
+                    with self._timed("touches"):
+                        answer = self._touch_game(command, line, under)
                 self._touched = time.monotonic()
                 return answer
             except DeviceError as exc:
@@ -635,9 +669,17 @@ class PhoneDevice(AdbDevice):
             self._left.set()
         raise GameNotInFront("the game wasn't in front: not touching the screen")
 
+    def _touch_game(self, command: list[str], line: str, under: bool) -> bytes:
+        """Carries out ``line`` if it would reach the game (:data:`GUARD`). ``under``: the controls count too."""
+        guarded = ("shell", (self._in_front_all if under else self._in_front) + GUARD + line)
+        return self._send([*command, *guarded], guarded)
+
+    def _windows(self) -> str:
+        return self.shell(self._in_front + "in_front")
+
     def _front(self) -> tuple[str, str]:
         """What a touch would reach now (:data:`IN_FRONT`), and the name of what's in the way."""
-        what, _, name = self.shell(self._in_front + "in_front").strip().partition(" ")
+        what, _, name = self._windows().strip().partition(" ")
         return what, name.strip("'")
 
     def _unguarded(self, line: str) -> None:
@@ -821,6 +863,23 @@ class PhoneDevice(AdbDevice):
             except GameNotInFront as exc:  # (somebody closed it, or left it on another screen)
                 log.info("Closing the game all the same: %s", exc)
         super().stop_app(package)
+
+    def close_game(self) -> bool:
+        """The run is done: close the game, unless somebody's using it. Another app in front stays there."""
+        if self._held():
+            log.info("The game stays open: somebody's using it")
+            return False
+        try:
+            self._go_home()
+            super().stop_app(self.package)
+        except Stopped:
+            log.info("The game stays open: stopped by hand")
+            return False
+        except (DeviceError, GameNotInFront) as exc:
+            log.warning("Couldn't close the game: %s", exc)
+            return False
+        log.info("Closed the game: the run is done")
+        return True
 
     def _go_home(self) -> None:
         """What the game was opened over would come to the front once it's closed, and look like somebody's app."""
@@ -1105,10 +1164,13 @@ class Tally:
             players = {r["player"] for v in villages for r in v["results"]}
             players.update(r.get("player") for k in ("started", "transfers") for r in progress[k])
             if len(players) > 1 or players - {progress.get("player")}:
-                other.append("Run totals include all accounts. Overview uses identified results only.")
+                other.append("Run totals include all accounts. Loot uses identified results only.")
             for name in progress.get("unverified", []):
                 other.append(f"{name}: payment unverified. Further spending paused.")
         return result
+
+
+CLAN_GAMES_FULL = 10_000  # points: a player can't earn more
 
 
 def _in_words(run: dict[str, Any]) -> list[str]:
@@ -1133,21 +1195,25 @@ def _in_words(run: dict[str, Any]) -> list[str]:
     if run["games"] is not None:
         gained = run["games"]["gained"]
         lines.append(f"Clan Games: {run['games']['score']:,} points" + ("" if gained is None else f" ({gained:+,})"))
+        if run["games"]["score"] >= CLAN_GAMES_FULL:
+            lines[-1] += ". That's all of them: the rewards are yours to pick once the games are over"
     for job in run.get("progress", {}).get("started", []):
         lines.append(f"{job['name']}: spent {job['cost']:,} {job['resource']}")
     return lines + run["other"]
 
 
-def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str, Any], past_full: bool = False) -> str:
+def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str, Any], how: str = "start") -> str:
     """One run of the bot, until it's done or stopped. Its last words. ``run`` is kept up to date (see
-    ``farmbot/panel.py``). ``past_full``: full storages don't stop it."""
+    ``farmbot/panel.py``). ``how``: as in ``panel.Panel.how``."""
     done = threading.Event()
+    from farmbot.mobile import visit
     from farmbot.mobile.session import Session, protect
 
     protect(cfg)
     _, game = make_game(cfg, stop, device)
     sizes = Sizes(Path(cfg.home) / SIZES_FILE, game, device.screen_size())
     last, tally = "", Tally()
+    device.took.clear()
 
     def note() -> None:
         progress = game.mobile.snapshot()
@@ -1165,14 +1231,16 @@ def _play(cfg: Config, device: PhoneDevice, stop: threading.Event, run: dict[str
     threading.Thread(target=_watch_battery, args=(device, cfg.battery, done), name="battery", daemon=True).start()
     bot = Bot(game, cfg, on_status=status, on_attack=tally.home.append, on_builder=tally.builder_done)
     game.mobile = Session(bot)
-    bot.past_full = past_full
+    bot.past_full, bot.queue_only = how == "continue", how == "queue"
     bot.hold = lambda: device.hold
     try:
         bot.run()
     finally:
         done.set()
         note()
+        visit.remember(game.mobile)
         log.info("This run: %s", "; ".join(_in_words(run)))
+        log.info("Time the phone took: %s", ", ".join(f"{n} {what} {s:.1f} s" for what, (n, s) in device.took.items()))
         sizes.save()
         device.stop_filming()
     return last
@@ -1229,10 +1297,12 @@ def serve(
     stop: threading.Event,
     leave: threading.Event,
     start: bool = True,
+    ends: bool = False,
 ) -> None:
     """Run the bot whenever the controls on the phone (``show`` puts them there) say Start, until
     ``leave``. ``start``: the first run needs no Start, only the controls (they'd be busy with
-    the app's own bot: two bots never play at once)."""
+    the app's own bot: two bots never play at once). ``ends``: it's over once a run is done and the
+    game closed (``bot.close_when_done``, or a visit for the upgrades alone)."""
 
     def on_set(key: str, value: str) -> None:
         try:
@@ -1260,7 +1330,7 @@ def serve(
                                    "villages": [], "games": None, "other": []}
             controls.tell(phase="playing", text="Starting", run=dict(run), settings=panel.offered(cfg))
             try:
-                last = _play(cfg, device, stop, run, controls.past_full).removeprefix("Stopped: ")
+                last = _play(cfg, device, stop, run, controls.how).removeprefix("Stopped: ")
                 last = last[:1].upper() + last[1:]  # ("Storage full...": it shows that it stopped)
                 title = "Stopped" if stop.is_set() else "Done"
             except Exception as exc:
@@ -1272,5 +1342,8 @@ def serve(
             controls.tell(phase="waiting", text=run["ended"], run=run)
             if not stop.is_set():
                 controls.alert(title, "\n".join([last, *_in_words(run)]))
+            if title == "Done" and (cfg.bot.close_when_done or controls.how == "queue"):
+                if device.close_game() and ends:
+                    return
     finally:
         controls.close()

@@ -787,6 +787,10 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     if confirm is not None and phone_home and not _same_price(game, m, row):
         log.warning("Upgrades: couldn't confirm the row's resource and price; leaving it alone")
         confirm = None
+    if confirm is not None and phone_home and (mobile := getattr(game, "mobile", None)):
+        from farmbot.mobile import jobs
+
+        mobile.window_time = jobs.window_duration(game.screen, m)
     if confirm is not None and touch is not None and touch != game.device.player_touch:
         log.warning("Upgrades: player input since selecting this row; leaving it alone")
         confirm = None

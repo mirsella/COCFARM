@@ -314,7 +314,7 @@ class BuilderBaseMixin:
         # (A Clan Games challenge's note: caught right after Return Home, and read once home.)
         self.game.note_wanted, self.game.games_note = bool(self.config.clan_games.enabled and self._games_going), None
         if mobile:
-            mobile.builder(bcfg, self.game.note_wanted)
+            mobile.stages = []
         with screens.battling(self.game):
             result = builder.attack(self.game, bcfg,
                                     on_stage=lambda n: self.status(f"Attacking (builder base): base {n}"),
@@ -341,7 +341,6 @@ class BuilderBaseMixin:
             if player != mobile.current_player():
                 log.warning("Builder balance excluded: the player changed during combat")
                 gained = None
-            mobile.builder_done(result, interrupted or gained is None)
         if self._on_builder:
             self._on_builder({
                 "stars": getattr(result, "stars", None), "damage": getattr(result, "damage", None),

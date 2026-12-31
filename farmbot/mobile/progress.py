@@ -7,10 +7,17 @@ from dataclasses import asdict
 from heapq import heappop, heappush
 
 from farmbot import thplans, tracker
+from farmbot.mobile.times import TIMES
 from farmbot.upgradeparts.builders import builder_limit
 
 SLOTS = {"buildings": "builders", "army": "lab", "pets": "pets"}
 PRIORITIES = {"building": "builders", "research": "lab", "pets": "pets"}
+
+
+def whole(job) -> int:
+    """The seconds a job takes from start to end, 0 if the game's tables didn't have it yet."""
+    minutes = TIMES.get(job.what, ())
+    return minutes[job.level] * 60 if job.level < len(minutes) else 0
 
 
 def plan(
@@ -26,6 +33,8 @@ def plan(
     exported = defaultdict(list)
     for job in jobs:
         event = dict(place=job.where, name=job.name, at=job.ends, slot=job.slot)
+        if full := whole(job):
+            event["full"] = full
         if job.where == "home":
             exported[job.slot].append(event)
         else:
@@ -41,7 +50,9 @@ def plan(
             continue
         recent[slot].append(end)
         if end:
-            events.append(dict(place="home", slot=slot, name=name, at=end, paid=True))
+            events.append(
+                dict(place="home", slot=slot, name=name, at=end, full=seconds, paid=True)
+            )
     slots = {}
     for slot in SLOTS.values():
         total = getattr(village, "builders", 0) if slot == "builders" else 1

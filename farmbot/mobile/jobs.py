@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from farmbot import gamedata, hud, redact
 
@@ -12,11 +13,16 @@ log = logging.getLogger(__name__)
 
 def duration(text: str) -> int | None:
     """Parse the English timer, rejecting partial numbers and reordered units."""
-    if re.search(r"\d\s+\d", text):
+    text = text.lower()
+    if re.search(r"\d\s+(\d|[sil]\d?\s*[dhm])", text):
         return None  # Two numbers without a unit between them aren't one timer.
+    plain = "".join(text.split())
+    # The game's 5 and 1 are often read as letters: "Sd", "16h 5Im". Seconds
+    # come last, so an "s" in front of another unit is always a 5.
+    plain = re.sub(r"s(?=[\dil]?[dhm])", "5", plain)
+    plain = re.sub(r"[il](?=\d?[dhm])", "1", plain)
     match = re.fullmatch(
-        r"(?:(\d{1,2})d)?(?:(\d{1,2})h)?(?:(\d{1,2})m)?(?:(\d{1,2})s)?",
-        "".join(text.lower().split()),
+        r"(?:(\d{1,2})d)?(?:(\d{1,2})h)?(?:(\d{1,2})m)?(?:(\d{1,2})s)?", plain
     )
     if not match:
         return None
@@ -50,6 +56,32 @@ def durations(screen, rows):
         else:
             log.debug("Plan: no unique timer above price at y=%d", row.y)
     return found
+
+
+# The "Upgrade time" box right of an upgrade window's Confirm, from the middle
+# of that word, in its heights: x from, to, y from, to.
+TIME_BOX = (4.6, 13.0, -0.8, 3.8)
+
+
+def window_duration(screen, confirm):
+    """How long the upgrade takes whose window is open, None if that can't be read."""
+    left, right, top, bottom = (round(side * confirm.h) for side in TIME_BOX)
+    area = screen[
+        max(confirm.y + top, 0) : confirm.y + bottom,
+        confirm.x + left : confirm.x + right,
+    ]
+    if not area.size:
+        return None
+    try:
+        lines = redact.read_text(area, 2.0) or []
+    except (OSError, ValueError, RuntimeError) as exc:
+        log.warning("Plan: the upgrade's time is unreadable: %s", exc)
+        return None
+    found = [seconds for _, text in lines if (seconds := duration(text))]
+    if len(found) == 1:
+        return found[0]
+    log.info("Plan: no upgrade time in the window: %s", [text for _, text in lines])
+    return None
 
 
 def eligible_names(game, tab, rows, lst):
@@ -96,6 +128,8 @@ def spend(game, row, budget, read_resources, what, lst):
     kept = getattr(budget, "kept", {}).get(row.kind, 0)
     expected = budget[row.kind] + kept - row.price
     uncertain = True
+    if mobile:
+        mobile.window_time = None
     try:
         outcome = upgrade.upgrade_row(game, row, lst)
         if not upgrade.started(outcome):
@@ -132,6 +166,27 @@ def spend(game, row, budget, read_resources, what, lst):
     return outcome
 
 
+def observe_builders(game, lst):
+    """Read what the builders can start, as the list opens. It opens with the
+    filter it had, often this bot's own from the last payment, which can hide
+    every upgrade there is loot for: once a run, it's then read without one.
+    A quick visit leaves the filter be when an earlier run saw the whole list."""
+    from farmbot.tasks import upgrade
+
+    session = game.mobile
+    if not upgrade.tab_open(game, "buildings", lst):
+        return
+    game.list_filtered = False
+    session.observe_tab(game, "buildings", lst)
+    known = any(offer[0] == "builders" for offer in session.prices)
+    if session.unfiltered or known and (session.quick or not game.list_filtered):
+        return
+    session.unfiltered = True
+    game.list_tab = (lst.builder_base, "buildings")
+    if upgrade.set_filter(game, lst=lst):
+        session.observe_tab(game, "buildings", lst)
+
+
 def observe_busy(game, lst, kinds):
     """Read each busy queue once while the list is open, without selecting a job."""
     from farmbot.tasks import upgrade
@@ -143,5 +198,10 @@ def observe_busy(game, lst, kinds):
         if session.unverified or not upgrade.list_shown(game):
             return
         if upgrade.tab_free(game, tab, lst) == 0:
+            if any(offer[0] == slot for offer in session.recalled):
+                # What comes next there is known from the last run.
+                session.available[slot] = 0
+                session.observed_at[slot] = int(time.time())
+                continue
             # open_tab records the prices only after verifying the active tab.
             upgrade.open_tab(game, tab, lst)

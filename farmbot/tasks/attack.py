@@ -1995,9 +1995,9 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     lightning_at = pick_lightning([(t.name, t.at) for t in head.targets] if head is not None else None)
     # (a commander's orders are its own; what the player picked goes before the Air Defenses)
     may_zap = acfg.spells in ("auto", "all") and not dark and head is None and not lightning_at
-    # The daily dragon route aims Lightning after choosing the Town Hall approach.
-    daily_air = target is not None and cfg.bot.star_bonus_only and for_stars and read.electro_dragons
-    zap_targets = read.air_defenses if may_zap and not daily_air else []
+    # The dragon route aims Lightning after choosing the Town Hall approach.
+    dragon_air = cfg.bot.star_bonus_only and for_stars and not war_map and read.electro_dragons
+    zap_targets = read.air_defenses if may_zap and not (dragon_air and known) else []
     if may_zap and acfg.zap_air_defenses and not for_stars:
         zap_targets = buildings.find(game.vision, game.refresh(), T.AIR_DEFENSE, buildings.AIR_DEFENSE_LIKENESS)
         keep_lightning = True
@@ -2041,9 +2041,10 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         log.info("%s walk from the %s side; the army follows her in", hero_walk.NAMES[acfg.hero_walk], sides[0])
     heroes_lead = quakes_first and acfg.push_lead == "heroes" and not walking  # (a walker goes alone, not with them)
 
-    # Daily farming with Electro Dragons: one clears each flank before the
-    # main group enters behind the Lightning. Only on a measured, single edge.
-    dragons = (head is None and target is not None and cfg.bot.star_bonus_only and read.electro_dragons
+    # Daily and ranked battles with Electro Dragons: one clears each flank before the
+    # main group enters behind the Lightning. Only on a measured, single edge, and once
+    # a battle: what's left after a failed step (``again``) follows the units already in.
+    dragons = (head is None and dragon_air and not again
                and focus and len(focus) == 1 and not (walking or quakes_first or read.lure))
     route = None
     hall = None
@@ -2374,12 +2375,10 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         if ends and page == 0 and not here and led_first is None:  # (not where the heroes were just refused)
             if dragons:
                 if len(regular) == 1 and (counts.get(regular[0]) or 0) >= 6:
-                    delay = FUNNEL_WAIT
                     if mobile := getattr(game, "mobile", None):
-                        event = mobile.home.get("event")
-                        delay = mobile.funnel(delay, event, counts[regular[0]], bool(route), sides[0])
+                        mobile.home.update(entry=sides[0], routed=bool(route))
                     open_funnel(game, cfg, ends, regular, singles, counts, edge_points,
-                                how="troops", each=1, wait=delay)
+                                how="troops", each=1, wait=FUNNEL_WAIT)
             else:
                 here = open_funnel(game, cfg, ends, troops, singles, counts, edge_points) or []
             if here:

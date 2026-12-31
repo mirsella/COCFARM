@@ -1,23 +1,15 @@
-"""Private, reversible trials. A trial affects only one deployment decision.
-
-The established strategy remains in the settings. Trials use the upstream
-judge's paired schedule, early abandonment and fixed minimum winning sample.
-"""
+"""What one player's own battles teach: which challenges pay, and when a loot offer is good enough."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
-import random
-from pathlib import Path
 from statistics import mean, median
 
-from farmbot import gameslearn, tuner
-from farmbot.tunerparts import judge
+from farmbot import gameslearn
 
 log = logging.getLogger(__name__)
-WARMUP = 8
 MIN_SEARCHES = 24
 
 
@@ -25,92 +17,6 @@ def account_key(village):
     """Never pool unrecognised players under an anonymous default."""
     identity = getattr(village, "tag", "")
     return hashlib.sha256(identity.encode()).hexdigest()[:20] if identity else None
-
-
-def _winning(rows):
-    decision = judge.verdict("stars", rows)
-    if decision is None:
-        return None
-    if decision.outcome != "better":
-        return False
-    old, new = ([r for r in rows if r["side"] == s] for s in (judge.OWN, judge.NEW))
-
-    # A damage gain alone should not buy slower bonuses or fewer survivors.
-    def rate(group):
-        return sum(r["stars"] for r in group) / sum(r["seconds"] for r in group)
-
-    return (
-        rate(new) >= rate(old)
-        and mean(r["survivors"] for r in new)
-        >= mean(r["survivors"] for r in old) - 0.25
-    )
-
-
-class Trials:
-    def __init__(self, path: Path):
-        self.path = path
-        self.state = tuner.load(path)
-        self.groups = self.state.setdefault("trials", {})
-        self.current = None
-
-    def choose(self, group: str) -> bool:
-        if self.current is not None:
-            return self.current == (group, judge.NEW)
-        trial = self.groups.setdefault(group, {"seen": 0, "rows": []})
-        if "won" in trial:
-            return trial["won"]
-        rows = trial["rows"]
-        if trial["seen"] < WARMUP:
-            side = None
-        elif len(rows) % 2:
-            side = judge.OWN if rows[-1]["side"] == judge.NEW else judge.NEW
-        else:
-            side = trial.setdefault("next", random.choice((judge.OWN, judge.NEW)))
-        self.current = group, side
-        return side == judge.NEW
-
-    def finish(self, stars, damage, seconds, *, survivors=0, valid=True):
-        if not self.current:
-            return
-        group, side = self.current
-        self.current = None
-        trial = self.groups[group]
-        if (
-            valid
-            and stars is not None
-            and damage is not None
-            and 1 <= seconds <= tuner.LONGEST
-            and 0 <= damage <= 100
-            and 0 <= stars <= 3
-        ):
-            trial["seen"] += 1
-            trial.pop("next", None)
-            if side:
-                trial["rows"].append(
-                    dict(
-                        side=side,
-                        stars=stars,
-                        damage=damage,
-                        seconds=round(seconds, 2),
-                        survivors=survivors,
-                    )
-                )
-                won = _winning(trial["rows"])
-                if won is not None:
-                    trial["won"] = won
-                    log.info(
-                        "TwinHalls: %s after %d trials: %s",
-                        group,
-                        len(trial["rows"]),
-                        "adopted" if won else "kept baseline",
-                    )
-        self.save()
-
-    def save(self):
-        try:
-            tuner._save(self.path, self.state)
-        except OSError as exc:
-            log.warning("Could not save strategy trials: %s", exc)
 
 
 class Challenges(gameslearn.Learned):
@@ -123,22 +29,8 @@ class Challenges(gameslearn.Learned):
         mine = [r for r in all_rows if r.get("army") == self.army]
         return mine if len(mine) >= gameslearn.ENOUGH else all_rows
 
-    def pace(self):
-        attempts = [
-            r
-            for r in self.rows[-50:]
-            if isinstance(r.get("minutes"), (int, float)) and r["minutes"] > 0
-        ]
-        minutes = sum(r["minutes"] for r in attempts)
-        points = sum(
-            r["points"]
-            for r in attempts
-            if r.get("result") == gameslearn.DONE and isinstance(r.get("points"), int)
-        )
-        return round(points / minutes, 1) if minutes else None
 
-
-def search_rate(path, key, kind, room, since):
+def search_rate(path, key, kind, room):
     """Estimate the value of continuing to search, in useful gold + elixir/s.
 
     Use *all* offers in comparable searches for the expected next base, and
@@ -155,7 +47,6 @@ def search_rate(path, key, kind, room, since):
                 if (
                     r.get("player") != key
                     or r.get("kind") != kind
-                    or r.get("epoch") != since
                     or not r.get("credited")
                     or r["fills"]
                     or r["any"]

@@ -274,7 +274,6 @@ def test_stopping_before_results_does_not_train_on_the_previous_battle(tmp_path)
     session.result = SimpleNamespace(stars=3)
     session.settled(SimpleNamespace(detail={"player": session.key}))
     assert calls == [()]
-    assert not session.snapshot()["samples"]
 
 
 @pytest.mark.parametrize(

@@ -183,8 +183,8 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         forget_filters(game)  # a new round: its filters as the game has them, not known
         if not _open_list(game):
             return 0
-        if mobile and tab_open(game, "buildings", lst):
-            mobile.observe_tab(game, "buildings", lst)
+        if mobile:
+            phone_jobs.observe_builders(game, lst)
         if uses_builders and hud.on_phone(game):
             # Cross-check the HUD before starting work. A paid Goblin
             # can appear in the numerator even when every builder is busy.
@@ -232,7 +232,7 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         if mobile and not (seen and seen.get("broken")):
             phone_jobs.observe_busy(game, lst, [*kinds, "research"] if lab_busy else kinds)
         _put_helpers_to_work(game, ucfg, lst, uses_builders or hud.on_phone(game),
-                             "research" in kinds or hud.on_phone(game), report)
+                             "research" in kinds or hud.on_phone(game) and not (mobile and mobile.quick), report)
         if hand_over is not None:
             # The walls need one free: what was free less what these upgrades just put to work.
             still_free = None if free is None else max(free - (builders - left["builders"]), 0)

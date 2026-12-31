@@ -65,6 +65,8 @@ class ScheduleMixin:
         self._upgrades_done(now)
         if held := self.hold():
             return held
+        if self.queue_only:  # (asked for just now, and over in a minute)
+            return None
         closed = closed_reason(self.config, now)
         if closed or not sched.enabled:
             return closed

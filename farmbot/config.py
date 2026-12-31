@@ -848,7 +848,6 @@ class BotConfig:
     # battles and uses what does better for this account's army, from a file of
     # its own: the settings here stay as they are (farmbot/tuner.py).
     learn_attacks: bool = False
-    mobile_learning: bool = False  # Local, per-account phone trials
     # Stop farming once all of these storages are full ("gold", "elixir", "dark").
     stop_when_full: list[str] = field(default_factory=list)
     # ...or once any one of them is.
@@ -861,6 +860,7 @@ class BotConfig:
     # Stop at the Star Bonus itself, regardless of how full the storages are.
     star_bonus_only: bool = False
     farm_for_builders: bool = False  # after the bonuses, fund idle Home builders only
+    close_when_done: bool = False  # on a phone: close the game once a run is done (not when it's stopped)
     # ...or, on, only stop attacking: donating, collecting and upgrades go on,
     # and attacks start again once a storage has room (spent on upgrades).
     keep_on_when_full: bool = False

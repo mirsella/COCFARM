@@ -5,6 +5,7 @@ import shutil
 import struct
 import subprocess
 import threading
+from collections import defaultdict
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -30,9 +31,12 @@ COPIED = (
 
 
 def in_front(windows: str, ours: str = panel.WINDOW) -> str:
+    """What the shell on the phone says; the app, which reads the same without one, must agree."""
     told = phone.IN_FRONT % {"package": GAME, "small": phone.SMALL_OVERLAY, "ours": ours}
     script = f"dumpsys() {{ cat <<'WINDOWS'\n{windows}WINDOWS\n}}\n{told}in_front"
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.strip()
+    said = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.strip()
+    assert phone.in_front(windows, GAME, ours).replace("'", "") == said.replace("'", "")
+    return said
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs a shell")
@@ -41,6 +45,7 @@ def test_a_popup_over_the_game_is_told_from_a_tiny_handle():
     # The clipboard's popup: its first piece is a sliver, together they cover the Battle button.
     assert in_front(FOCUS + HANDLE + COPIED + REST) == "over 16e ClipboardOverlay"
     assert in_front(FOCUS.replace(GAME, "com.other") + REST).startswith("app ")
+    assert in_front("INPUT MANAGER\n") == in_front(FOCUS + HANDLE) == "none"
     # The bot's own controls only count for a touch that would land on them, until they let it through.
     controls = (
         f"      7: name=5d1 {panel.WINDOW}, id=4, displayId=0, inputConfig=NOT_FOCUSABLE, "
@@ -79,7 +84,7 @@ def left(monkeypatch):
     device = phone.PhoneDevice.__new__(phone.PhoneDevice)
     device.panel, device.stop, device._left = None, threading.Event(), threading.Event()
     device.played, device._away, device._stream, device._home = True, 0.0, None, "launcher"
-    device._finger, device.battle_shows = 0.0, None
+    device._finger, device.battle_shows, device.took = 0.0, None, defaultdict(lambda: [0, 0.0])
     fronts = iter([("app", "NotificationShade"), ("app", "org.mail/.Main"), ("game", "")])
     device._front = lambda: next(fronts)
     device._left.set()
@@ -286,7 +291,7 @@ class Controls:
 
     def __init__(self):
         self.start, self.ready = threading.Event(), threading.Event()
-        self.told, self.alerts, self.past_full = [], [], False
+        self.told, self.alerts, self.how = [], [], "start"
 
     def tell(self, **state):
         self.told.append(state)
@@ -303,7 +308,7 @@ def test_a_run_starts_with_its_controls_and_once_for_each_start(monkeypatch, tmp
     controls, stop, leave = Controls(), threading.Event(), threading.Event()
     runs = []
 
-    def play(cfg, device, stop, run, past_full):
+    def play(cfg, device, stop, run, how):
         runs.append(controls.ready.is_set())
         run["villages"] = [{"name": "Home village", "battles": 2, "gold": 1_200, "elixir": 0, "dark": 0}]
         controls.start.set()  # (the second tap)
@@ -336,7 +341,7 @@ def test_a_run_without_the_controls_ends_like_any_other(monkeypatch, tmp_path):
         games_score = staticmethod(lambda: (None, None))
 
     ended = []
-    device = SimpleNamespace(panel=None, hold=None, screen_size=lambda: (2400, 1080),
+    device = SimpleNamespace(panel=None, took={}, hold=None, screen_size=lambda: (2400, 1080),
                              stop_filming=lambda: ended.append("filmed"), close=lambda: ended.append("closed"))
     monkeypatch.setattr(phone, "Bot", Farm)
     monkeypatch.setattr(phone, "Sizes", lambda *_: SimpleNamespace(save=lambda: None))
@@ -368,6 +373,8 @@ def test_what_a_run_did_counts_both_villages():
     assert phone._in_words({"start": 0, "end": 42 * 60_000, **did}) == [
         "Played for 42 min", "Home village: 2 battles, +500,000 gold, +10 dark", "On average 2.5 stars, 85% damage",
         "Builder Base: 1 battle, +74,000 gold", "Clan Games: 6,700 points (+400)", "Walls upgraded: 3"]
+    full = phone._in_words({"start": 0, "end": 0, "villages": [], "games": {"score": 10_000, "gained": 400}, "other": []})
+    assert full[1].startswith("Clan Games: 10,000 points (+400). ") and "yours to pick" in full[1]
 
 
 def test_phone_reports_search_costs_and_leaves_player_spending_out_of_loot():
@@ -410,3 +417,48 @@ def test_sizes_that_dont_read_are_measured_again(tmp_path):
     game = type("Game", (), {"ui_scale": 0.0})()
     phone.Sizes(path, game, (2400, 1080))
     assert game.ui_scale == 0.0
+
+
+@pytest.mark.parametrize("how, setting, stopped, busy, closes", [
+    ("start", True, False, False, True),
+    ("start", False, False, False, False),
+    ("queue", False, False, False, True),  # (what its button says)
+    ("start", True, True, False, False),  # stopped by hand: the game is the player's
+    ("start", True, False, True, False),
+])
+def test_a_finished_run_closes_the_game_and_the_app_lets_go(monkeypatch, tmp_path, how, setting, stopped, busy, closes):
+    controls, stop, leave = Controls(), threading.Event(), threading.Event()
+    controls.how = how
+    asked = []
+
+    def play(cfg, device, stop, run, how):
+        asked.append(how)
+        if stopped:
+            stop.set()
+        return "Stopped: all done"
+
+    def close_game():
+        asked.append("closed")
+        return not busy
+
+    monkeypatch.setattr(phone, "_play", play)
+    controls.start.set()
+    if not closes:
+        threading.Timer(1.0, leave.set).start()
+    cfg = Config()
+    cfg.bot.close_when_done = setting
+    device = SimpleNamespace(watch=lambda: None, close_game=close_game)
+    phone.serve(cfg, tmp_path / "farmbot.toml", device, lambda on_set: controls, stop, leave, start=False, ends=True)
+    assert asked == [how] + ["closed"] * (closes or busy)
+    assert leave.is_set() is not closes
+
+
+def test_another_app_over_the_game_doesnt_spoil_a_finished_run():
+    device = phone.PhoneDevice.__new__(phone.PhoneDevice)
+    device._held = lambda: False
+
+    def go_home():
+        raise GameNotInFront("a system dialog")
+
+    device._go_home = go_home
+    assert device.close_game() is False

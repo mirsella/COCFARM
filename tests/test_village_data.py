@@ -303,6 +303,7 @@ def test_phone_does_not_use_another_players_export_from_today(tmp_path, monkeypa
     cfg.upgrade.enabled = True
     protect(cfg)
     mobile = bot.game.mobile = Session(bot)
+    monkeypatch.setattr("farmbot.mobile.visit.look", lambda _: None)
     monkeypatch.setattr(screens, "identify", lambda *_: screens.Screen.HOME)
     exports = iter([None, _export(th=10).replace("#TEST", "#2QQ")])
     monkeypatch.setattr(export, "copy_village", lambda *_: next(exports))

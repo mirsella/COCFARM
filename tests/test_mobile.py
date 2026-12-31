@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from farmbot import armydata, gameslearn, history, phone, recovery, searchlog, update
@@ -23,53 +24,17 @@ def session(tmp_path):
     )
 
 
-def test_paired_trials_survive_restarts_and_require_a_clear_win(tmp_path):
-    path = tmp_path / "forms.json"
-    for i in range(learning.WARMUP + 90):
-        trial = learning.Trials(path)
-        changed = trial.choose("dragons")
-        if i < learning.WARMUP:
-            assert not changed
-        assert "won" not in trial.groups["dragons"]
-        trial.finish(2, 85 if changed else 75, 120)
-    trial = learning.Trials(path)
-    assert trial.groups["dragons"]["won"] and trial.choose("dragons")
-    assert not trial.choose("dragons-event")
-    trial.finish(3, 100, 100, valid=False)
-    assert not trial.groups["dragons-event"]["seen"]
-
-
-@pytest.mark.parametrize("seconds, survivors", [(160, 4), (120, 2)])
-def test_damage_alone_cannot_win_if_stars_slow_or_more_troops_die(
-    tmp_path, seconds, survivors
-):
-    trial = learning.Trials(tmp_path / "forms.json")
-    for i in range(learning.WARMUP + 90):
-        changed = trial.choose("pekka")
-        trial.finish(
-            2,
-            90 if changed else 75,
-            seconds if changed else 120,
-            survivors=survivors if changed else 4,
-        )
-    assert not trial.groups["pekka"]["won"]
-
-
-def test_disable_reset_and_account_changes_isolate_learning(tmp_path):
+def test_what_is_learned_belongs_to_one_player_and_needs_the_history(tmp_path):
     run = session(tmp_path)
     run.sync()
-    key = run.key
-    assert key and "TEST" not in key
-    run.trials.choose("dragons")
-    run.trials.finish(3, 100, 120)
-    run.bot.config.bot.mobile_learning = False
-    assert "samples" not in run.snapshot()
-    run.bot.config.bot.mobile_learning = True
-    assert run.snapshot()["samples"] == 1
+    first = run.folder
+    assert first and "TEST" not in run.key
     run.bot.village = Village(15, tag="#OTHER")
-    assert run.snapshot()["samples"] == 0 and run.key != key
-    (run.root / key / "generation").write_text("123456")
-    assert session(tmp_path).snapshot()["samples"] == 0
+    run.sync()
+    assert run.folder and run.folder != first
+    run.bot.config.bot.history = ""
+    run.sync()
+    assert run.folder is None
     assert learning.account_key(None) is None
 
 
@@ -78,7 +43,6 @@ def test_search_learning_needs_measured_comparable_offers_and_usable_space(tmp_p
     room = Loot(0, 3_000_000, 0)
     row = dict(
         player="one",
-        epoch=0,
         kind="stars",
         any=False,
         fills=False,
@@ -92,38 +56,30 @@ def test_search_learning_needs_measured_comparable_offers_and_usable_space(tmp_p
         dict(row, **other)
         for other in (
             {"player": "two"},
-            {"epoch": 1},
             {"kind": "games"},
             {"credited": None},
             {"fills": True},
         )
     ]
     path.write_text("bad\n" + "".join(json.dumps(r) + "\n" for r in saved))
-    assert learning.search_rate(path, "one", "stars", room, 0) is None
+    assert learning.search_rate(path, "one", "stars", room) is None
     searchlog._append(path, row)
-    rate = learning.search_rate(path, "one", "stars", room, 0)
+    rate = learning.search_rate(path, "one", "stars", room)
     assert rate.worth(0, 1_200_000, 5) and not rate.worth(0, 300_000, 5)
     assert rate.capture == pytest.approx(1_000_000 / 1_200_000)
 
 
-@pytest.mark.parametrize(
-    "excluded", ["games", "dark", "commander", "manual", "unknown event"]
-)
-def test_incompatible_home_attacks_cannot_start_a_trial(tmp_path, excluded):
+@pytest.mark.parametrize("excluded", ["games", "dark", "commander", "manual"])
+def test_other_kinds_of_attack_keep_their_own_search(tmp_path, excluded):
     run = session(tmp_path)
     cfg = run.bot.config
     if excluded == "commander":
         cfg.ai.commander, cfg.ai.commander_farming = "plan", True
     search = searchlog.Search(None, lambda: 0, datetime.now(), cfg.search, "stars")
     targets = DailyTargets(Loot(100, 100, 100), 4, lambda: 200)
-    run.matchmaking(
-        search,
-        None if excluded == "manual" else targets,
-        excluded == "dark",
-        excluded == "games",
-    )
-    run.funnel(6, None if excluded == "unknown event" else 0, 10, True, "left")
-    assert not run.trials.groups
+    wanted = None if excluded == "manual" else targets
+    assert run.matchmaking(search, wanted, excluded == "dark", excluded == "games") is wanted
+    assert "player" not in search.line  # (so no later search is judged by this one)
 
 
 def test_search_time_and_loot_are_fixed_at_different_points(tmp_path):
@@ -138,7 +94,7 @@ def test_search_time_and_loot_are_fixed_at_different_points(tmp_path):
     clock = 15
     kept.base(target)
     kept.battle()
-    run.funnel(6, 0, 10, True, "right")
+    run.home["event"] = 0
     clock += 110
     record = history.AttackRecord(
         datetime.now(),
@@ -155,30 +111,11 @@ def test_search_time_and_loot_are_fixed_at_different_points(tmp_path):
     line = json.loads(path.read_text())
     assert line["battle_s"] == 110 and line["first_s"] == record.detail["search"] == 15
     assert line["credited"] == [0, 1_400_000, 6000]
-    assert run.snapshot()["samples"] == 1
     run.transfer("Treasury", Reading(run.key, -1, record.after), target)
     assert run.snapshot()["transfers"] == [
         {"source": "Treasury", "credited": None, "player": run.key}
     ]
     assert run.balance is None
-
-
-def test_builder_stages_are_judged_individually_and_refusals_do_not_count(tmp_path):
-    run = session(tmp_path)
-    cfg = run.bot.config.builder
-    result = SimpleNamespace(stages=2, stars=5, damage=178, screen=True)
-    for n in range(4):
-        run.builder(cfg, False)
-        for stage in (1, 2):
-            assert run.split(stage, "machine", "right")
-            run.stages.append(
-                dict(fallback=False, seconds=52, refused=n == 2, survivors=4)
-            )
-        run.builder_done(result, interrupted=n == 3)
-    assert run.snapshot()["samples"] == 2
-    assert len(run.trials.groups) == 2
-    run.builder(cfg, True)
-    assert not run.eligible
 
 
 def test_tally_preserves_unknown_stars_and_interrupted_builder_damage():
@@ -271,7 +208,6 @@ def test_clan_games_uses_army_specific_success_and_failure_time():
             )
         )
     assert len(learned.of("stars", 15)) == 3 and not learned.of("stars", 16)
-    assert learned.pace() == 75
 
 
 def test_cart_transfers_never_change_home_budget_or_count_gems(tmp_path):
@@ -343,15 +279,14 @@ def test_observed_free_worker_replaces_a_stale_timer_and_honours_the_plan(tmp_pa
     ]
 
 
-def test_unconfirmed_funnel_cannot_train_a_faster_opening(tmp_path):
+def test_an_unconfirmed_opening_says_nothing_about_the_loot(tmp_path):
     run = session(tmp_path)
     cfg = run.bot.config
     kept = searchlog.Search(None, lambda: 10, datetime.now(), cfg.search, "stars")
     target = Loot(1_200_000, 1_200_000, 9000)
     run.matchmaking(kept, DailyTargets(target, 3, lambda: None), False, False)
     kept.fighting = 1
-    run.funnel(6, 0, 10, True, "left")
-    run.home["unconfirmed"] = True
+    run.home.update(event=0, unconfirmed=True)
     record = history.AttackRecord(
         datetime.now(), target, Loot(0, 0, 0), target, stars=3, damage=100
     )
@@ -359,7 +294,6 @@ def test_unconfirmed_funnel_cannot_train_a_faster_opening(tmp_path):
     run.settled(record)
     assert record.detail["unconfirmed"]
     assert "credited" not in kept.line
-    assert not run.snapshot()["samples"]
 
 
 def test_imported_profile_cannot_enable_excluded_payments_or_upstream_downloads(
@@ -499,7 +433,6 @@ def test_uncertain_duration_does_not_release_a_worker(tmp_path):
 
 
 def test_only_unique_timers_belonging_to_the_price_row_are_used(monkeypatch):
-    import numpy as np
     from farmbot import redact
     from farmbot.geometry import Rect
     from farmbot.mobile import jobs
@@ -507,6 +440,7 @@ def test_only_unique_timers_belonging_to_the_price_row_are_used(monkeypatch):
 
     assert jobs.duration(" 7d 12H ") == 648000
     assert jobs.duration("1h 2m 3s") == 3723
+    assert jobs.duration("Sd") == 5 * 86400 and jobs.duration("16H 5IM") == 16 * 3600 + 51 * 60  # as read on a phone
     for bad in ("", "0s", "1 2h", "3d 25h", "3d 1", "8h 1d", "1O H", "4m 99s"):
         assert jobs.duration(bad) is None
     image = np.zeros((300, 240, 3), dtype=np.uint8)
@@ -516,6 +450,47 @@ def test_only_unique_timers_belonging_to_the_price_row_are_used(monkeypatch):
     assert jobs.durations(image, [row]) == {row: 129600}
     lines.append((Rect(70, 153, 10, 16), "8"))
     assert jobs.durations(image, [row]) == {}
+
+
+def _paying(run, monkeypatch, says):
+    """Start research on ``run`` whose window reads ``says``; the timer kept for it."""
+    from farmbot import redact
+    from farmbot.geometry import Rect
+    from farmbot.mobile import jobs
+    from farmbot.tasks.search import Loot
+
+    monkeypatch.setattr(redact, "read_text", lambda *_: [(Rect(5, 5, 60, 16), line) for line in says])
+    confirm = SimpleNamespace(x=1135, y=645, w=101, h=23)
+    run.sync()
+    run.window_time = jobs.window_duration(np.zeros((773, 1718, 3), np.uint8), confirm)
+    run.spent("army", "Healer", SimpleNamespace(kind="elixir", price=11_000_000), Loot(0, 0, 0))
+    return run.payments[run.key][-1][2]
+
+
+def test_a_payments_timer_is_the_one_in_its_window(tmp_path, monkeypatch):
+    assert _paying(session(tmp_path), monkeypatch, ["Upgrade time", "7d 12H"]) == 648_000
+    assert _paying(session(tmp_path), monkeypatch, ["Upgrade time"]) is None  # unknown, not guessed
+
+
+@pytest.mark.parametrize("quick, recalled, cleared", [(False, False, 1), (True, False, 1), (True, True, 0)])
+def test_a_filter_left_on_doesnt_hide_what_the_builders_can_start(tmp_path, monkeypatch, quick, recalled, cleared):
+    """The game keeps the list's filter: this bot's own, from the last upgrade it paid for."""
+    from farmbot.mobile import jobs
+    from farmbot.tasks import upgrade
+
+    run = session(tmp_path)
+    run.bot.queue_only = quick
+    offer = ("builders", "Pet House", "elixir", 9_000_000)
+    if recalled:
+        run.prices.add(offer)
+    game = SimpleNamespace(mobile=run)
+    shown, filters = [], []
+    monkeypatch.setattr(upgrade, "tab_open", lambda *_: True)
+    monkeypatch.setattr(upgrade, "set_filter", lambda g, *to, lst: filters.append(to) or shown.append(offer) or True)
+    monkeypatch.setattr(run, "observe_tab", lambda *_: run.prices.update(shown))
+    for _ in range(2):  # a second look in the same run leaves the filter alone
+        jobs.observe_builders(game, upgrade.HOME)
+    assert filters == [()] * cleared and run.prices == {offer}
 
 
 def test_busy_queue_observation_skips_unknown_slots_and_never_opens_a_price(
@@ -535,16 +510,6 @@ def test_busy_queue_observation_skips_unknown_slots_and_never_opens_a_price(
     game.mobile.observed_at["lab"] = 10
     jobs.observe_busy(game, upgrade.HOME, ["pets", "research"])
     assert opened == ["army"]
-
-
-def test_learning_excludes_a_switch_during_a_builder_stage(tmp_path):
-    run = session(tmp_path)
-    run.builder(run.bot.config.builder, False)
-    assert run.split(1, "machine", "right")
-    run.stages.append(dict(fallback=False, seconds=60))
-    run.bot.village = Village(15, tag="#OTHER")
-    run.builder_done(SimpleNamespace(stages=1, stars=2, damage=85, screen=True), False)
-    assert not run.trials.groups["pekka-1-machine-right"]["seen"]
 
 
 def test_slow_reward_checks_still_interrupt_before_the_next_capture(make_game):

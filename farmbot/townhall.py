@@ -261,7 +261,7 @@ def _under_way(data: dict, when: int, helpers: dict[int, tuple[int, int]]
                     end = helped_end(when, item["timer"], level, cooldown)
                     helping[HELPED_BY[key]] = item["data"]
                 finishing[item["data"]] = (*finishing.get(item["data"], ()), int(end))
-                if key in ("buildings", "traps"):
+                if key in ("buildings", "traps", "pets"):  # (the others' levels are in ``levels``)
                     rising[item["data"]] = (*rising.get(item["data"], ()), (int(item.get("lvl", 0) or 0), int(end)))
     return finishing, helping, counts, by_level, rising
 

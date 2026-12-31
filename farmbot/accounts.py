@@ -41,6 +41,9 @@ LEAST_PIXELS = 25  # fewer letter pixels than this: no name in view (a window ov
 MOST_FILL = 0.7  # letters leave gaps; a solid block is something else
 START_SLACK = 12  # the name starts at the left of the area
 WORD_GAP = 9  # wider gaps end the name (scenery further right)
+# The dark rim around the name's letters: this grey or darker, over this share of it (0.51 to
+# 0.76 around a name on the phone's screenshots, 0.10 at most around the snow and rocks beside it).
+RIM_DARK, RIM_SHARE = 90, 0.3
 SAME = 0.85  # this alike: the same name (one letter apart in a short name is about 0.7-0.9)
 DIFFERENT = 0.7  # less alike than this: another name (in between: not sure)
 # Names one letter apart ("Ivan 1.0", "Ivan 2.0") are over 0.85 alike as a
@@ -117,7 +120,41 @@ def name_picture(screen: np.ndarray) -> np.ndarray | None:
     return found[1] if found else None
 
 
-def _name(screen: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+def still_shows(screen: np.ndarray, known: np.ndarray) -> bool:
+    """Whether the name at the top left is ``known`` (a mask of its letters),
+    whatever is behind it: snow or a building's bubble right beside the
+    letters joins them in :func:`name_mask`. Only the letters and the dark
+    rim the game draws round them are compared, then what's right of them:
+    more letters there, with that rim too, make it a longer name."""
+    area = _name_area(screen)
+    if area is None:
+        return False
+    (picture, seen), (h, w) = area, known.shape
+    if h > seen.shape[0] or w > seen.shape[1]:
+        return False
+    alike = cv2.matchTemplate(seen, known, cv2.TM_CCOEFF_NORMED)[:, :START_SLACK + 1]
+    x, y = cv2.minMaxLoc(alike)[3]
+    rim = cv2.dilate(known, np.ones((3, 3), np.uint8))
+    if likeness(seen[y:y + h, x:x + w] & rim, known) < SAME:
+        return False
+    dark = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY) < RIM_DARK
+    count, pieces, boxes, _ = cv2.connectedComponentsWithStats(seen)
+    end = x + w
+    for piece in sorted(range(1, count), key=lambda n: boxes[n][0]):
+        left, _, width, height, _ = boxes[piece]
+        if not 0 <= left - end <= WORD_GAP:
+            continue
+        letter = (pieces == piece).astype(np.uint8)
+        around = cv2.dilate(letter, np.ones((5, 5), np.uint8)) > cv2.dilate(letter, np.ones((3, 3), np.uint8))
+        if dark[around].mean() >= RIM_SHARE:
+            if height >= h / 2:
+                return False
+            end = left + width  # a dash or a dot: letters may follow it
+    return True
+
+
+def _name_area(screen: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Where the name shows, at BASE_HEIGHT's size, and what's near white in it."""
     scale = (hud_height or screen.shape[0]) / BASE_HEIGHT
     x, y, w, h = (round(v * scale) for v in NAME_AREA)
     if hud_height:  # a phone: a camera hole's HUD inset moves the name right
@@ -130,7 +167,14 @@ def _name(screen: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     if scale != 1:
         area = cv2.resize(area, (NAME_AREA[2], NAME_AREA[3]), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
-    mask = ((hsv[..., 1] < WHITE_SAT) & (hsv[..., 2] > WHITE_VAL)).astype(np.uint8) * 255
+    return area, ((hsv[..., 1] < WHITE_SAT) & (hsv[..., 2] > WHITE_VAL)).astype(np.uint8) * 255
+
+
+def _name(screen: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    found = _name_area(screen)
+    if found is None:
+        return None
+    area, mask = found
     columns = np.flatnonzero(mask.any(axis=0))
     if not len(columns) or columns[0] > START_SLACK:
         return None
