@@ -311,8 +311,8 @@ def test_imported_profile_cannot_enable_excluded_payments_or_upstream_downloads(
         "BilinP/COCFARM", get=lambda *_: pytest.fail("upstream request")
     ).release
     cfg.upgrade.enabled = cfg.upgrade.equipment = cfg.walls.enabled = (
-        cfg.builder.upgrade
-    ) = True
+        cfg.builder.upgrade_heroes
+    ) = cfg.builder.toward_bob = True
     cfg.bot.remove_obstacles = cfg.clan.donate = cfg.war.donate = True
     protect(cfg)
     assert cfg.upgrade.enabled and cfg.upgrade.buildings
@@ -323,7 +323,8 @@ def test_imported_profile_cannot_enable_excluded_payments_or_upstream_downloads(
             cfg.upgrade.new_buildings,
             cfg.upgrade.equipment,
             cfg.walls.enabled,
-            cfg.builder.upgrade,
+            cfg.builder.upgrade_heroes,
+            cfg.builder.toward_bob,
             cfg.bot.remove_obstacles,
             cfg.clan.donate,
             cfg.war.donate,
@@ -441,7 +442,8 @@ def test_only_unique_timers_belonging_to_the_price_row_are_used(monkeypatch):
     assert jobs.duration(" 7d 12H ") == 648000
     assert jobs.duration("1h 2m 3s") == 3723
     assert jobs.duration("Sd") == 5 * 86400 and jobs.duration("16H 5IM") == 16 * 3600 + 51 * 60  # as read on a phone
-    for bad in ("", "0s", "1 2h", "3d 25h", "3d 1", "8h 1d", "1O H", "4m 99s"):
+    assert jobs.duration("3OM OS") == jobs.duration("30M Os") == 1800
+    for bad in ("", "0s", "1 2h", "1 Oh", "3 OS", "3d 25h", "3d 1", "8h 1d", "O H", "4m 99s"):
         assert jobs.duration(bad) is None
     image = np.zeros((300, 240, 3), dtype=np.uint8)
     row = Row("gold", 5500, 210, 180, 20)

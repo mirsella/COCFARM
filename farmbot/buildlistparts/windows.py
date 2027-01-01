@@ -9,7 +9,7 @@ import numpy as np
 
 from farmbot.buildlistparts.reading import _median_hsv
 from farmbot.game import Game, T
-from farmbot.vision import Match
+from farmbot.vision import Match, Rect
 
 log = logging.getLogger("farmbot.tasks.build_list")  # (its lines keep the name they had in build_list.py)
 
@@ -59,7 +59,7 @@ def green_confirm(game: Game, any_size: bool = False) -> Match | None:
     return None
 
 
-def pay_button(game: Game, kind: str) -> tuple[int, int] | None:
+def _pay_area(game: Game, kind: str) -> tuple[Rect, tuple[int, int]] | None:
     """A builder base upgrade window's price button, if it pays in ``kind``
     (gold or elixir): a wide bright green area, a button's height, with
     that resource's icon in it. (Not just the biggest: a stat bar filled
@@ -75,8 +75,25 @@ def pay_button(game: Game, kind: str) -> tuple[int, int] | None:
             found.append((area, x, y, w, h, centres[i]))
     for _, x, y, w, h, (cx, cy) in sorted(found, key=lambda f: -f[0]):
         if np.count_nonzero(cv2.inRange(hsv[y:y + h, x:x + w], *PAY_ICON[kind])) >= PAY_ICON_PIXELS:
-            return round(cx), round(cy)
+            return Rect(x, y, w, h), (round(cx), round(cy))
     return None
+
+
+def pay_button(game: Game, kind: str) -> tuple[int, int] | None:
+    """The middle of :func:`_pay_area`'s button."""
+    found = _pay_area(game, kind)
+    return found[1] if found else None
+
+
+def pay_price(game: Game, kind: str) -> int | None:
+    """The price on that button, left of its icon."""
+    found = _pay_area(game, kind)
+    if found is None:
+        return None
+    x, y, w, h = found[0].x, found[0].y, found[0].w, found[0].h
+    hsv = cv2.cvtColor(game.screen[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
+    icon = np.flatnonzero(np.count_nonzero(cv2.inRange(hsv, *PAY_ICON[kind]), axis=0) >= h // 4)
+    return game.read_number(Rect(x, y, int(icon[0]), h), T.LOOT_FONT) if icon.size else None
 
 
 GEM_SCALES = (0.5, 0.6, 0.7, 0.85, 1.0, 1.2)  # gem icons in windows are drawn at many sizes

@@ -178,8 +178,12 @@ an upgrade ends, a notification says so and what comes next, with **Queue upgrad
 the last run left too little loot for any of them. Android
 keeps the alarm, so neither the app nor Clash has to stay open. The times come from
 the village export of the last run: a boost or an upgrade started by hand since then
-shows after the next run. Builder Base upgrades are announced too, but the bot
-doesn't start them. Another notification says when both villages have a Star Bonus to
+shows after the next run. With **Builder Base upgrades** on, the bot gives work to that
+village's builders and Star Laboratory too, from its own loot: existing buildings and
+troops, never its walls, heroes or hall. **Queue upgrades** sails there only when somebody
+is free and no run has tried since, or six hours after one that had too little loot for
+them. It uses the Clock Tower's free boost whenever it's there, and counts the time that
+saves. Another notification says when both villages have a Star Bonus to
 earn. Each kind has its own switch in Android's notification settings: builders,
 laboratory, Pet House, the Builder Base's two, Star Bonuses and run alerts. **Loot** adds up the last 30 runs, and **History** lists them.
 

@@ -10,15 +10,29 @@ from farmbot import gamedata, hud, redact
 
 log = logging.getLogger(__name__)
 
+# What the Builder Base's builders may upgrade, what they should first: the army's buildings, the loot's,
+# the defenses, the traps. Its heroes, walls and hall are the player's, as in the home village.
+BUILDER_BUILDINGS = (
+    "Star Laboratory", "Builder Barracks", "Reinforcement Camp", "Army Camp", "Healing Hut", "Clock Tower",
+    "Gold Storage", "Elixir Storage", "Gold Mine", "Elixir Collector", "Gem Mine",
+    "X-Bow", "Roaster", "Giant Cannon", "Mega Tesla", "Lava Launcher", "Guard Post", "Archer Tower", "Air Bombs",
+    "Crusher", "Hidden Tesla", "Multi Mortar", "Double Cannon", "Firecrackers", "Cannon", "O.T.T.O's Outpost",
+    "Mega Mine", "Mine", "Push Trap", "Spring Trap",
+)
+# The balance may take a moment to show what was paid.
+DEBIT_LOOKS = 4
+DEBIT_WAIT = 0.7  # s between them
+
 
 def duration(text: str) -> int | None:
     """Parse the English timer, rejecting partial numbers and reordered units."""
     text = text.lower()
-    if re.search(r"\d\s+(\d|[sil]\d?\s*[dhm])", text):
+    if re.search(r"\d\s+(\d|[silo]\d?\s*[dhms])", text):
         return None  # Two numbers without a unit between them aren't one timer.
     plain = "".join(text.split())
-    # The game's 5 and 1 are often read as letters: "Sd", "16h 5Im". Seconds
-    # come last, so an "s" in front of another unit is always a 5.
+    # The game's 0, 5 and 1 are often read as letters: "3Om Os", "Sd", "16h 5Im".
+    # Seconds come last, so an "s" in front of another unit is always a 5.
+    plain = re.sub(r"(?<=[\dsildhm])o(?=[dhms])", "0", plain)
     plain = re.sub(r"s(?=[\dil]?[dhm])", "5", plain)
     plain = re.sub(r"[il](?=\d?[dhm])", "1", plain)
     match = re.fullmatch(
@@ -88,6 +102,9 @@ def eligible_names(game, tab, rows, lst):
     from farmbot.tasks import row_names
 
     allowed = {
+        "buildings": BUILDER_BUILDINGS,
+        "army": gamedata.TROOPS.values(),
+    }.get(tab) if lst.builder_base else {
         "buildings": row_names.PICKABLE,
         "army": row_names.RESEARCHABLE,
         "pets": gamedata.PETS.values(),
@@ -117,7 +134,7 @@ def spend(game, row, budget, read_resources, what, lst):
         or row.price <= 0
         or row.price > budget[row.kind]
         or touch != getattr(game.device, "player_touch", None)
-        or (mobile and not mobile.can_pay(game.list_tab[1]))
+        or (mobile and not mobile.can_pay(game.list_tab[1], lst.builder_base))
     ):
         log.warning(
             "Upgrades: no confirmed eligible %s with a free slot and budget", what
@@ -129,7 +146,8 @@ def spend(game, row, budget, read_resources, what, lst):
     expected = budget[row.kind] + kept - row.price
     uncertain = True
     if mobile:
-        mobile.window_time = None
+        # (A Builder Base window shows the time elsewhere: its row has it too.)
+        mobile.window_time = durations(game.screen, [row]).get(row) if lst.builder_base else None
     try:
         outcome = upgrade.upgrade_row(game, row, lst)
         if not upgrade.started(outcome):
@@ -141,7 +159,14 @@ def spend(game, row, budget, read_resources, what, lst):
         shift = round(
             upgrade.HUD_SHIFT_PX * upgrade.tab_scale(game.screen[:, :right], lst)
         )
-        after = read_resources(shift)
+        for look in range(DEBIT_LOOKS):
+            if look:
+                game.wait(DEBIT_WAIT)
+            # (Nobody has seen yet whether the Builder Base's list stays open after a payment.)
+            aside = not lst.builder_base or upgrade.list_shown(game)
+            after = read_resources(shift if aside else 0)
+            if after is not None and getattr(after, row.kind) == expected:
+                break
         # The normal resource reader also returns 0 for an unreadable dark bar.
         if mobile and row.kind == "dark" and expected == 0:
             from farmbot.tasks import search
@@ -154,14 +179,16 @@ def spend(game, row, budget, read_resources, what, lst):
             or touch != getattr(game.device, "player_touch", None)
             or (mobile and mobile.current_player() != mobile.key)
         ):
-            raise UnverifiedPayment(f"could not confirm the exact debit for {name}")
+            raise UnverifiedPayment(
+                f"could not confirm the exact debit for {name}: {expected:,} {row.kind} expected, {after} read"
+            )
         uncertain = False
     finally:
         if uncertain and mobile:
             mobile.uncertain_payment(name)
     budget[row.kind] -= row.price
     if mobile:
-        mobile.spent(tab, name, row, after)
+        mobile.spent(tab, name, row, after, lst.builder_base)
     log.info("Upgraded %s for %s %s", name, f"{row.price:,}", row.kind)
     return outcome
 
@@ -171,17 +198,19 @@ def observe_builders(game, lst):
     filter it had, often this bot's own from the last payment, which can hide
     every upgrade there is loot for: once a run, it's then read without one.
     A quick visit leaves the filter be when an earlier run saw the whole list."""
+    from farmbot.mobile import progress
     from farmbot.tasks import upgrade
 
     session = game.mobile
+    slot = progress.slot_of("buildings", lst.builder_base)
     if not upgrade.tab_open(game, "buildings", lst):
         return
     game.list_filtered = False
     session.observe_tab(game, "buildings", lst)
-    known = any(offer[0] == "builders" for offer in session.prices)
-    if session.unfiltered or known and (session.quick or not game.list_filtered):
+    known = any(offer[0] == slot for offer in session.prices)
+    if slot in session.unfiltered or known and (session.quick or not game.list_filtered):
         return
-    session.unfiltered = True
+    session.unfiltered.add(slot)
     game.list_tab = (lst.builder_base, "buildings")
     if upgrade.set_filter(game, lst=lst):
         session.observe_tab(game, "buildings", lst)

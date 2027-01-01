@@ -9,13 +9,15 @@ import pytest
 
 from farmbot import accounts, screens, townhall
 from farmbot.config import load_config
-from farmbot.mobile import bonus, jobs, visit
+from farmbot.mobile import base, bonus, jobs, progress, visit
+from farmbot.mobile import session as session_module
 from farmbot.mobile.session import Session
 from farmbot.starbonus import Stars
-from farmbot.tasks import upgrade
+from farmbot.tasks import build_list, upgrade
 from farmbot.tasks.search import Loot
 from test_accounts import village as screen_with
 
+HOUR = 3600
 NOW = 1_800_000_000
 PET_HOUSE = ("builders", "Pet House", "elixir", 9_000_000)
 OWL = ("pets", "Electro Owl", "dark", 105_000)
@@ -85,6 +87,30 @@ def test_a_star_bonus_is_kept_until_the_game_has_the_next(start, monkeypatch):
     later.saw_bonus("home", Stars(5, 5))  # no countdown read: no sooner than it's sure to be there
     later.saw_bonus("builder", Stars(0, 9))  # there sooner than the countdown said
     assert later.bonus == {"home": NOW + 600 + 86_400, "builder": NOW + 600}
+
+
+@pytest.mark.parametrize("read, left, sooner", [
+    (0, 3 * HOUR, 3 * HOUR * 9 // 10),  # done within the boost
+    (0, 10 * HOUR, 32 * 60 * 9),
+    (100 + 22 * 60, 10 * HOUR, 10 * 60 * 9),  # exported with 10 min of the boost to go
+    (100 + 32 * 60, 10 * HOUR, 0),  # and after it
+])
+def test_a_clock_tower_boost_brings_the_builder_bases_upgrades_forward(read, left, sooner):
+    boost = 100, 100 + progress.clock_seconds(10)
+    ends = max(read, boost[0]) + left
+    assert progress.boosted(ends, read, [boost]) == ends - sooner
+    assert progress.boosted(ends, read, []) == ends
+
+
+def test_every_clock_tower_boost_since_the_export_counts_for_the_next_visit_too(start):
+    for day in range(1, 3):
+        run = start(after=day * 22 * HOUR)
+        assert visit.recall(run)
+        run.bot.village.bb_levels[progress.CLOCK_TOWER] = 10
+        run.bot.village.bb_rising[1000048] = (9, NOW + 60 * HOUR),
+        run.clock_boosted()  # (kept at once: a touch would make the run forget it)
+        boosted = [e["at"] for e in run.snapshot()["plan"] if e["place"] == "builder"]
+        assert boosted == [NOW + 60 * HOUR - day * 32 * 60 * 9]
 
 
 def test_a_look_at_the_countdown_that_fails_isnt_made_again(start, monkeypatch):
@@ -181,6 +207,194 @@ def test_a_name_is_found_again_over_snow(monkeypatch):
     snowy = written("Herobrine", 250)
     assert accounts.name_mask(snowy) is None
     assert accounts.still_shows(snowy, known)
+    assert accounts.still_shows(np.roll(snowy, 2, axis=1), known)  # as the Builder Base places it
     assert not accounts.still_shows(written("Notch 77", 250), known)
     for longer in ("Herobrine 2", "Herobrine2", "Herobrine_2", "Herobrine-2"):  # another account's
         assert not accounts.still_shows(written(longer, 90), known)
+
+
+def _with_base(run, *busy):
+    """Three builders in the Builder Base, ``busy`` seconds left on their upgrades; its laboratory busy for long."""
+    village = run.bot.village
+    village.builder_base_builders = 3
+    village.bb_rising = {1000044: tuple((8, NOW + left) for left in busy), 4000042: ((16, NOW + 90 * HOUR),)}
+    village.builder_finishing = {"builders": tuple(NOW + left for left in busy), "lab": (NOW + 90 * HOUR,)}
+    run.bot.config.builder.upgrade = True
+
+
+CROSSBOW = ("bb_builders", "X-Bow", "gold", 6_000_000)
+BARRACKS = ("bb_builders", "Builder Barracks", "elixir", 3_000_000)
+
+
+def test_the_builder_bases_free_builders_are_told_with_what_they_can_start(start):
+    run = start()
+    assert visit.recall(run)
+    _with_base(run, 2 * HOUR)
+    run.prices.update([CROSSBOW, BARRACKS, ("bb_builders", "Battle Copter", "elixir", 2_700_000)])
+    run.base_balance = Loot(7_000_000, 1_000_000, 0)
+    base = [job for job in run.snapshot()["plan"] if job["place"] == "builder" and job["slot"] == "builders"]
+    assert [(job["name"], job["at"] - NOW, job.get("missing")) for job in base] == [
+        ("X-Bow", 60, 0), ("Builder Barracks", 60, 2_000_000), ("Cannon → 9", 2 * HOUR, None)]
+    assert run.balance is None or run.snapshot()["plan"]  # (the home village's loot is its own)
+
+    run.prices = {offer for offer in run.prices if not offer[0].startswith("bb_")}
+    free = [job for job in run.snapshot()["plan"] if job["at"] == NOW + 60 and job["place"] == "builder"]
+    assert free == [dict(place="builder", slot="builders", name="", at=NOW + 60)] * 2  # nothing seen: just free
+
+
+def test_the_builder_base_is_sailed_to_only_for_somebody_new_to_give_work(start, monkeypatch):
+    run = start()
+    assert visit.recall(run)
+    _with_base(run, 2 * HOUR, 3 * HOUR, 4 * HOUR)
+    assert not run.base_due()  # everybody is busy
+    monkeypatch.setattr("time.time", lambda: NOW + 2 * HOUR + 1)
+    assert run.base_due()
+    run.base_look = NOW + 2 * HOUR + 1  # tried: too little loot
+    run.counted("bb_builders", 1)
+    run.counted("bb_lab", 0)
+    visit.remember(run)
+    later = start(after=2 * HOUR + 600)
+    assert visit.recall(later)
+    _with_base(later, 2 * HOUR, 3 * HOUR, 4 * HOUR)
+    assert not later.base_due()
+    monkeypatch.setattr("time.time", lambda: NOW + 3 * HOUR + 1)
+    assert later.base_due()  # one more is free
+    for off in ("upgrade", "mode"):
+        cfg = later.bot.config.builder if off == "upgrade" else later.bot.config.bot
+        before = getattr(cfg, off)
+        setattr(cfg, off, False if off == "upgrade" else "home")
+        assert not later.base_due()
+        setattr(cfg, off, before)
+    later.base_look = NOW + 3 * HOUR
+    later.payments[later.key].append((CROSSBOW, NOW + 3 * HOUR, 10 * HOUR))
+    monkeypatch.setattr("time.time", lambda: NOW + 3 * HOUR + 60)
+    assert not later.base_due()
+    monkeypatch.setattr("time.time", lambda: NOW + 3 * HOUR + session_module.BASE_AGAIN + 1)
+    assert later.base_due()
+
+
+def test_a_builder_base_payment_is_its_own_and_boosted(start, monkeypatch):
+    run = start()
+    assert visit.recall(run)
+    _with_base(run)
+    run.base_balance = Loot(7_000_000, 0, 0)
+    run.prices.add(CROSSBOW)
+    run.durations[CROSSBOW] = 10 * HOUR
+    run.available["bb_builders"] = 3
+    before = run.balance
+    run.spent("buildings", "X-Bow", SimpleNamespace(kind="gold", price=6_000_000), Loot(1_000_000, 0, 0), builder=True)
+    assert run.balance == before and run.base_balance.gold == 1_000_000 and run.available["bb_builders"] == 2
+    assert run.snapshot()["started"][-1]["builder"]
+    assert visit.timers_known(run)
+    ends = {job["name"]: job["at"] for job in run.snapshot()["plan"] if job["place"] == "builder"}
+    assert ends["X-Bow"] == NOW + 60 + 10 * HOUR
+    run.boosts = [(NOW + 60, NOW + 60 + 1800)]
+    ends = {job["name"]: job["at"] for job in run.snapshot()["plan"] if job["place"] == "builder"}
+    assert ends["X-Bow"] == NOW + 60 + 10 * HOUR - 9 * 1800
+
+
+@pytest.fixture
+def base_list(start, monkeypatch):
+    """The Builder Base on screen, its list with an X-Bow and a Builder Barracks in it, and three builders free."""
+    run = start()
+    assert visit.recall(run)
+    _with_base(run)
+    see = SimpleNamespace(run=run, loot=[7_000_000, 3_500_000], late=0, paid=[], free=3, listed=0, game=run.bot.game)
+    shop = {"gold": ("X-Bow", 6_000_000), "elixir": ("Builder Barracks", 3_000_000)}
+    row = {kind: build_list.Row(kind, price, 1400, 330, 23) for kind, (_, price) in shop.items()}
+    game = see.game
+    game.mobile, game.size, game.list_tab = run, (1718, 773), (True, "buildings")
+    game.device.phone_name, game.wait, game.refresh = "POCO", lambda _: None, lambda: None
+    shown = []  # the balances still to be read before the payment shows
+
+    def read(shift=0):
+        return Loot(*(shown.pop(0) if shown else see.loot), 0)
+
+    def pay(game, row, lst):
+        shown[:] = [list(see.loot)] * see.late
+        see.loot[row.kind == "elixir"] -= row.price
+        see.paid.append(shop[row.kind][0])
+        see.free -= 1
+        return build_list.UPGRADED
+
+    def open_list(game):
+        see.listed += 1
+        return True
+
+    def picked(game, budget, *_, **__):
+        return [(0, row[kind], shop[kind][0]) for kind, most in budget.items()
+                if row[kind].price <= most and shop[kind][0] not in see.paid]
+
+    for name, does in dict(
+        _open_list=open_list, _list_open=lambda *_: True, list_shown=lambda _: True, _leave=lambda _: None,
+        open_tab=lambda *_: None, tab_open=lambda *_: True, tab_free=lambda *_: see.free, tab_scale=lambda *_: 1.0,
+        set_filter=lambda *_, **__: True, picked_rows=picked, upgrade_row=pay,
+        find_row=lambda game, kind, *_: row[kind], _none_picked_lately=lambda *_: False,
+        _none_picked=lambda *_: None, _passed_over=lambda _: set(), _pass_over=lambda *_: None,
+    ).items():
+        monkeypatch.setattr(upgrade, name, does)
+    for name, does in dict(free_builders=lambda _: see.free, free_lab=lambda _: 0, open_tab=lambda *_: None,
+                           forget_filters=lambda _: None, tab_free=lambda *_: see.free).items():
+        monkeypatch.setattr(build_list, name, does)
+    monkeypatch.setattr(base, "observe_builders", lambda *_: None)
+    monkeypatch.setattr(base, "close_all_windows", lambda _: None)
+    monkeypatch.setattr(jobs, "durations", lambda screen, rows: {rows[0]: 12 * 24 * HOUR})
+    monkeypatch.setattr(jobs, "eligible_names", lambda game, tab, rows, lst: {r: shop[r.kind][0] for r in rows})
+    see.start = lambda: base.start(game, run.bot.config.builder, read, 3)
+    return see
+
+
+@pytest.mark.parametrize("late", [0, 2])  # (the new balance can take a moment to show)
+def test_the_builder_bases_free_builders_are_put_to_work(base_list, late):
+    base_list.late = late
+    assert base_list.start() == 2 and sorted(base_list.paid) == ["Builder Barracks", "X-Bow"]
+    run = base_list.run
+    assert {(item[1], seconds) for item, _, seconds in run.payments[run.key] if item[0] == "bb_builders"} == {
+        ("X-Bow", 12 * 24 * HOUR), ("Builder Barracks", 12 * 24 * HOUR)}
+    assert not run.unverified and run.base_balance == Loot(1_000_000, 500_000, 0)
+    assert run.base_look and not run.base_due()  # one builder is left, with too little loot
+
+
+def test_a_builder_base_payment_that_never_shows_ends_the_payments(base_list):
+    base_list.late = jobs.DEBIT_LOOKS
+    assert base_list.start() == 0 and len(base_list.paid) == 1
+    assert base_list.run.unverified and not base_list.run.base_due()
+    base_list.listed = 0
+    assert base_list.start() == 0 and not base_list.listed
+
+
+def test_with_nobody_free_the_builder_bases_list_is_opened_once(base_list):
+    base_list.free = 0
+    for _ in range(3):
+        assert base_list.start() == 0
+    assert base_list.listed == 1 and not base_list.paid
+    assert base_list.run.available["bb_builders"] == 0
+
+
+def test_a_builder_base_time_that_wasnt_read_is_looked_up_on_the_next_visit(base_list, start, monkeypatch):
+    monkeypatch.setattr(jobs, "durations", lambda *_: {})
+    assert base_list.start() == 2
+    assert visit.timers_known(base_list.run)  # (from there, the village can't be exported)
+    visit.remember(base_list.run)
+    later = start(after=600)
+    assert visit.recall(later) and not visit.timers_known(later)
+
+
+def test_upgrades_started_by_hand_in_the_builder_base_are_looked_up_on_the_next_visit(base_list, monkeypatch):
+    run = base_list.run
+    base_list.free = 0
+    assert base_list.start() == 0
+    assert visit.timers_known(run)  # (so soon after an export, another one won't tell either)
+    monkeypatch.setattr("time.time", lambda: NOW + HOUR)
+    assert base_list.start() == 0
+    assert not visit.timers_known(run)  # three at work there, and none the export or a payment tells of
+    _with_base(run, 2 * HOUR, 3 * HOUR, 4 * HOUR)
+    assert visit.timers_known(run)
+    run.available.update(bb_builders=None)
+    assert visit.timers_known(run)  # (not read)
+
+
+def test_nothing_is_tried_in_the_builder_base_of_a_player_not_known(base_list):
+    base_list.run.key = None
+    base_list.run.sync = lambda: None
+    assert base_list.start() == 0 and not base_list.listed

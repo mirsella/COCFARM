@@ -239,6 +239,7 @@ SETTINGS: list[tuple[str, str, list[list[str]]]] = [
     ("upgrade.apprentice", "Assign Builder’s Apprentice", ON_OFF),
     ("upgrade.lab_assistant", "Assign Lab Assistant", ON_OFF),
     ("upgrade.alchemist", "Alchemist: fullest to emptiest", ON_OFF),
+    ("builder.upgrade", "Builder Base upgrades", ON_OFF),
     ("ranked.enabled", "Tournament attacks", ON_OFF),
     ("builder.scout_pekka", "Choose P.E.K.K.A. entry", ON_OFF),
     ("bot.full_share", "Stop at storage", [["0.75", "75%"], ["0.9", "90%"], ["0.99", "Full"]]),

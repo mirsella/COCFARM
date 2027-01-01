@@ -46,7 +46,7 @@ BUILDINGS: dict[int, str] = {
     1000044: "Cannon",
     1000045: "Multi Mortar",
     1000046: "Star Laboratory",
-    1000047: "Master Builder's Hut",
+    1000047: "B.O.T.O's Shack",
     1000048: "Archer Tower",
     1000049: "Reinforcement Camp",
     1000050: "Firecrackers",

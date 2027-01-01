@@ -82,6 +82,11 @@ cart_every_min = 2
 cart_every_max = 4
 # "far" (the default) walks the troops in from the edge: made for an all Night Witch army.
 drop_distance = "close"
+# Its free builders and Star Laboratory too (existing buildings and troops: opt-in, like [upgrade]).
+upgrade = false
+upgrade_heroes = false
+toward_bob = false
+upgrade_builders = 3
 # With Power P.E.K.K.A.s, use this corner only when scouting fails.
 scout_pekka = true
 corner = "left"

@@ -75,6 +75,35 @@ def test_phone_upgrade_rejects_price_changes_gems_and_player_input(tmp_path, mon
     assert b.upgrade_row(game, item) == b.FAILED and (1120, 620) not in taps
 
 
+def test_the_builder_base_is_paid_on_a_phone_only_as_strictly_as_home(monkeypatch):
+    from types import SimpleNamespace
+    from farmbot.mobile import base
+    from farmbot.tasks import build_list as b
+
+    item = b.Row("gold", 6_000_000, 1400, 330, 23, look=(3, 5, 1, 4))
+    taps, paid = [], []
+    now = SimpleNamespace(price=item.price, gems=False, allowed=True, new=None)
+    game = SimpleNamespace(device=SimpleNamespace(phone_name="phone", player_touch=0), size=(1718, 773),
+                           screen=np.zeros((773, 1718, 3), np.uint8), clock=lambda: 0, wait=lambda _: None,
+                           tap=lambda *xy: taps.append(xy), tap_match=lambda m: taps.append(m),
+                           tap_once=lambda *xy: paid.append(xy), refresh=lambda: None, find=lambda *_: None,
+                           find_all=lambda *_: [], has=lambda *_: False, list_tab=(True, "buildings"),
+                           mobile=SimpleNamespace(can_pay=lambda tab, builder: builder and now.allowed))
+    monkeypatch.setattr(b, "rows", lambda *_: [item])
+    monkeypatch.setattr(b, "placing", lambda *_: now.new)
+    monkeypatch.setattr(b, "pay_button", lambda *_: (851, 698))
+    monkeypatch.setattr(b, "pay_price", lambda *_: now.price)
+    monkeypatch.setattr(b, "asks_for_gems", lambda *_: now.gems)
+    assert b.upgrade_row(game, item, base.LIST) == UPGRADED and paid == [(851, 698)]
+    for name, value in [("price", 600_000), ("price", None), ("gems", True), ("allowed", False), ("new", ("tick", "x"))]:
+        before = getattr(now, name)
+        setattr(now, name, value)
+        assert b.upgrade_row(game, item, base.LIST) == b.FAILED and len(paid) == 1, name
+        setattr(now, name, before)
+    game.tap = lambda *xy: setattr(game.device, "player_touch", 1)
+    assert b.upgrade_row(game, item, base.LIST) == b.FAILED and len(paid) == 1
+
+
 def _record(monkeypatch, started_per_call=1):
     """Swap the Build list work for a log of (kind, resources, builders)."""
     calls = []

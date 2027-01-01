@@ -1,8 +1,9 @@
 """What a run leaves on the phone for the next visit for the upgrades alone
 (``Bot.queue_only``), so that it can start them at once: whose village it was,
 what the storages hold, the prices seen, the upgrades still under way that the
-last village export doesn't have yet, and when the Star Bonuses start. Only ever an aid: anything missing,
-old or another player's, and the visit reads the village as a full run does.
+last village export doesn't have yet, when the Star Bonuses start, the Clock Tower's boosts and how the
+Builder Base was left. Only ever an aid: anything missing, old or another player's, and the visit reads
+the village as a full run does.
 """
 
 from __future__ import annotations
@@ -11,15 +12,18 @@ import json
 import logging
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from farmbot import accounts, townhall
 from farmbot.mobile import learning, progress
+from farmbot.tasks.search import Loot
 
 log = logging.getLogger(__name__)
 
 FILE = "visit.json"
+JUST_READ = 600  # s: a count this soon after an export is one that export had no answer for
 OLDEST_EXPORT = 3 * 86400  # s: levels and unlocks this old are read again
 
 
@@ -74,6 +78,10 @@ def remember(session) -> None:
         offers=[[*offer, session.durations.get(offer)] for offer in sorted(session.prices) if offer not in going],
         payments=[[*item, paid, seconds] for item, paid, seconds in pending],
         bonus=session.bonus,
+        boosts=[boost for boost in session.boosts if boost[1] > village.timestamp],
+        base=dict(look=session.base_look, loot=[loot.gold, loot.elixir] if (loot := session.base_balance) else None,
+                  free={slot: [count, session.observed_at.get(slot, 0)] for slot, count in session.available.items()
+                        if slot.startswith(progress.BASE) and count is not None}),
     )
     path = _path(session)
     try:
@@ -85,13 +93,38 @@ def remember(session) -> None:
         log.warning("Couldn't keep what the next visit needs: %s", exc)
 
 
-def bonus(session) -> dict[str, int]:
-    """When this player's Star Bonuses start, by the last run."""
+class Times(NamedTuple):
+    """What the last run knew of the player that an export doesn't tell."""
+
+    bonus: dict[str, int] = {}  # when each village's Star Bonus starts
+    boosts: list[tuple[int, int]] = []  # the Clock Tower's since the village export
+    base_look: int = 0  # when upgrades were last tried in the Builder Base
+    base_balance: Loot | None = None  # the loot there then
+    base_free: dict[str, tuple[int, int]] = {}  # how many were free there, and when that was seen
+    offers: dict[tuple, int | None] = {}  # the prices seen in both villages, with how long each takes
+
+
+def times(session) -> Times:
     kept = _read(session)
-    times = kept.get("bonus")
-    if session.key is None or kept.get("player") != session.key or not isinstance(times, dict):
-        return {}
-    return {where: at for where, at in times.items() if isinstance(at, int)}
+    if session.key is None or kept.get("player") != session.key:
+        return Times()
+    try:
+        base = kept.get("base") or {}
+        return Times(
+            {where: int(at) for where, at in kept["bonus"].items()},
+            [(int(begins), int(until)) for begins, until in kept.get("boosts", [])],
+            int(base.get("look", 0)),
+            Loot(*map(int, base["loot"]), 0) if base.get("loot") else None,
+            {slot: (int(count), int(at)) for slot, (count, at) in base.get("free", {}).items()},
+            _offers(kept),
+        )
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        log.warning("What the last run left of the Builder Base makes no sense; starting afresh: %r", exc)
+        return Times()
+
+
+def _offers(kept: dict) -> dict[tuple, int | None]:
+    return {(slot, name, kind, int(price)): seconds for slot, name, kind, price, seconds in kept["offers"]}
 
 
 def recall(session) -> bool:
@@ -116,7 +149,7 @@ def recall(session) -> bool:
         log.info("The village data is over %d days old: reading it again", OLDEST_EXPORT // 86400)
         return False
     try:
-        offers = {(slot, name, kind, int(price)): seconds for slot, name, kind, price, seconds in kept["offers"]}
+        offers = _offers(kept)
         payments = [((slot, name, kind, int(price)), int(paid), seconds)
                     for slot, name, kind, price, paid, seconds in kept["payments"]]
         sizes = {kind: int(size) for kind, size in kept["storages"].items()}
@@ -154,7 +187,9 @@ def timers_known(session) -> bool:
     if session.unverified or village is None:
         return False
     now = time.time()
-    pending = running(session, now)
+    # (The Builder Base's of this run aside: it ends there, where the village can't be exported.)
+    there = [job for job in session.payments[session.key] if job[0][0].startswith(progress.BASE)]
+    pending = [job for job in running(session, now) if job not in there]
     if any(not seconds for _, _, seconds in pending):
         return False
     known = [job.slot for job in tracker.jobs(village, now) if job.where == "home"]
@@ -166,5 +201,15 @@ def timers_known(session) -> bool:
         workers = min(village.builders or 6, 6) if slot == "builders" else 1
         if workers - free > known.count(slot):
             log.info("Upgrades: something else is under way too (%s)", slot)
+            return False
+    # The Builder Base's, as last seen from there: some may have been started by hand.
+    going = progress.under_way(village, int(now), session.boosts)
+    paid = [item[0] for item, _, _ in running(session, now)]
+    for slot, free in session.seen_free(int(now)).items():
+        if free is None or session.observed_at.get(slot, 0) - village.timestamp < JUST_READ:
+            continue  # (not read, or another export won't tell either: a builder away on a Gear Up)
+        workers = village.builder_base_builders if slot == progress.BASE + "builders" else 1
+        if slot.startswith(progress.BASE) and workers - free > len(going[slot]) + paid.count(slot):
+            log.info("Upgrades: something else is under way in the Builder Base too (%s)", slot)
             return False
     return True

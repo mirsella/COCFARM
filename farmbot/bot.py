@@ -1570,6 +1570,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         why = getattr(self, "_doing", "")  # (with storage_full: what it stopped for)
         if self._bonus_stop or self.storage_full:
             self._read_new_timers()
+            if not self.queue_only:
+                try:
+                    self._visit_base()
+                except Exception as exc:  # the bot is stopping anyway
+                    log.warning("The last look at the Builder Base failed: %s", exc)
         if self.storage_full and self.config.clan_games.swap_at_end:
             try:
                 self._extra(self._games_at_end)

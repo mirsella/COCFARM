@@ -54,7 +54,7 @@ from farmbot.buildlistparts.reading import (_grey, _left_out, _lit, _median_hsv,
 from farmbot.buildlistparts.windows import (_green, asks_for_gems, CONFIRM_PICTURE_H, CONFIRM_SIZES, GEM_ABOVE_BUTTON,
                                             GEM_BELOW_BUTTON, GEM_LIKENESS, GEM_SCALES, green_confirm, GREEN_HUE,
                                             GREEN_SATURATION, GREEN_VALUE, pay_button, PAY_GREEN, PAY_HEIGHT, PAY_ICON,
-                                            PAY_ICON_PIXELS, PAY_SIZE, PLACE_GAP, PLACE_GREEN, PLACE_ROW,
+                                            PAY_ICON_PIXELS, pay_price, PAY_SIZE, PLACE_GAP, PLACE_GREEN, PLACE_ROW,
                                             PLACE_THRESHOLD, placing, POPUP_AREA, shows_gems)
 
 log = logging.getLogger(__name__)
@@ -735,6 +735,8 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     FAILED otherwise. Nothing is left open over the list, or being put down."""
     touch = getattr(getattr(game, "device", None), "player_touch", None)
     phone_home = not lst.builder_base and hud.on_phone(game)
+    mobile = getattr(game, "mobile", None)
+    strict = phone_home or lst.builder_base and mobile is not None
     game.refresh()
     list_close = game.find(T.CLOSE)
     list_y = list_close.y if list_close else 0
@@ -745,9 +747,9 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         if touch is not None and touch != game.device.player_touch:
             log.info("Upgrades: player input before selecting a row; skipping it")
             return FAILED
-        if phone_home and not any(r.price == row.price and abs(row.y - r.y) <= 3
-                                  and any(row.look) and any(r.look) and same_look(row.look, r.look)
-                                  for r in rows(game, (row.kind,), lst)):
+        if strict and not any(r.price == row.price and abs(row.y - r.y) <= 3
+                              and any(row.look) and any(r.look) and same_look(row.look, r.look)
+                              for r in rows(game, (row.kind,), lst)):
             log.warning("Upgrades: the verified row moved or disappeared; skipping it")
             return FAILED
         game.tap(w - ROW_TAP_FROM_RIGHT, row.y - round(ROW_TAP_ABOVE * row.h))
@@ -759,7 +761,7 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
             game.refresh()
             pair = placing(game)
             if pair:
-                if phone_home or not lst.allow_placement:
+                if strict or not lst.allow_placement:
                     log.warning("Upgrades: unexpected new building; cancelling placement")
                     game.tap_match(pair[1])
                     game.wait(CROSS_WAIT)
@@ -784,22 +786,23 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         # Some events make upgrades and research cost gems too: never paid.
         log.warning("Upgrades: that upgrade asks for gems; leaving it alone")
         confirm = None
-    if confirm is not None and phone_home and not _same_price(game, m, row):
+    if confirm is not None and strict and not (
+            _same_price(game, m, row) if phone_home else pay_price(game, row.kind) == row.price):
         log.warning("Upgrades: couldn't confirm the row's resource and price; leaving it alone")
         confirm = None
-    if confirm is not None and phone_home and (mobile := getattr(game, "mobile", None)):
+    if confirm is not None and phone_home and mobile:
         from farmbot.mobile import jobs
 
         mobile.window_time = jobs.window_duration(game.screen, m)
     if confirm is not None and touch is not None and touch != game.device.player_touch:
         log.warning("Upgrades: player input since selecting this row; leaving it alone")
         confirm = None
-    if confirm is not None and phone_home and (mobile := getattr(game, "mobile", None)):
-        if not mobile.can_pay(game.list_tab[1]):
+    if confirm is not None and strict and mobile:
+        if not mobile.can_pay(game.list_tab[1], lst.builder_base):
             log.warning("Upgrades: payment no longer authorised; closing the window")
             confirm = None
     if confirm is not None:
-        if phone_home:
+        if strict:
             game.tap_once(*confirm)
         else:
             game.tap(*confirm)

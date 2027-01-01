@@ -53,6 +53,9 @@ def test_the_builders_are_the_huts_and_bob():
 def test_the_builder_base_builders_are_the_master_builder_and_otto():
     assert townhall.parse(_export(th=12, huts=5, bob=True, otto=True)).builder_base_builders == 2
     assert townhall.parse(_export(th=12, huts=5, bob=True)).builder_base_builders == 1
+    boto = json.loads(_export(th=12, huts=5, bob=True, otto=True))
+    boto["buildings2"] = [*boto["buildings2"], {"data": townhall.BOTO_SHACK, "lvl": 1, "cnt": 1}]
+    assert townhall.parse(json.dumps(boto)).builder_base_builders == 3
     assert townhall.parse(_export(th=2)).builder_base_builders == 0  # no builder base yet
 
 

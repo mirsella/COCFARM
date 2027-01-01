@@ -136,11 +136,9 @@ public final class UpgradeAlarm extends BroadcastReceiver {
             farm &= upgrade.optLong("missing") > 0;
         }
         if (!costs.isEmpty()) text += "\nNext: " + String.join("; ", costs);
-        if (home(done.get(0))) {
-            Notification.Action queue = action(context, "Queue upgrades", "queue");
-            Notification.Action full = action(context, "Full farm", "start");
-            tell(context, channel, title, text, farm ? full : queue, farm ? queue : full);
-        } else tell(context, channel, title, text, action(context, "Open Clash", null)); // the bot starts none there
+        Notification.Action queue = action(context, "Queue upgrades", "queue");
+        Notification.Action full = action(context, "Full farm", "start");
+        tell(context, channel, title, text, farm ? full : queue, farm ? queue : full);
     }
 
     private static void tell(Context context, String channel, String title, String text, Notification.Action... actions) {

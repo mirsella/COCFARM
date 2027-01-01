@@ -159,7 +159,8 @@ final class Dashboard {
             if (!next.has("cost")) continue;
             Worker taker = null;
             for (Worker worker : later) {
-                if (taker == null && worker.ends == UpgradeAlarm.ends(next)
+                if (taker == null && !worker.job.optString("name").isEmpty() // (that one has nothing planned)
+                        && worker.ends == UpgradeAlarm.ends(next)
                         && UpgradeAlarm.worker(worker.job).equals(UpgradeAlarm.worker(next))) taker = worker;
             }
             if (taker == null) workers.add(new Worker(next, next));
@@ -189,10 +190,10 @@ final class Dashboard {
             note(parent, "Your builders show here after the first run.", 16);
             return;
         }
-        if (!home.isEmpty()) rows(parent, home, true);
+        if (!home.isEmpty()) rows(parent, home);
         if (!away.isEmpty()) {
             Ui.line(parent, Ui.heading(context, "Builder Base", 20), home.isEmpty() ? 12 : 28);
-            rows(parent, away, false);
+            rows(parent, away);
         }
         long read = latest.optLong("observed") * 1000;
         if (read > 0 && System.currentTimeMillis() - read > OLD)
@@ -200,13 +201,12 @@ final class Dashboard {
     }
 
     /** A row each, filled by how far its upgrade has come. */
-    private void rows(LinearLayout parent, List<Worker> workers, boolean home) {
+    private void rows(LinearLayout parent, List<Worker> workers) {
         long now = System.currentTimeMillis();
         int margin = 12;
         for (Worker worker : workers) {
-            boolean free = worker.free();
-            boolean act = free && home; // what the bot can start is lit
-            int strong = act ? Ui.BACK : Ui.TEXT;
+            boolean free = worker.free(); // lit: there's something to start
+            int strong = free ? Ui.BACK : Ui.TEXT;
             String job = worker.job.optString("name").replace(" research →", " →") // its icon says so
                     .replace("→ ", "→\u00a0"); // a level never stands on a line of its own
             LinearLayout words = Ui.stack(context);
@@ -217,17 +217,16 @@ final class Dashboard {
             name.setTextColor(strong);
             top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
             TextView time = Ui.title(context, free ? "Free" : span(worker.ends - now), 16);
-            time.setTextColor(free && !home ? Ui.GOLD : strong);
+            time.setTextColor(strong);
             time.setPadding(Ui.dp(context, 12), 0, 0, 0);
             top.addView(time);
             Ui.line(words, top, 0);
             if (worker.next != null) Ui.line(words, Ui.text(context, "Next: " + UpgradeAlarm.cost(worker.next), 14,
-                    act ? Ui.BACK : worker.next.optLong("missing") > 0 ? Ui.WARN : Ui.SOFT), 2);
+                    free ? Ui.BACK : worker.next.optLong("missing") > 0 ? Ui.WARN : Ui.SOFT), 2);
             LinearLayout row = Ui.row(context);
             row.setMinimumHeight(Ui.dp(context, 52));
             row.setPadding(Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10));
-            row.setBackground(Ui.band(context, act ? Ui.GOLD : Ui.PANEL, Ui.PICKED,
-                    act ? 0 : free ? 1 : come(worker, now)));
+            row.setBackground(Ui.band(context, free ? Ui.GOLD : Ui.PANEL, Ui.PICKED, free ? 0 : come(worker, now)));
             int icon = switch (worker.job.optString("slot")) {
                 case "lab" -> R.drawable.ic_lab;
                 case "pets" -> R.drawable.ic_pet;

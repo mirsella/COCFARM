@@ -10,8 +10,8 @@ from datetime import datetime, timedelta
 from farmbot import gamedata, hud, screens, upgradable, wakeup
 from farmbot.botparts.wars import BATTLE_DAY, LAST_HOURS, RETRY
 from farmbot.device import DeviceError
-from farmbot.mobile import visit
-from farmbot.tasks import upgrade, village
+from farmbot.mobile import base, visit
+from farmbot.tasks import builder, upgrade, village
 from farmbot.tasks.search import Loot
 
 log = logging.getLogger("farmbot.bot")  # (its lines keep the name they had in bot.py)
@@ -150,14 +150,52 @@ class UpgradesMixin:
         self._home_upgrades(set(upgrade.HOME.resources), upgrade.home_kinds(self.config.upgrade),
                             walls_after=False, handed=None)
 
+    def _base_upgrades(self) -> None:
+        """On a phone: the Builder Base's upgrades, from there."""
+        self.status("Upgrading (builder base)")
+        self._count_started(base.start(self.game, self.config.builder, self.read_resources,
+                                       self.village.builder_base_builders if self.village else 0))
+
+    def _visit_base(self) -> None:
+        """On a phone, the run about to end: over to the Builder Base if somebody is free there whom no
+        round has given work, for the Clock Tower's boost and the upgrades alone. Its failure is only logged:
+        everything else is done."""
+        from farmbot.bot import EXTRA_HARD  # (the failures that end the round, whatever runs)
+
+        mobile = getattr(self.game, "mobile", None)
+        if not mobile or self._no_boat or "builder_base" in self.locked():
+            return
+        if self.queue_only and not mobile.unverified:  # (no payments there then)
+            self._read_new_timers()  # (can't be done from there, and may tell of somebody free)
+        if not mobile.base_due():
+            return
+        try:
+            if self._left_selected:
+                village.deselect(self.game)
+                self._left_selected = False
+            if screens.settle(self.game) is not screens.Screen.BUILDER:
+                self.status("Sailing to the builder base")
+                self._centre_due = True  # (the boat: wherever the village was left)
+                self._centred(zoom=True)
+                builder.go_to_builder_base(self.game)
+                self.game.refresh()
+            self.game.ledger.begin("builder", "upgrades")
+            builder.back_to_first_base(self.game)
+            self._clock_tower()
+            self._base_upgrades()
+        except EXTRA_HARD:
+            raise
+        except Exception as exc:  # noqa: BLE001 - see above
+            log.warning("Couldn't see to the Builder Base's upgrades: %s", exc)
+
     def _queued(self) -> str:
         """The last words of a visit for the upgrades alone (``queue_only``)."""
-        if not self.config.upgrade.enabled:
-            return "Home upgrades and helpers is off"
-        if self._upgrade_report is None:
-            return "Couldn't check the upgrades"
         mobile = getattr(self.game, "mobile", None)
         names = [name for _, name, _, _ in mobile.started] if mobile else []
+        if not names and not self.config.upgrade.enabled:
+            return "Home upgrades and helpers is off"
+        if not names and self._upgrade_report is None:
+            return "Couldn't check the upgrades"
         said = "Started " + ", ".join(names) if names else "No upgrade could start"
         if self._builders_left:
             said += f"; {self._builders_left} Home builder{'' if self._builders_left == 1 else 's'} still free"

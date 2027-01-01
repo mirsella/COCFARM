@@ -479,10 +479,10 @@ def _leave(game: Game) -> None:
 
 
 def _phone_job(game: Game, row: Row, lst: BuildList) -> str | None:
-    """Confirm a Home job by name on the lit tab before opening its price.
-    Heroes, walls and the Town Hall aren't in the phone's building choices."""
+    """Confirm a job by name on the lit tab before opening its price.
+    Heroes, walls and the village's hall aren't in the phone's building choices."""
     tab = getattr(game, "list_tab", None)
-    if tab is None or tab[0] or not tab_open(game, tab[1], lst) or not tab_free(game, tab[1], lst):
+    if tab is None or tab[0] != lst.builder_base or not tab_open(game, tab[1], lst) or not tab_free(game, tab[1], lst):
         return None
     return phone_jobs.eligible_names(game, tab[1], [row], lst).get(row)
 
@@ -494,7 +494,7 @@ def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader,
     wasn't paid for."""
     before = budget[row.kind]
     kept = getattr(budget, "kept", {}).get(row.kind, 0)  # (held, not to be spent)
-    if not lst.builder_base and hud.on_phone(game):
+    if hud.on_phone(game) and (not lst.builder_base or getattr(game, "mobile", None)):
         return phone_jobs.spend(game, row, budget, read_resources, what, lst)
     outcome = upgrade_row(game, row, lst)
     if not started(outcome):

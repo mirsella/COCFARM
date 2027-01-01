@@ -30,6 +30,7 @@ BUILDERS_HUT = 1000015
 BLACKSMITH = 1000070
 BOB_CONTROL = 1000065  # in the builder base: its builder (B.O.B) works in the home village too
 OTTO_OUTPOST = 1000078  # the builder base's second builder (O.T.T.O)
+BOTO_SHACK = 1000047  # ...and its third (B.O.T.O, bought once)
 BOB_UNLOCKED = 5  # B.O.B Control's level once its four tasks are done: B.O.B builds in the home village
 # The builder base's defenses (for B.O.B's "any defense to level 9").
 BB_DEFENSES = frozenset({1000041, 1000043, 1000044, 1000045, 1000048, 1000050, 1000051, 1000052, 1000054, 1000055,
@@ -106,7 +107,7 @@ class Village:
     pets: int = 0
     builder_heroes: int = -1  # the builder base's (-1: not in the export)
     builders: int = 0  # the home village's builders: a hut each, and B.O.B (0: not in the export)
-    builder_base_builders: int = 0  # the Master Builder, and O.T.T.O (0: no builder base in the export)
+    builder_base_builders: int = 0  # the Master Builder, O.T.T.O and B.O.T.O (0: no builder base in the export)
     timestamp: int = 0  # when the game made the export (seconds since 1970)
     town_hall_until: int = 0  # when the Town Hall's upgrade under way ends (seconds since 1970; 0: none)
     builder_base: bool = False  # the builder base is in use (it has troops or a hero): the boat is repaired
@@ -193,7 +194,7 @@ def parse(text: str | None) -> Village | None:
                    helpers={k: v for k, v in helpers.items() if v[0] > 0}, helping=helping,
                    builder_heroes=count("heroes2") if isinstance(data.get("heroes2"), list) else -1,
                    builders=huts + bob if huts else 0,
-                   builder_base_builders=(1 + (OTTO_OUTPOST in base2)) if base2 else 0,
+                   builder_base_builders=(1 + (OTTO_OUTPOST in base2) + (BOTO_SHACK in base2)) if base2 else 0,
                    timestamp=stamp if isinstance(stamp, int) else 0,
                    town_hall_until=stamp + left if isinstance(stamp, int) and left > 0 else 0,
                    builder_base=bool(count("units2") or count("heroes2")),

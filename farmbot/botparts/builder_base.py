@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import logging
 
-from farmbot import bob, human, screens
+from farmbot import bob, hud, human, screens
+from farmbot.game import T
+from farmbot.mobile import visit
 from farmbot.tasks import builder, builder_obstacles, upgrade, village
 from farmbot.tasks.search import Loot
 
@@ -50,9 +52,14 @@ class BuilderBaseMixin:
         bcfg = self.config.builder
         if bcfg.clock_tower and not self._clock_off:
             if not builder.clock_ready(self.game):
+                if hud.on_phone(self.game):
+                    log.info("Clock Tower: no free boost showing (likeness %.2f)",
+                             self.game.likeness(T.BB_CLOCK_READY))
                 return  # (most rounds: no need to read the gems first)
             gems = self.read_resources()
             if builder.boost_clock_tower(self.game):
+                if mobile := getattr(self.game, "mobile", None):
+                    mobile.clock_boosted()
                 after = self.read_resources()
                 if gems is not None and after is not None and after.dark < gems.dark:
                     log.error("Clock Tower boost: gems went from %d to %d; not boosting again this session",
@@ -119,8 +126,12 @@ class BuilderBaseMixin:
             self.game.refresh()
         if self.check_account():
             return self.cycle()
+        mobile = getattr(self.game, "mobile", None)
         if self.village is None:
-            self.know_village()  # also load the cached export when the game opened in Builder Base
+            if mobile and visit.recall(mobile):  # (a phone reads it only at home: until then, by the last run)
+                self._read_village_again()
+            else:
+                self.know_village()  # also load the cached export when the game opened in Builder Base
         self.game.ledger.begin("builder", "village")
         village.clear_popups(self.game)
         if self._left_selected:  # the last round's upgrades, if its battle didn't happen
@@ -130,11 +141,12 @@ class BuilderBaseMixin:
         self.read_storage_max("builder")
         self.checkpoint()
         # The Clock Tower and the elixir cart, both on the first base, where the boat
-        # lands and a battle ends ("Village jobs in a new order": either first).
+        # lands and a battle ends ("Village jobs in a new order": either first; not on a phone, whose
+        # screen is too wide for both: the look at the cart can leave the tower out of view).
         builder.back_to_first_base(self.game)
         carted: list[bool] = []
         for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
-                               self.game.uses("chore_order")):
+                               self.game.uses("chore_order") and not hud.on_phone(self.game)):
             job()
         cart = bool(carted and carted[0])
         self.checkpoint()
@@ -188,7 +200,9 @@ class BuilderBaseMixin:
             if round_started:
                 self._bb_started, self._bb_sent_home = True, False
 
-        if bcfg.upgrade:
+        if bcfg.upgrade and mobile:
+            self._base_upgrades()
+        elif bcfg.upgrade:
             # Before walls (one builder is kept for them), and before mode
             # "auto" moves on: spending a full storage keeps this village going.
             bb_full = self.full_storages("builder")
@@ -338,9 +352,10 @@ class BuilderBaseMixin:
             log.info("Builder gained gold %s, elixir %s", f"{gained.gold:+,}", f"{gained.elixir:+,}")
         interrupted = getattr(device, "player_touch", None) != touch
         if mobile:
+            mobile.base_balance = after
             if player != mobile.current_player():
                 log.warning("Builder balance excluded: the player changed during combat")
-                gained = None
+                gained = mobile.base_balance = None
         if self._on_builder:
             self._on_builder({
                 "stars": getattr(result, "stars", None), "damage": getattr(result, "damage", None),

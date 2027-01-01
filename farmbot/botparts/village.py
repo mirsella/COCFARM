@@ -240,6 +240,7 @@ class VillageMixin:
         self._builders_left = self._upgrade_report = None
         if self.config.upgrade.enabled:
             self._extra(self._queue_upgrades)
+        self._visit_base()
 
     def _obstacles_ran(self) -> dict[str, datetime]:
         """When this account's obstacles were last removed, by village."""

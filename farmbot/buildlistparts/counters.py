@@ -104,13 +104,13 @@ def tab_free(game: Game, tab: str, lst: BuildList = HOME) -> int | None:
     right, scale = _tab_strip(game, lst)
     x = right - round(scale * lst.tabs[tab])
     region = Rect(x - half, h - top, 2 * half, height)
-    if not lst.builder_base and hud.on_phone(game):
+    if hud.on_phone(game):
         # A green Goblin Researcher counts as "1/2" even while the free
         # lab is busy. The same offer changes six builders to seven.
         pair = fraction_by_digits(game.screen[h - top:h - top + height, x - half:x + half], game.vision.font)
         if not pair or pair[0] > pair[1]:
             return None
-        if pair[1] > (6 if tab == "buildings" else 1):
+        if pair[1] > (1 if tab != "buildings" else 3 if lst.builder_base else 6):
             return 0
         if tab != "pets" and game.has(T.GOBLIN) and game.find(
                 T.GOBLIN, threshold=0.73, region=Rect(x - half, h - 110, 2 * half, 55)):

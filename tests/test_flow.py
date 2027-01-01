@@ -2477,10 +2477,17 @@ def test_the_view_is_looked_for_again_once_a_window_over_it_is_closed(make_game,
     assert closed == [1] and not drags
 
 
-def test_the_builder_round_looks_at_the_first_base_before_collecting_moves_off_it(make_game, monkeypatch):
+@pytest.mark.parametrize("phone, wanted", [(None, ["cart", "clock", "collect"]),
+                                           ("POCO F5", ["clock", "cart", "collect"])])
+def test_the_builder_round_looks_at_the_first_base_before_collecting_moves_off_it(make_game, monkeypatch, phone,
+                                                                                  wanted):
     from types import SimpleNamespace
+    from farmbot import human
     from farmbot.tasks import builder as builder_tasks
     game, _ = make_game(lambda d: _bars_screen(set()))
+    game.device.phone_name = phone
+    monkeypatch.setattr(game, "uses", lambda habit: habit == "chore_order")
+    monkeypatch.setattr(human, "order", lambda rng, jobs, on: jobs[::-1] if on else jobs)
     cfg = Config()
     cfg.storage.builder_gold, cfg.storage.builder_elixir, cfg.storage.builder_read = 3_000_000, 3_000_000, False
     cfg.builder.clock_tower = True
@@ -2495,7 +2502,7 @@ def test_the_builder_round_looks_at_the_first_base_before_collecting_moves_off_i
     monkeypatch.setattr(builder_tasks, "collect_resources", lambda g, kinds=(), restore=True: order.append("collect") or [])
     monkeypatch.setattr(builder_tasks, "attack", lambda g, c, on_stage=None, **kw: SimpleNamespace(stages=1, screen=None))
     assert bot.builder_cycle()
-    assert order == ["clock", "cart", "collect"]
+    assert order == wanted
 
 
 def test_the_log_says_why_upgrades_wait_and_that_walls_keep_the_storage_from_filling(make_game, caplog):
@@ -3659,7 +3666,7 @@ def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mo
     bot.queue_only = True
     assert not bot.pause_reason()  # asked for just now
     ran = []
-    game.mobile = SimpleNamespace(started=[])
+    game.mobile = SimpleNamespace(started=[], unverified=False, base_due=lambda: False)
 
     def upgrades():
         bot._upgrade_report, bot._builders_left = ({}, len(game.mobile.started)), 1
@@ -3668,6 +3675,7 @@ def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mo
         monkeypatch.setattr(bot, name, lambda name=name: ran.append(name))
     for name in ("maintain_village", "ranked_attacks", "war_attacks", "builder_cycle"):
         monkeypatch.setattr(bot, name, lambda: pytest.fail("more than the upgrades"))
+    monkeypatch.setattr(bot, "_read_new_timers", lambda: None)
     monkeypatch.setattr(bot, "_queue_upgrades", upgrades)
     recalled = iter([False, True])
     monkeypatch.setattr("farmbot.mobile.visit.recall", lambda mobile: next(recalled))
@@ -3684,3 +3692,27 @@ def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mo
     game.mobile.started.append(("builders", "Pet House", "elixir", 9_000_000))
     bot._builders_left = 0
     assert bot._queued() == "Started Pet House"
+
+
+@pytest.mark.parametrize("due, boat, goes", [(True, False, True), (False, False, False), (True, True, False)])
+def test_the_last_stop_is_the_builder_base_when_somebody_is_free_there(make_game, monkeypatch, due, boat, goes):
+    from types import SimpleNamespace
+
+    from farmbot import screens
+    from farmbot.tasks import builder
+
+    game, _ = make_game(lambda d: blank_screen())
+    bot = Bot(game, Config())
+    bot.queue_only, bot._no_boat = True, boat
+    ran = []
+    game.mobile = SimpleNamespace(started=[], unverified=False, base_due=lambda: due)
+    monkeypatch.setattr(screens, "settle", lambda g: screens.Screen.HOME)
+    monkeypatch.setattr(bot, "locked", lambda: [])
+    monkeypatch.setattr(bot, "_centred", lambda **_: None)
+    for name in ("_read_new_timers", "_clock_tower", "_base_upgrades"):
+        monkeypatch.setattr(bot, name, lambda name=name: ran.append(name))
+    for name in ("go_to_builder_base", "back_to_first_base"):
+        monkeypatch.setattr(builder, name, lambda g, name=name: ran.append(name))
+    bot._visit_base()
+    there = ["go_to_builder_base", "back_to_first_base", "_clock_tower", "_base_upgrades"]
+    assert ran == [*([] if boat else ["_read_new_timers"]), *(there if goes else [])]

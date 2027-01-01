@@ -12,8 +12,11 @@ from typing import NamedTuple
 from farmbot import gameslearn, history, tuner
 from farmbot.mobile import learning, progress, visit
 from farmbot.tasks.search import Loot
+from farmbot.upgradeparts.builders import builder_limit
 
 log = logging.getLogger(__name__)
+
+BASE_AGAIN = 6 * 3600  # s before the Builder Base is looked at again for somebody it had no loot for
 
 
 def protect(cfg):
@@ -22,7 +25,7 @@ def protect(cfg):
     for section, keys in (
         (cfg.upgrade, ("heroes", "equipment", "town_hall", "new_buildings")),
         (cfg.walls, ("enabled",)),
-        (cfg.builder, ("walls", "upgrade", "remove_obstacles")),
+        (cfg.builder, ("walls", "upgrade_heroes", "toward_bob", "remove_obstacles")),
         (cfg.clan, ("donate",)),
         (cfg.war, ("donate",)),
         (cfg.attack, ("super_troops",)),
@@ -74,11 +77,14 @@ class Session:
         self.name = None  # the player name's letters at the top left (see visit.py)
         self.recalled = set()  # the prices an earlier run saw, until this one opens their list
         self.carried = []  # what earlier runs paid for since the village export
-        self.unfiltered = False  # the builders' list was read without its filter
+        self.unfiltered = set()  # whose lists were read without their filter
         self.window_time = None  # how long the upgrade being paid for takes, by its window
         self.available = {}
         self.balance = None
+        self.base_balance = None  # the Builder Base's
+        self.base_look = 0  # when a run last had its list open, to start upgrades
         self.bonus = {}  # when each village's Star Bonus could be earned, or will be again
+        self.boosts = []  # the Clock Tower's since the village export: (from, until) each
         self.home = {}
         self.challenges = self.search = None
 
@@ -140,6 +146,15 @@ class Session:
             else:
                 self.bonus[where] = now + wait
 
+    def clock_boosted(self):
+        """The Clock Tower's boost has just begun: the Builder Base's upgrades end sooner than exported."""
+        now = int(time.time())
+        level = self.bot.village.bb_levels.get(progress.CLOCK_TOWER) if self.bot.village else None
+        if not level:
+            log.warning("Clock Tower: its level is unknown; its boost is taken to be the shortest there is")
+        self.boosts.append((now, now + progress.clock_seconds(level or 1)))
+        visit.remember(self)  # (a touch makes this run forget the village, and the boost with it)
+
     def spending(self, upgrade):
         """Leave enough gold for matchmaking until the Home bonus is complete."""
         cfg = self.bot.config
@@ -156,13 +171,66 @@ class Session:
                 return replace(upgrade, reserve_gold=minimum)
         return upgrade
 
-    def can_pay(self, tab):
-        cfg = self.bot.config.upgrade
+    def base_due(self):
+        """Whether somebody is free in the Builder Base whom no run has tried to give work since: a look
+        there costs the sail. One that left them free for want of loot is made again after a while."""
+        bot = self.bot
+        village, cfg = bot.village, bot.config.builder
+        workers = getattr(village, "builder_base_builders", 0)
+        if not (workers and cfg.upgrade and bot.config.bot.mode != "home") or self.unverified:
+            return False
+        now = int(time.time())
+        going = progress.under_way(village, now, self.boosts)
+        pending = [item[0] for item, paid, seconds in visit.running(self, now)
+                   if not seconds or progress.boosted(paid + seconds, paid, self.boosts) > now]
+        seen = self.seen_free(now)
+        for slot, most, idle in (
+            ("builders", workers, workers - builder_limit(workers, cfg.upgrade_builders) if cfg.upgrade_buildings
+             else workers),
+            ("lab", 1, 0 if cfg.upgrade_lab else 1),
+        ):
+            slot = progress.BASE + slot
+            free = seen.get(slot)
+            if free is None:
+                free = most - len(going[slot]) - pending.count(slot)
+            left = self.available.get(slot)  # by the last look, however long ago
+            if free > idle and (now - self.base_look > BASE_AGAIN or left is not None and free > left):
+                return True
+        return False
+
+    def seen_free(self, now):
+        """The counts of free workers read on screen that nothing known has changed since."""
+        since = getattr(self.bot.village, "timestamp", 0)
+        return {
+            slot: count
+            for slot, count in self.available.items()
+            if (at := self.observed_at.get(slot, now)) >= since
+            and not (slot.startswith(progress.BASE) and self._ended_since(slot, at, now))
+        }
+
+    def _ended_since(self, slot, since, now):
+        """Whether an upgrade of the Builder Base's ``slot`` has ended after ``since``."""
+        village = self.bot.village
+        ends = [
+            progress.boosted(end, village.timestamp, self.boosts)
+            for end in (village.builder_finishing.get(slot.removeprefix(progress.BASE), ()) if village else ())
+        ]
+        ends += [
+            progress.boosted(paid + seconds, paid, self.boosts)
+            for (kind, *_), paid, seconds in [*self.carried, *self.payments[self.key]]
+            if kind == slot and seconds
+        ]
+        return any(since < end <= now for end in ends)
+
+    def can_pay(self, tab, builder=False):
+        if builder:
+            cfg = self.bot.config.builder
+            on = cfg.upgrade and {"buildings": cfg.upgrade_buildings, "army": cfg.upgrade_lab}.get(tab, False)
+        else:
+            cfg = self.bot.config.upgrade
+            on = cfg.enabled and {"buildings": cfg.buildings, "army": cfg.lab, "pets": cfg.pets}.get(tab, False)
         return (
-            cfg.enabled
-            and {"buildings": cfg.buildings, "army": cfg.lab, "pets": cfg.pets}.get(
-                tab, False
-            )
+            on
             and not self.unverified
             and bool(self.key)
             and self.current_player() == self.key
@@ -174,27 +242,43 @@ class Session:
         policy = key, bool(bot.config.bot.history)
         if policy == self.policy:
             return
-        seen = {} if self.key else self.bonus  # before the player was known
+        seen, boosts = ({}, []) if self.key else (self.bonus, self.boosts)  # before the player was known
         if self.key != key:
             self.reset_state()
         self.challenges = None
         self.key, self.policy = key, policy
         # What this player's battles taught: how loot offers and challenges turn out.
         self.folder = self.root / key if all(policy) else None
-        self.bonus = {**visit.bonus(self), **seen, **self.bonus}
+        kept = visit.times(self)
+        self.bonus = {**kept.bonus, **seen, **self.bonus}
+        self.boosts = sorted({*kept.boosts, *boosts, *self.boosts})
+        self.base_look = max(self.base_look, kept.base_look)
+        self.base_balance = self.base_balance or kept.base_balance
+        for slot, (count, at) in kept.base_free.items():
+            if slot not in self.available:
+                self.available[slot], self.observed_at[slot] = count, at
+        # (Most runs end without that village's list open: what the last one that had it open saw.)
+        offers = {offer: seconds for offer, seconds in kept.offers.items() if offer[0].startswith(progress.BASE)}
+        self.recalled |= offers.keys() - self.prices
+        self.prices |= offers.keys()
+        self.durations = {**{offer: seconds for offer, seconds in offers.items() if seconds}, **self.durations}
+
+    def counted(self, slot, free):
+        """How many of ``slot``'s workers the screen shows free (None: not read)."""
+        self.available[slot] = free
+        self.observed_at[slot] = int(time.time())
 
     def observe_tab(self, game, tab, lst):
         """Use a list the upgrade task already opened. No new taps or swipes."""
         from farmbot.mobile import jobs
         from farmbot.tasks import build_list
 
-        slot = progress.SLOTS.get(tab)
-        if lst.builder_base or not slot or not build_list.tab_open(game, tab, lst):
+        slot = progress.slot_of(tab, lst.builder_base)
+        if not slot or not build_list.tab_open(game, tab, lst):
             return
         self.sync()
-        self.available[slot] = build_list.tab_free(game, tab, lst)
-        self.observed_at[slot] = int(time.time())
-        rows = build_list.rows(game, lst=lst)
+        self.counted(slot, build_list.tab_free(game, tab, lst))
+        rows = build_list.rows(game, lst.resources, lst)
         # A filter change or scroll can reveal new rows. Avoid repeating
         # both OCR passes on an unchanged page.
         page = {(slot, row.kind, row.price, row.look) for row in rows}
@@ -215,8 +299,8 @@ class Session:
                 if row in timers:
                     self.durations[offer] = timers[row]
 
-    def spent(self, tab, name, row, after):
-        slot = progress.SLOTS.get(tab)
+    def spent(self, tab, name, row, after, builder=False):
+        slot = progress.slot_of(tab, builder)
         if not slot:
             return
         if self.available.get(slot):
@@ -224,12 +308,15 @@ class Session:
         item = (slot, name, row.kind, row.price)
         seconds = self.window_time or self.durations.get(item)
         self.payments[self.key].append((item, int(time.time()), seconds))
-        self.balance = after
+        if builder:
+            self.base_balance = after
+        else:
+            self.balance = after
         visit.remember(self)  # (Android can end the app before the run is over)
 
     def uncertain_payment(self, name):
         self.unverified.append(name)
-        self.balance = None
+        self.balance = self.base_balance = None
         self.available.clear()
 
     def before_collection(self):
@@ -253,7 +340,9 @@ class Session:
             and before is not None
             and after is not None
         )
-        if not builder:
+        if builder:
+            self.base_balance = after if known else None
+        else:
             self.balance = after if known else None
         item = dict(source=source, player=player, credited=None)
         if builder:
@@ -346,7 +435,8 @@ class Session:
         """The export just read is newer than the counts of free workers, which this run has kept right
         since it saw them: they hold for it too."""
         now = max(int(time.time()), getattr(self.bot.village, "timestamp", 0))
-        self.observed_at.update(dict.fromkeys(self.available, now))
+        home = [slot for slot in self.available if not slot.startswith(progress.BASE)]
+        self.observed_at.update(dict.fromkeys(home, now))
 
     def snapshot(self):
         self.sync()
@@ -357,21 +447,26 @@ class Session:
             village,
             self.spending(self.bot.config.upgrade),
             now,
-            {
-                slot: count
-                for slot, count in self.available.items()
-                if self.observed_at.get(slot, now) >= getattr(village, "timestamp", 0)
-            },
+            self.seen_free(now),
             self.prices,
             None if self.unverified else self.balance,
             self.started,
             self.durations,
             [*self.carried, *self.payments[self.key]],
+            self.boosts,
+            self.bot.config.builder,
+            None if self.unverified else self.base_balance,
         )
         result["started"] = [
-            dict(name=name, resource=kind, cost=price, player=player)
+            dict(
+                name=name,
+                resource=kind,
+                cost=price,
+                player=player,
+                **({"builder": True} if slot.startswith(progress.BASE) else {}),
+            )
             for player, jobs in self.payments.items()
-            for (_, name, kind, price), _, _ in jobs
+            for (slot, name, kind, price), _, _ in jobs
         ]
         result["transfers"] = self.transfers.copy()
         if self.bonus:

@@ -41,6 +41,7 @@ LEAST_PIXELS = 25  # fewer letter pixels than this: no name in view (a window ov
 MOST_FILL = 0.7  # letters leave gaps; a solid block is something else
 START_SLACK = 12  # the name starts at the left of the area
 WORD_GAP = 9  # wider gaps end the name (scenery further right)
+NUDGES = (0, 1, -1, 2, -2)  # px: the villages place the name this much apart, and letters shrunk from there differ
 # The dark rim around the name's letters: this grey or darker, over this share of it (0.51 to
 # 0.76 around a name on the phone's screenshots, 0.10 at most around the snow and rocks beside it).
 RIM_DARK, RIM_SHARE = 90, 0.3
@@ -126,16 +127,18 @@ def still_shows(screen: np.ndarray, known: np.ndarray) -> bool:
     letters joins them in :func:`name_mask`. Only the letters and the dark
     rim the game draws round them are compared, then what's right of them:
     more letters there, with that rim too, make it a longer name."""
-    area = _name_area(screen)
-    if area is None:
-        return False
-    (picture, seen), (h, w) = area, known.shape
-    if h > seen.shape[0] or w > seen.shape[1]:
-        return False
-    alike = cv2.matchTemplate(seen, known, cv2.TM_CCOEFF_NORMED)[:, :START_SLACK + 1]
-    x, y = cv2.minMaxLoc(alike)[3]
+    h, w = known.shape
     rim = cv2.dilate(known, np.ones((3, 3), np.uint8))
-    if likeness(seen[y:y + h, x:x + w] & rim, known) < SAME:
+    for nudge in NUDGES:
+        area = _name_area(screen, nudge)
+        if area is None or h > area[1].shape[0] or w > area[1].shape[1]:
+            return False
+        picture, seen = area
+        alike = cv2.matchTemplate(seen, known, cv2.TM_CCOEFF_NORMED)[:, :START_SLACK + 1]
+        x, y = cv2.minMaxLoc(alike)[3]
+        if likeness(seen[y:y + h, x:x + w] & rim, known) >= SAME:
+            break
+    else:
         return False
     dark = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY) < RIM_DARK
     count, pieces, boxes, _ = cv2.connectedComponentsWithStats(seen)
@@ -153,14 +156,15 @@ def still_shows(screen: np.ndarray, known: np.ndarray) -> bool:
     return True
 
 
-def _name_area(screen: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
-    """Where the name shows, at BASE_HEIGHT's size, and what's near white in it."""
+def _name_area(screen: np.ndarray, nudge: int = 0) -> tuple[np.ndarray, np.ndarray] | None:
+    """Where the name shows (``nudge`` px further right), at BASE_HEIGHT's size, and what's near white in it."""
     scale = (hud_height or screen.shape[0]) / BASE_HEIGHT
     x, y, w, h = (round(v * scale) for v in NAME_AREA)
     if hud_height:  # a phone: a camera hole's HUD inset moves the name right
         from farmbot import hud
 
         x += hud.measure(screen) or 0
+    x += nudge
     area = screen[y:y + h, x:x + w]
     if area.size == 0:
         return None
