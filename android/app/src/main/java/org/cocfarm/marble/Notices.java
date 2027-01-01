@@ -10,6 +10,7 @@ final class Notices {
     static final String PLAYING = "cocfarm_remote";
     static final String RUNS = "cocfarm_run_alerts";
     static final String BONUS = "cocfarm_bonus";
+    static final String CLOCK = "cocfarm_clock";
     private static final String BEFORE = "cocfarm_upgrades"; // one for every worker, up to 0.28
 
     private Notices() {}
@@ -25,6 +26,7 @@ final class Notices {
         add(all, "home", worker("home", "pets"), "Pet House free", true);
         add(all, "builder", worker("builder", "builders"), "Builder free", true);
         add(all, "builder", worker("builder", "lab"), "Star Laboratory free", true);
+        add(all, "builder", CLOCK, "Clock Tower boost", true);
         add(all, "farm", BONUS, "Star Bonuses available", true);
         add(all, "farm", RUNS, "Run alerts", true);
         add(all, "farm", PLAYING, "Playing", false);

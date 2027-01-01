@@ -182,9 +182,9 @@ def overall_damage(screen: np.ndarray, font: text.Font, ui_scale: float = 0.0, i
     ``inset``: a camera hole's HUD inset (see farmbot.hud), the box that much further left."""
     s, w, h = _hud_corner(screen, ui_scale, inset)
     dx, dy, bw, bh = OVERALL_BOX
-    if most == 200 and ui_scale:
-        # On the Builder phone HUD the top strokes of 6 and 8 sit just
-        # above the standard crop. Preserve the bottom edge and star scale.
+    if ui_scale:
+        # By the height the digits sit a little higher: a phone's lost their top
+        # strokes, and 61% read as 1. Same bottom edge, same star scale.
         dy, bh = dy + 5, bh + 5
     region = Rect(w - round(dx * s), h - round(dy * s), round(bw * s), round(bh * s))
     if not _overall_label(screen, ui_scale, inset):

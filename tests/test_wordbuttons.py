@@ -42,3 +42,19 @@ def test_settle_gets_past_a_new_screen_by_its_words(make_game, monkeypatch):
     game, device = make_game(screens, on_tap=on_tap)
     assert settle(game) is Screen.HOME
     assert any(abs(x - 1100) <= 30 for x, _ in device.taps)
+
+
+def test_settle_opens_a_new_events_pack_that_only_says_tap(make_game, monkeypatch):
+    taps = []
+
+    def screens(device):
+        screen = blank_screen()
+        if len(taps) >= 3:
+            draw_button(screen, "buttons/battle", 200, 400)
+        return screen
+
+    monkeypatch.setattr(wordbuttons, "read", lambda image: [(Rect(800, 70, 76, 36), "Tap!")])
+    game, device = make_game(screens, on_tap=lambda x, y: taps.append((x, y)))
+    assert settle(game) is Screen.HOME
+    width, height = game.size
+    assert all(abs(x - width / 2) <= 5 and abs(y - height / 2) <= 5 for x, y in taps)

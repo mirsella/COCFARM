@@ -309,7 +309,7 @@ def test_ranked_battles_look_once_and_never_wait(make_game, monkeypatch):
     farm = Farm(make_game, monkeypatch, [EMPTY])
     farm.bot.config.ranked.enabled = True
 
-    def attacks(game, cfg, prepare=None):
+    def attacks(game, cfg, prepare=None, back=None):
         prepare()
         farm.fought.append("ranked")
         return 3

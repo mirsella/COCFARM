@@ -1054,6 +1054,17 @@ def _watch_battery(device: PhoneDevice, cfg: BatteryConfig, done: threading.Even
 # The settings' own defaults are the PC's window's.
 VIEW_AREA = (400, 100, -378, -233)  # (see game.VIEW_AREA: a phone's buttons and troop bar reach further in)
 PLACES = {
+    # Just inside the map's edge, outside any base: the zoomed-out map always shows at the same place. (The PC's
+    # lines ran past it here: three sides of four were refused on 31 Dec, two on 1 Jan.)
+    "attack": {
+        "deploy_lines_width": 1718,
+        "deploy_lines": {
+            "nw": [225, 313, 520, 92],
+            "ne": [1194, 92, 1489, 313],
+            "sw": [225, 395, 414, 537],
+            "se": [1300, 537, 1489, 395],
+        },
+    },
     "regions": {
         "own_gold": [-215, 25, 150, 32],  # wide enough for 9 digits
         "own_elixir": [-215, 78, 150, 32],

@@ -163,7 +163,7 @@ rewards that land with a battle included. **History** keeps earlier versions' su
 results, search fees, purchases, collector income and Treasury transfers.
 Builder damage spans both stages (up to 200%); an unread star count stays unknown.
 
-**Upgrades** starts with the finish times in the village export. As the bot
+The plan starts with the finish times in the village export. As the bot
 visits the Build list, it reads prices and durations from the visible rows.
 It assigns the next affordable job when each worker becomes available,
 using your priorities to break ties. Builders, research and pets share the
@@ -171,27 +171,37 @@ same balance. A shortfall or unreadable duration stops the forecast for
 that worker. The plan assumes no future loot or boosts and never authorizes
 spending. Newly started jobs may need a fresh export to show their timers.
 
-**Upgrades** has a row for each builder, the laboratory and the Pet House, filled by
-how far its upgrade has come, with the upgrade planned after it. A free one is gold. When
-an upgrade ends, a notification says so and what comes next, with **Queue upgrades**
-(starts the next upgrades and closes Clash) and **Full farm**, which comes first when
-the last run left too little loot for any of them. Android
-keeps the alarm, so neither the app nor Clash has to stay open. The times come from
-the village export of the last run: a boost or an upgrade started by hand since then
-shows after the next run. With **Builder Base upgrades** on, the bot gives work to that
-village's builders and Star Laboratory too, from its own loot: existing buildings and
-troops, never its walls, heroes or hall. **Queue upgrades** sails there only when somebody
-is free and no run has tried since, or six hours after one that had too little loot for
-them. It uses the Clock Tower's free boost whenever it's there, and counts the time that
-saves. Another notification says when both villages have a Star Bonus to
-earn. Each kind has its own switch in Android's notification settings: builders,
-laboratory, Pet House, the Builder Base's two, Star Bonuses and run alerts. **Loot** adds up the last 30 runs, and **History** lists them.
+**To do** lists what's next in both villages, soonest first: each upgrade under way, with
+the one planned after it, the Clock Tower's free boost and the two Star Bonuses. A row
+fills up as its time passes, and turns gold once there's something to do. When an upgrade
+ends, a notification says so and what comes next, with **Queue upgrades** (starts the next
+upgrades and closes Clash) and **Full farm**, which comes first when the last run left too
+little loot for any of them. Others say when the Clock Tower's boost is ready (**Boost
+now** starts it, and any upgrades, and closes Clash) and when both villages have a Star
+Bonus to earn. Android keeps the alarm, so neither the app nor Clash has to stay open.
+Each kind has its own switch in Android's notification settings.
+
+The times come from the village export of the last run: a boost or an upgrade started by
+hand since then shows after the next run. With **Builder Base upgrades** on, the bot gives
+work to that village's builders and Star Laboratory too, from its own loot: existing
+buildings and troops, never its walls, heroes or hall. **Queue upgrades** sails there only
+when the Clock Tower's boost is ready, when somebody is free and no run has tried since, or
+six hours after one that had too little loot for them. The time a boost saves is counted.
+
+**Loot** adds up the last 30 runs, and **History** lists them.
 
 Star Bonus and ranked battles with ten Electro Dragons go in on the edge that faces the
 Town Hall, away from the Air Defenses: Lightning on those first, then a dragon on each
 flank, then the rest six seconds later. Without a clear Town Hall, the army goes in
-where the settings say. The Builder Base splits its Power P.E.K.K.A.s into two lanes.
-These win, so nothing else is tried out any more.
+where the settings say. The Grand Warden's Eternal Tome waits until the Town Hall has
+woken with dragons round it; he uses it sooner if he's badly hurt, and after 35 seconds at
+the latest. With two or more stars still to earn, the daily search passes over the first
+bases that have five or more Inferno Towers, Scattershots, Monoliths and Eagle Artilleries
+round their Town Hall. The Builder Base splits its Power P.E.K.K.A.s into two lanes.
+
+Tap a Home village battle in **History** to see why it fell short of three stars, the plan
+drawn on the base, and pictures of the battle with its damage. The last 40 battles are kept,
+in `files/cocfarm/battles`.
 
 After 24 comparable searches, useful loot per second can justify accepting
 an earlier target. Explicit minimums still apply. Clan Games uses recorded

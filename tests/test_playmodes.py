@@ -237,7 +237,7 @@ def test_ranked_battles_switch_to_a_mode(monkeypatch, tmp_path):
     from farmbot.tasks import ranked as ranked_task
 
     monkeypatch.setattr(ranked_task, "attacks",
-                        lambda game, cfg, prepare=None: fought.append(cfg) or 0)
+                        lambda game, cfg, prepare=None, back=None: fought.append(cfg) or 0)
     bot.ranked_attacks()
     assert fought[0].attack.troop_speed == 6
 

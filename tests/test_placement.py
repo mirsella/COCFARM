@@ -201,3 +201,28 @@ def test_the_grand_warden_goes_to_the_very_point_most_troops_went_out_at(real_vi
     # A side the game refused since is left out.
     points.live = ["nw"]
     assert points.heart() == ("nw", (100, 100), 5)
+
+
+def test_a_phone_without_a_red_line_drops_on_the_maps_edge_once_it_knows_the_zoom(make_game, monkeypatch):
+    # 1 Jan, live: dark jungle ground hides the line. The fixed lines lay off the map, and the game refused the sides.
+    from types import SimpleNamespace
+
+    from farmbot import game as game_module, phone, plan
+
+    monkeypatch.setattr(game_module, "VIEW_AREA", phone.VIEW_AREA)
+    cfg = load_config("android/phone.toml")
+    phone.use_phone_places(cfg)
+    cfg.zone.enabled = False
+    dark = np.full((773, 1718, 3), (40, 30, 45), np.uint8)
+    hall = [(854, 208)]
+    monkeypatch.setattr(attack.scout.Scout, "town_hall", lambda self: hall[0])
+    game, _ = make_game(lambda d: dark, ui_scale=920 / 773)
+    game.mobile = SimpleNamespace()
+    edges, center = attack.deploy_edges(game, cfg)
+    assert set(game.deploy_origins.values()) == {plan.MAP_EDGE} and plan.MAP_EDGE in plan.TRUSTED
+    assert center is not None  # the base is found: nothing to zoom out again for
+    assert all(450 < 0.75 * abs(x - 859) + abs(y - 355) < 530 for pts in edges.values() for x, y in pts)
+
+    hall[0] = None  # no Town Hall at the usual size: the view may be zoomed in, and the lines anywhere
+    edges, center = attack.deploy_edges(game, cfg)
+    assert set(game.deploy_origins.values()) == {"fixed line"} and center is None

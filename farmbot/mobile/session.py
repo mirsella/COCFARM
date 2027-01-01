@@ -12,6 +12,7 @@ from typing import NamedTuple
 from farmbot import gameslearn, history, tuner
 from farmbot.mobile import learning, progress, visit
 from farmbot.tasks.search import Loot
+from farmbot.townhall import CLOCK_AGAIN
 from farmbot.upgradeparts.builders import builder_limit
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ class Session:
         # when its short-lived planning and battle state is discarded.
         self.payments = defaultdict(list)
         self.transfers = []
+        self.battles = []  # the Home village's, as battles.py keeps them
         self.checked_helpers = set()
         self.unverified = []
         self.reset_state()
@@ -85,6 +87,8 @@ class Session:
         self.base_look = 0  # when a run last had its list open, to start upgrades
         self.bonus = {}  # when each village's Star Bonus could be earned, or will be again
         self.boosts = []  # the Clock Tower's since the village export: (from, until) each
+        self.clock_missed = 0  # when its free boost was last looked for in vain, though it was due
+        self.clock_since = 0  # when that boost got ready, by the last run
         self.home = {}
         self.challenges = self.search = None
 
@@ -155,6 +159,43 @@ class Session:
         self.boosts.append((now, now + progress.clock_seconds(level or 1)))
         visit.remember(self)  # (a touch makes this run forget the village, and the boost with it)
 
+    def clock_ready(self):
+        """When the Clock Tower's free boost is there to start, or has been since; 0 if that isn't known."""
+        village = self.bot.village
+        if not getattr(village, "clock_at", 0):
+            return 0
+        ready = village.clock_at
+        if ready == village.timestamp and ready - CLOCK_AGAIN < self.clock_since < ready:
+            ready = self.clock_since  # (an export says only that it's there, not since when)
+        known = [ready, *(until + CLOCK_AGAIN for _, until in self.boosts if until > village.timestamp)]
+        if self.clock_missed > village.timestamp:  # started by hand, just before that look at the latest
+            level = village.bb_levels.get(progress.CLOCK_TOWER, 1)
+            known.append(self.clock_missed + progress.clock_seconds(level) + CLOCK_AGAIN)
+        # (Not while the tower is being upgraded.)
+        known += [progress.boosted(end, village.timestamp, self.boosts)
+                  for _, end in village.bb_rising.get(progress.CLOCK_TOWER, ())]
+        paid_for = [(paid, seconds) for (_, name, *_), paid, seconds in visit.running(self, time.time())
+                    if name == "Clock Tower"]
+        if any(not seconds for _, seconds in paid_for):
+            return 0
+        known += [progress.boosted(paid + seconds, paid, self.boosts) for paid, seconds in paid_for]
+        return max(known)
+
+    def clock_missing(self):
+        """The Clock Tower shows no free boost."""
+        now = int(time.time())
+        if 0 < self.clock_ready() <= now:
+            village = self.bot.village
+            if village.clock_at <= village.timestamp and now - village.timestamp < visit.JUST_READ:
+                log.warning("Clock Tower: its free boost is there by the village data just read, but wasn't seen: "
+                            "the next visit looks again")
+                return
+            self.clock_missed = now
+            log.warning("Clock Tower: its free boost should have been there. Taken as started by hand: the next "
+                        "one is expected %s, unless the village data says otherwise",
+                        time.strftime("%a %H:%M", time.localtime(self.clock_ready())))
+            visit.remember(self)
+
     def spending(self, upgrade):
         """Leave enough gold for matchmaking until the Home bonus is complete."""
         cfg = self.bot.config
@@ -172,14 +213,19 @@ class Session:
         return upgrade
 
     def base_due(self):
-        """Whether somebody is free in the Builder Base whom no run has tried to give work since: a look
-        there costs the sail. One that left them free for want of loot is made again after a while."""
+        """Whether the Clock Tower's free boost is there, or somebody is free in the Builder Base whom no run
+        has tried to give work since: a look there costs the sail. One that left them free for want of loot
+        is made again after a while."""
         bot = self.bot
         village, cfg = bot.village, bot.config.builder
         workers = getattr(village, "builder_base_builders", 0)
-        if not (workers and cfg.upgrade and bot.config.bot.mode != "home") or self.unverified:
+        if not workers or bot.config.bot.mode == "home":
             return False
         now = int(time.time())
+        if cfg.clock_tower and 0 < self.clock_ready() <= now:
+            return True
+        if not cfg.upgrade or self.unverified:
+            return False
         going = progress.under_way(village, now, self.boosts)
         pending = [item[0] for item, paid, seconds in visit.running(self, now)
                    if not seconds or progress.boosted(paid + seconds, paid, self.boosts) > now]
@@ -252,6 +298,8 @@ class Session:
         kept = visit.times(self)
         self.bonus = {**kept.bonus, **seen, **self.bonus}
         self.boosts = sorted({*kept.boosts, *boosts, *self.boosts})
+        self.clock_missed = max(self.clock_missed, kept.clock_missed)
+        self.clock_since = self.clock_since or kept.clock_since
         self.base_look = max(self.base_look, kept.base_look)
         self.base_balance = self.base_balance or kept.base_balance
         for slot, (count, at) in kept.base_free.items():
@@ -469,8 +517,12 @@ class Session:
             for (slot, name, kind, price), _, _ in jobs
         ]
         result["transfers"] = self.transfers.copy()
+        result["battles"] = self.battles.copy()
         if self.bonus:
             result["bonus"] = self.bonus.copy()
+        cfg = self.bot.config
+        if cfg.builder.clock_tower and cfg.bot.mode != "home" and (ready := self.clock_ready()):
+            result["clock"] = ready
         if self.unverified:
             result["unverified"] = self.unverified.copy()
         if self.key:

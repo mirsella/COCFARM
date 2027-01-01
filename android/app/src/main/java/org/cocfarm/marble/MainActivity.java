@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
 
         dashboard = new Dashboard(this);
         Pages pages = new Pages(this);
-        LinearLayout first = pages.add("Upgrades");
+        LinearLayout first = pages.add("To do");
         setup = Ui.stack(this);
         upgrades = Ui.stack(this);
         Ui.line(first, setup, 0);

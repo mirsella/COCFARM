@@ -49,3 +49,20 @@ def test_a_card_read_right_already_stays_as_it_is():
     for left in (655, 657, 659):  # (a few px either way: no change, so bars read well read as before)
         box = armybar.Rect(left, 790, 92, 110)
         assert armybar._by_header(hsv, box, cfg) == box
+
+
+def _row(*boxes):
+    return [(score, armybar.Rect(x, 637, w, 110)) for x, w, score in boxes]
+
+
+def test_a_box_across_the_gap_does_not_cost_the_cards_beside_it():
+    # 1 Jan, live: the box at 886 beat the Lightning at 922 and its neighbour, and eleven Lightning went out as a hero.
+    found = armybar._best_row(_row((702, 94, 0.42), (796, 90, -0.89), (807, 94, 0.15), (886, 95, 0.25),
+                                   (922, 93, 0.2), (972, 103, -0.82), (1037, 94, 0.42)))
+    assert sorted(r.x for r in found) == [702, 807, 922, 1037]
+
+
+def test_two_poor_boxes_do_not_replace_a_lone_card():
+    # A Stone Slammer left late in a battle, its neighbours gone; and a poor box clear of the others still counts.
+    found = armybar._best_row(_row((356, 85, -1.96), (378, 94, 0.55), (437, 95, 0.13 - 1.2), (900, 94, -1.8)))
+    assert sorted(r.x for r in found) == [378, 900]

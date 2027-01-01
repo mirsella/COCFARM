@@ -157,8 +157,8 @@ class UpgradesMixin:
                                        self.village.builder_base_builders if self.village else 0))
 
     def _visit_base(self) -> None:
-        """On a phone, the run about to end: over to the Builder Base if somebody is free there whom no
-        round has given work, for the Clock Tower's boost and the upgrades alone. Its failure is only logged:
+        """On a phone, the run about to end: over to the Builder Base if the Clock Tower's free boost
+        is there, or somebody free whom no round has given work, for that boost and the upgrades alone. Its failure is only logged:
         everything else is done."""
         from farmbot.bot import EXTRA_HARD  # (the failures that end the round, whatever runs)
 
@@ -182,7 +182,8 @@ class UpgradesMixin:
             self.game.ledger.begin("builder", "upgrades")
             builder.back_to_first_base(self.game)
             self._clock_tower()
-            self._base_upgrades()
+            if self.config.builder.upgrade:
+                self._base_upgrades()
         except EXTRA_HARD:
             raise
         except Exception as exc:  # noqa: BLE001 - see above
@@ -192,11 +193,14 @@ class UpgradesMixin:
         """The last words of a visit for the upgrades alone (``queue_only``)."""
         mobile = getattr(self.game, "mobile", None)
         names = [name for _, name, _, _ in mobile.started] if mobile else []
-        if not names and not self.config.upgrade.enabled:
+        done = ["Started " + ", ".join(names)] if names else []
+        if self._clock_boosted:
+            done.append("Clock Tower boosted")
+        if not done and not self.config.upgrade.enabled:
             return "Home upgrades and helpers is off"
-        if not names and self._upgrade_report is None:
+        if not done and self._upgrade_report is None:
             return "Couldn't check the upgrades"
-        said = "Started " + ", ".join(names) if names else "No upgrade could start"
+        said = "; ".join(done) or "No upgrade could start"
         if self._builders_left:
             said += f"; {self._builders_left} Home builder{'' if self._builders_left == 1 else 's'} still free"
         return said

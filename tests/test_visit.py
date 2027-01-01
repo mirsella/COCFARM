@@ -113,6 +113,59 @@ def test_every_clock_tower_boost_since_the_export_counts_for_the_next_visit_too(
         assert boosted == [NOW + 60 * HOUR - day * 32 * 60 * 9]
 
 
+def test_the_clock_towers_next_free_boost_is_known(start, monkeypatch):
+    def at(after, clock=NOW + 10 * HOUR, **village):
+        run = start(after=after)
+        assert visit.recall(run)
+        _with_base(run, 90 * HOUR, 90 * HOUR, 90 * HOUR)
+        run.bot.village.bb_levels[progress.CLOCK_TOWER] = 10
+        run.bot.village.clock_at = clock
+        vars(run.bot.village).update(village)
+        return run
+
+    assert "clock" not in at(HOUR, clock=0).snapshot()  # (no tower, or an export without it)
+    assert at(HOUR).snapshot()["clock"] == NOW + 10 * HOUR and not at(HOUR).base_due()
+    run = at(11 * HOUR)
+    assert run.base_due()  # everybody is busy, but the boost is there
+    run.bot.config.builder.clock_tower = False
+    assert not run.base_due()
+    run = at(11 * HOUR)
+    for seconds, ready in ((5 * HOUR, NOW + 16 * HOUR), (None, None)):  # being upgraded, maybe for who knows how long
+        run.payments[run.key] = [(("builder base", "Clock Tower", "gold", 1), NOW + 11 * HOUR, seconds)]
+        assert run.snapshot().get("clock") == ready and not run.base_due()
+
+    at(11 * HOUR).clock_boosted()
+    again = NOW + 11 * HOUR + 32 * 60 + 22 * HOUR
+    run = at(12 * HOUR)
+    assert run.snapshot()["clock"] == again and not run.base_due()
+    run.clock_missing()  # (not due yet: nothing learnt)
+    assert run.snapshot()["clock"] == again
+
+    late = again - NOW + HOUR
+    at(late, clock=NOW + late - 60, timestamp=NOW + late - 60).clock_missing()  # just read as there: not believed
+    assert at(late + HOUR).base_due()
+    at(late).clock_missing()  # started by hand meanwhile: one look is enough
+    run = at(late + HOUR)
+    assert run.snapshot()["clock"] == NOW + late + 32 * 60 + 22 * HOUR and not run.base_due()
+    run.bot.village.timestamp, run.bot.village.clock_at = NOW + late + HOUR, NOW + late + 5 * HOUR
+    assert run.snapshot()["clock"] == NOW + late + 5 * HOUR  # a newer export knows better
+    run.bot.config.bot.mode = "home"
+    assert "clock" not in run.snapshot()
+
+
+def test_a_free_boost_that_waits_keeps_the_time_it_got_ready(start):
+    run = start(after=11 * HOUR)
+    assert visit.recall(run)
+    run.bot.village.bb_levels[progress.CLOCK_TOWER] = 10
+    run.bot.village.clock_at = NOW + 10 * HOUR
+    visit.remember(run)
+    run = start(after=12 * HOUR)
+    assert visit.recall(run)
+    run.bot.village.bb_levels[progress.CLOCK_TOWER] = 10
+    run.bot.village.timestamp = run.bot.village.clock_at = NOW + 12 * HOUR  # exported again, still there
+    assert run.snapshot()["clock"] == NOW + 10 * HOUR  # (so the app doesn't tell it twice)
+
+
 def test_a_look_at_the_countdown_that_fails_isnt_made_again(start, monkeypatch):
     looks = []
 

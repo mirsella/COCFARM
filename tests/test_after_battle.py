@@ -102,3 +102,23 @@ def test_a_red_wall_price_is_read(make_game):
     # Read once as it is (nothing white), then with the red digits turned white.
     assert len(seen) == 2
     assert not (seen[0] == 255).all(axis=2).any() and (seen[1] == 255).all(axis=2).any()
+
+
+def test_a_card_pack_opens_in_a_quick_burst_and_its_card_is_kept(make_game, real_vision):
+    taps, pressed = [], []
+
+    def screens(device):
+        screen = blank_screen()
+        name, x, y = ("battle", 100, 600) if pressed else ("continue/cards", 590, 620) if len(taps) >= 3 else (
+            "chest_tap/cards", 600, 70)
+        [(_, picture)] = real_vision.library.get(f"buttons/{name}")[:1]
+        screen[y:y + picture.shape[0], x:x + picture.shape[1]] = picture
+        return screen
+
+    def on_tap(x, y):
+        (pressed if len(taps) >= 3 else taps).append((game.clock(), y))
+
+    game, _ = make_game(screens, on_tap=on_tap)
+    game.vision, game.device.phone_name = real_vision, "POCO F5"
+    assert village.open_event_chests(game) == 1
+    assert taps[2][0] - taps[0][0] < 0.5 and [y > 600 for _, y in pressed] == [True]

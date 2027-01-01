@@ -107,6 +107,9 @@ def without_full(criteria: SearchConfig, full: set[str]) -> SearchConfig:
     return replace(criteria, **{f"min_{k}": NEVER if criteria.match_any else 0 for k in kinds if k in full})
 
 
+PACKED_PASSES = 8  # bases into a daily search from which a well defended Town Hall is taken too
+
+
 @dataclass(frozen=True)
 class DailyTargets:
     """Space left before matchmaking and the cost of reaching this base's Hall."""
@@ -116,6 +119,7 @@ class DailyTargets:
     approach: Callable[[], float | None]
     exposed: Callable[[], bool] | None = None
     rate: object | None = None  # optional daily search history
+    packed: Callable[[], bool] | None = None  # strong defenses all round its Hall
 
     def _floor(self, count: int) -> float:
         """Minimum share of each useful resource, even with a deep Hall."""
@@ -131,6 +135,15 @@ class DailyTargets:
         return 1.0
 
     def accepts(self, loot: Loot, wanted: SearchConfig, count: int, boost: int = 1) -> bool:
+        if not self._worth(loot, wanted, count, boost):
+            return False
+        # Such a base gives one star. That's all the last one needs, and a long search costs more than it.
+        if self.packed and self.stars_left > 1 and count < min(PACKED_PASSES, wanted.max_searches) and self.packed():
+            log.info("Daily search: too many strong defenses round the Town Hall; on to another base")
+            return False
+        return True
+
+    def _worth(self, loot: Loot, wanted: SearchConfig, count: int, boost: int) -> bool:
         # Give rich bases first pick. From opponent four, let a confirmed
         # event boost cover up to a quarter extra, before capping at room.
         if boost > 1 and count >= 4:
@@ -193,7 +206,8 @@ class DailyTargets:
 
 def daily_targets(wanted: SearchConfig, before: Loot | None, sizes: dict[str, int],
                   stars_left: int, approach: Callable[[], float | None],
-                  exposed: Callable[[], bool] | None = None) -> DailyTargets | None:
+                  exposed: Callable[[], bool] | None = None,
+                  packed: Callable[[], bool] | None = None) -> DailyTargets | None:
     """Only the automatic high-Town-Hall minimums can be traded against stars."""
     if (wanted.minimums_by_hand or wanted.match_any or wanted.min_dark
             or wanted.min_gold != SEARCH_TOP or wanted.min_elixir != SEARCH_TOP):
@@ -203,7 +217,7 @@ def daily_targets(wanted: SearchConfig, before: Loot | None, sizes: dict[str, in
         return None
     room = Loot(*(max(0, sizes[k] - getattr(before, k)) for k in ("gold", "elixir", "dark")))
     log.info("Daily search: room for %d gold, %d elixir, %d dark", room.gold, room.elixir, room.dark)
-    return DailyTargets(room, stars_left, approach, exposed)
+    return DailyTargets(room, stars_left, approach, exposed, packed=packed)
 
 
 LOWEST_SHARE = 0.5  # a long search lowers the minimums to half of them at most

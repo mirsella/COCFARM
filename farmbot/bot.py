@@ -326,6 +326,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._since_home_collect: int | None = None  # home village rounds since the collectors were emptied
         self._cart_due: int | None = None  # battles between cart visits, picked at random
         self._clock_off = False  # set if a Clock Tower boost ever cost gems
+        self._clock_boosted = False  # one was started in this run
         # Watchdog: restarting the game is tried first; if the errors carry on
         # (or ADB itself fails), the emulator is closed and opened again.
         self._reopen_device = reopen_device
@@ -1283,10 +1284,12 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             wants = wants.scaled(0)
         wants = self._games_wants(wants)
         targets = None
+        mobile = getattr(self.game, "mobile", None)
         if daily and not dark and not self._games_here("home"):
             targets = search.daily_targets(wants, before, self._storage_sizes("home"), bonus.total - bonus.earned if bonus else 0,
                                            lambda: attack.dragon_approach(self.game, cfg),
-                                           lambda: attack.exposed_loot(self.game, cfg))
+                                           lambda: attack.exposed_loot(self.game, cfg),
+                                           (lambda: attack.dragon_guards(self.game, cfg)) if mobile else None)
         if targets is None and not (cfg.attack.league_bonus and bonus is None):
             wants = self._wants_with_room(wants, before)
         seen = self.searched
@@ -1295,7 +1298,6 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             searchlog.path_for(self._village_path(self._account)) if cfg.bot.history else None, self.game.clock,
             self._now(), wants, searchlog.kind_of(cfg, for_stars, dark, games),
             self.full_storages(loot=before) if before is not None else None)
-        mobile = getattr(self.game, "mobile", None)
         if mobile:
             targets = mobile.matchmaking(kept, targets, dark, games)
         try:

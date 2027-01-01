@@ -68,6 +68,7 @@ HEADER_OFF = 4  # px: a card this near its strip was read right
 COUNT_FROM = 0.6  # the "xN" count sits in the right part of the header (a siege picture can reach the middle)
 WIDTH_PENALTY = 20.0  # score lost per card width of size mismatch
 MAX_OVERLAP = 10  # px two cards may share (touching cards share an edge)
+A_CARD = 1.0  # score of a card being there at all: two good boxes beat one, two poor ones don't
 CASTLE_FRAME = 0.9  # both solid sides; an empty slot has only a dashed outline
 
 
@@ -220,6 +221,33 @@ def _by_header(hsv: np.ndarray, rect: Rect, cfg: BarConfig) -> Rect:
     return Rect(left, rect.y, min(strip[1] + HEADER_FRAME // 2, hsv.shape[1]) - left, rect.h)
 
 
+def _best_row(candidates: list[tuple[float, Rect]]) -> list[Rect]:
+    """The boxes that make the best row together. Not the best box first: one across the gap between two
+    cards can beat either, and the row then lost both (1 Jan: 11 Lightning went out as a hero, and the siege
+    and the Grand Warden weren't known in 7 of 20 battles)."""
+    boxes = sorted(candidates, key=lambda c: c[1].x + c[1].w)
+    best: list[tuple[float, int | None]] = []  # of the rows that end in each box: their score, and the box before
+    for n, (score, rect) in enumerate(boxes):
+        before = max((m for m in range(n) if best[m][0] > 0 and boxes[m][1].x < rect.x
+                      and _apart(boxes[m][1], rect)),
+                     key=lambda m: best[m][0], default=None)
+        best.append((score + A_CARD + (best[before][0] if before is not None else 0.0), before))
+    at = max(range(len(best)), key=lambda n: best[n][0], default=None)
+    row = []
+    while at is not None:
+        row.append(boxes[at][1])
+        at = best[at][1]
+    # A poor box still is a card where nothing better is.
+    for _, rect in sorted(candidates, key=lambda c: -c[0]):
+        if all(_apart(rect, r) for r in row):
+            row.append(rect)
+    return row
+
+
+def _apart(a: Rect, b: Rect) -> bool:
+    return min(a.x + a.w, b.x + b.w) - max(a.x, b.x) <= MAX_OVERLAP
+
+
 def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
     """The army bar's cards on ``screen``, left to right, each with its kind
     (troop, spell, hero, castle...) read from its frame's colour. [] if the
@@ -234,8 +262,8 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     # Every pair of edges a card's width apart that frames a real card is a
     # candidate; where candidates overlap (one straddling a gap and part of
-    # the next card), the one closest to a card's width, then the best
-    # framed on both sides, wins.
+    # the next card), the row of cards closest to a card's width, then the
+    # best framed on both sides, wins (see _best_row).
     candidates: list[tuple[float, Rect]] = []
     for left in edges:
         for right in edges:
@@ -250,11 +278,7 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
             if max(sides) < cfg.min_frame_share or (empty and kind != "castle"):
                 continue
             candidates.append((sum(sides) / 2 - WIDTH_PENALTY * abs(rect.w - cfg.card_width) / cfg.card_width, rect))
-    picked: list[Rect] = []
-    for _, rect in sorted(candidates, key=lambda c: -c[0]):
-        if all(min(rect.x + rect.w, p.x + p.w) - max(rect.x, p.x) <= MAX_OVERLAP for p in picked):
-            picked.append(rect)
-    picked = [_by_header(hsv, rect, cfg) for rect in picked]
+    picked = [_by_header(hsv, rect, cfg) for rect in _best_row(candidates)]
     # A card-sized space between two cards holds a card whose edges didn't
     # show (a red super troop's, or a picture that covers its frame).
     picked.sort(key=lambda r: r.x)

@@ -82,8 +82,9 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False, *,
     any side still empty from the fixed ``deploy_lines``. ``war_map``: a
     clan war base, whose ground ends at the line (rock and lava beyond
     it): the line isn't judged by the ground around it there. Where each
-    side's points came from ("red line", "building ring" or "fixed line")
-    is kept in ``game.deploy_origins``. While scouting, use the same frame
+    side's points came from ("red line", "building ring" or "fixed line";
+    on a phone whose map is surely zoomed out, ``plan.MAP_EDGE``) is kept
+    in ``game.deploy_origins``. While scouting, use the same frame
     the loot was read from; the actual deployment measures again.
     """
     screen = game.screen if scouting else game.refresh()
@@ -123,10 +124,16 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False, *,
             again = game.refresh()
             take(name, rl.detect(again, cfg.redline), minimum, again)
     lines = fixed_lines(screen.shape[1], cfg)
+    last_resort = "fixed line"
+    if getattr(game, "mobile", None) and not war_map and not all(s in found for s in sides):
+        # The Town Hall's picture only fits at the usual zoom: the phone's lines are on the map's edge then.
+        if scouted(game, cfg, screen)[1]:
+            last_resort = plan.MAP_EDGE
+            center = center or base_center(lines)
     for side in sides:
         if side not in found:
             found[side] = lines[side]
-            sources[side] = "fixed line"
+            sources[side] = last_resort
     # No inputs while judging an offer. Reserve the entire button row,
     # avoiding a multi-scale button search until actual deployment.
     floor = round(0.63 * screen.shape[0]) if scouting else button_row_top(game)
@@ -137,7 +144,7 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False, *,
                 # The fixed line, above them too. It's for one screen's shape: on a wider, shorter one
                 # (a phone) all of it can run under the buttons; its points there move up, clear of them.
                 kept = [p for p in lines[s] if p[1] < floor] or [(x, min(y, floor - 1)) for x, y in lines[s]]
-                sources[s] = "fixed line"
+                sources[s] = last_resort
             found[s] = kept
     w, h = screen.shape[1], screen.shape[0]
     for s, pts in found.items():
@@ -148,6 +155,15 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False, *,
     game.deploy_origins = dict(sources)
     game.deploy_outline = outline
     return found, center
+
+
+def scouted(game: Game, cfg: Config, screen: np.ndarray) -> tuple[scout.Scout, Point | None]:
+    """The base on ``screen``, above the troop bar, and its Town Hall if it's clear."""
+    view = scout.Scout(game.vision.library, screen, Rect.from_list(cfg.bar.band).resolve(*game.size).y)
+    return view, view.town_hall()
+
+
+HALL_LOOKS = 3  # frames the Town Hall is looked for on: a hero or a skeleton can walk past it
 
 
 SETTLE = 1.0  # shortest: a wait the game needs (a card's count, a hero landing)
@@ -1334,6 +1350,10 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
             break  # (it reloaded into the village: the result wait knows it)
         cast_due(game, cfg)
         ability_again(game, cfg)
+        if getattr(game, "mobile", None):
+            from farmbot.mobile import battles
+
+            battles.look(game)
         if not leave and speed_up(game, cfg):
             game.refresh()
         now = game.clock()
@@ -1442,6 +1462,10 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
                              f"({game.scores(T.RETURN_HOME, T.END_BATTLE, T.SURRENDER_OK)}; UI scale "
                              f"{game.ui_scale or 1.0:.2f})")
     read_result(game, war=war_map)
+    if getattr(game, "mobile", None):
+        from farmbot.mobile import battles
+
+        battles.end(game)
     look_at_result(game)
     if not return_home(game):
         # Tapped, and still showing: the next round's popup check tries again.
@@ -1688,9 +1712,7 @@ def dragon_approach(game: Game, cfg: Config) -> float | None:
     if (cfg.attack.star_focus != "side" or screen is None
             or not _electro_dragons(game, armybar.find_cards(screen, cfg.bar))):
         return None
-    bar_top = Rect.from_list(cfg.bar.band).resolve(*game.size).y
-    view = scout.Scout(game.vision.library, screen, bar_top)
-    hall = view.town_hall()
+    view, hall = scouted(game, cfg, screen)
     if hall is None:
         return None
     edges, _ = deploy_edges(game, cfg, scouting=True)
@@ -1700,6 +1722,17 @@ def dragon_approach(game: Game, cfg: Config) -> float | None:
     route = scout.dragon_entry(edges, game.deploy_origins, cfg.attack.sides, hall,
                                air[:AIR_DEFENSES_MOST], view.scale)
     return route.cost if route else None
+
+
+def dragon_guards(game: Game, cfg: Config) -> bool:
+    """Too many strong defenses stand round this base's Town Hall for the
+    Electro Dragons, on the current scouting frame."""
+    from farmbot.mobile import guards
+
+    if not _electro_dragons(game, armybar.find_cards(game.screen, cfg.bar)):
+        return False
+    view, hall = scouted(game, cfg, game.screen)
+    return hall is not None and len(guards.near(game, game.screen, hall, view.scale)) >= guards.PACKED
 
 
 def heroes_on_show(game: Game, cfg: Config, out: int) -> list[Card]:
@@ -1943,6 +1976,15 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         from farmbot.tasks import darkrun
 
         drills, storage = darkrun.look(game)
+    mobile = getattr(game, "mobile", None)
+    warden = watched = None  # the Grand Warden's card; the Town Hall, for his Tome
+    if mobile:
+        from farmbot.mobile import battles, guards, tome
+
+        calm = game.screen  # the base before the Lightning
+        if not again:
+            battles.begin(game, "War" if war_map else "Daily" if cfg.bot.star_bonus_only and target else
+                          "Ranked" if for_stars else "Farming")
     sides = acfg.sides
     # Fought for stars: the whole army in from one side (or corner), the rest kept as spares,
     # facing what the bot knows of the base (the Clan Castle to lure, an air army's Air Defenses).
@@ -2010,6 +2052,8 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         # (any Lightning left goes on one that still stands, or where it went before)
         read.air_defenses = [a for a in read.air_defenses if a not in struck.gone]
         game.refresh()
+        if mobile:
+            battles.note(game, air=len(zap_targets), air_left=len(zap_targets) - len(struck.gone))
     if dark:
         # Before anything else goes in: the first Lightnings show what a drill gives, with nothing else
         # taking dark elixir meanwhile. Whether the whole bar is on show is seen before them: the card
@@ -2049,9 +2093,11 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     route = None
     hall = None
     if dragons and acfg.star_focus == "side":
-        bar_top = Rect.from_list(cfg.bar.band).resolve(*game.size).y
-        view = scout.Scout(game.vision.library, game.screen, bar_top)
-        hall = view.town_hall()
+        view, hall = scouted(game, cfg, game.screen)
+        for _ in range(HALL_LOOKS - 1):
+            if hall:
+                break
+            view, hall = scouted(game, cfg, game.refresh())
         if hall:
             route = scout.dragon_entry(edges, game.deploy_origins, acfg.sides, hall, read.air_defenses, view.scale)
         if route:
@@ -2062,6 +2108,12 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             game.star_plan.update(push=sides, town_hall=hall, entry=route.middle, flanks=ends)
             log.info("Electro Dragons: %s entry at %s toward Town Hall %s, flanks %s",
                      route.side, route.middle, hall, ends)
+            if mobile:
+                watched = tome.watch(calm, hall, view.scale)
+                if watched:
+                    watched.settle(game.screen, zap_targets)
+                battles.plan(game, route.side, hall, route.middle, ends, read.air_defenses,
+                             guards.near(game, calm, hall, view.scale))
         else:
             log.info("Electro Dragons: %s; keeping the original %s entry",
                      "no room for both flanks" if hall else "Town Hall unclear", sides[0])
@@ -2242,7 +2294,6 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         sent = [c for c in cards if (nothing_to_send(game, game.screen, c) if page else
                                      c.kind in ("single", "siege") and _out_already(game.screen, c))]
         troops = [c for c in cards if c.kind == "troop" and c not in sent]
-        mobile = getattr(game, "mobile", None)
         regular = _army_troops(game, troops) if page == 0 and (mobile or dragons and ends) else []
         if mobile and page == 0 and (read.electro_dragons or _electro_dragons(game, troops)):
             # Unknown or paged reinforcements cannot be pooled with an ordinary army.
@@ -2348,6 +2399,10 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
                 zap_out_of_view(game, cfg, bolts, air, front, troops[0], hall)
             counts.update(bolts)
             spells = [c for c in spells if c not in bolts or bolts[c]]
+            if mobile and air:
+                battles.note(game, air=len(air), air_left=sum(lightning_hits.get(a) != 0 for a in air))
+            if watched:
+                watched.settle(game.refresh(), air)
 
         zaps = [] if league or not may_zap or zap_targets else [
             c for c in spells if roles.spell_role(c, found) == roles.ZAP]
@@ -2539,6 +2594,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             spells = []
         rest = [c for c in singles if c not in here]
         own = warden_points(game, rest, edge_points)
+        warden = next(iter(own), warden)
         if acfg.hero_side == "troops":
             own = troop_side_points(rest, edge_points, own)
         here += place_singles(game, rest, edge_points, cfg, fixed_points, own, quick=league)
@@ -2606,6 +2662,8 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         try:
             if acfg.ability_health > 0:
                 fire_abilities_when_hurt(game, placed, cfg, since)
+            elif watched and warden in placed:
+                battles.abilities(game, since, tome.fire(game, cfg, placed, warden, watched, since), watched)
             else:
                 fire_abilities_on_time(game, placed, cfg, since)
         finally:

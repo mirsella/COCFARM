@@ -22,7 +22,7 @@ log = logging.getLogger("farmbot.tasks.village")  # (its lines keep the name the
 POPUP_BUTTONS = (T.TRY_AGAIN, T.RELOAD, T.RETURN_HOME, T.BB_RETURN_HOME, T.BB_OKAY, T.CONTINUE, T.STAR_BONUS_CLAIM,
                  T.DAILY_REWARD_CLAIM, T.OKAY, T.CLOSE, T.SWITCH_CLOSE)  # (the last: the Switch ID list left open)
 SKIP_AREA = (0.75, 0.70)  # the chest room's Skip is right of and below these shares of the screen
-TAP_AREA = (0.3, 0.1, 0.4, 0.4)  # where "Tap!" over a chest may be: left, top, width, height (shares)
+TAP_AREA = (0.3, 0.05, 0.4, 0.45)  # where "Tap!" over a chest may be: left, top, width, height (shares)
 
 
 def chest_room(game: Game, refresh: bool = False) -> tuple[Match, bool] | None:

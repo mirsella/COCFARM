@@ -51,14 +51,18 @@ class BuilderBaseMixin:
     def _clock_tower(self) -> None:
         bcfg = self.config.builder
         if bcfg.clock_tower and not self._clock_off:
+            mobile = getattr(self.game, "mobile", None)
             if not builder.clock_ready(self.game):
                 if hud.on_phone(self.game):
                     log.info("Clock Tower: no free boost showing (likeness %.2f)",
                              self.game.likeness(T.BB_CLOCK_READY))
+                if mobile:
+                    mobile.clock_missing()
                 return  # (most rounds: no need to read the gems first)
             gems = self.read_resources()
             if builder.boost_clock_tower(self.game):
-                if mobile := getattr(self.game, "mobile", None):
+                self._clock_boosted = True
+                if mobile:
                     mobile.clock_boosted()
                 after = self.read_resources()
                 if gems is not None and after is not None and after.dark < gems.dark:

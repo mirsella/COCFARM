@@ -15,7 +15,7 @@ from farmbot.villageparts.collecting import in_hud
 from farmbot.villageparts.collecting import HUD_AREAS
 from farmbot.villageparts.popups import wait_for_reload
 from farmbot.game import looked_late
-from farmbot import bubbles, imagefile, redact
+from farmbot import bubbles, hud, imagefile, redact
 from farmbot.config import WallsConfig
 from farmbot.game import Game, Stopped, T, view_scale, view_shift
 from farmbot.geometry import Rect
@@ -79,6 +79,8 @@ log = logging.getLogger(__name__)
 CHEST_BELOW_WINDOW = 3.0
 CHEST_MAX_TAPS = 6
 CHEST_MAX_REWARDS = 8
+CHEST_BURST = 3  # quick taps first: nothing opens with fewer (a card pack takes 3, a chest 4)
+CHEST_BURST_GAP = 0.1  # s between them
 CHEST_TAP_GAP = 0.45  # s between taps on a chest (it shakes for about this long)
 CHEST_AFTER = 3.0  # s after a Continue for the next reward, chest or the village
 
@@ -126,8 +128,13 @@ def open_event_chests(game: Game, limit: int = 3) -> int:
             x, y = room.x, round(room.y + CHEST_BELOW_WINDOW * room.h)
         else:
             x, y = round(game.size[0] * CHEST_MIDDLE[0]), round(game.size[1] * CHEST_MIDDLE[1])
-        for _ in range(CHEST_MAX_TAPS):
+        # (A computer's taps come so fast that the chest would still be shaking.)
+        burst = CHEST_BURST if hud.on_phone(game) else 1
+        for tap in range(1, CHEST_MAX_TAPS + 1):
             game.tap(x, y, jitter=5)
+            if tap < burst:
+                game.wait(CHEST_BURST_GAP, exact=True)
+                continue
             game.wait(CHEST_TAP_GAP, exact=True)  # (a look between taps: one more once it's open skips its reward)
             game.refresh()
             if game.find(T.CONTINUE):

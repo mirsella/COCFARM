@@ -7,6 +7,8 @@ words whatever they look like, so when a screen stays unknown its text is
 read (Windows' own OCR) and a button whose words mean "go on" or "close" is
 tapped. Only words that never spend, buy or quit are on the list: "Okay" is
 left out (it confirms quitting the game, and buying).
+
+"Tap!" is the one that's no button: an event's chest or card pack waits under it.
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ log = logging.getLogger(__name__)
 # Lower case, letters and spaces only. Tried in this order when several show.
 SAFE_WORDS = ("skip", "tap to continue", "continue", "claim reward", "claim", "collect", "return home", "close",
               "got it", "not now", "later", "cancel")
+TAP = "tap"  # over whatever a new event gives, in the middle of the screen: tapped in a quick burst
+TAP_TIMES, TAP_GAP = 5, 0.1  # (chests and card packs open after 3 or 4)
 CLOSE_ENOUGH = 0.8  # how alike a read and a word must be: the OCR reads "Battle" as "Baffle"
 OCR_ZOOM = 1.5  # the screen made bigger first: small words read better
 WORDS_MAX = 3  # a button says this many words at most (a sentence is never one)
@@ -95,7 +99,15 @@ def tap_safe_word(game: Game) -> str | None:
         return "update"
     hit = find(lines)
     if hit is None:
-        return None
+        if not any(_plain(text) == TAP for _, text in lines):
+            return None
+        log.info("Unknown screen: it says \"Tap!\" (no picture for this screen yet): tapping its middle")
+        width, height = game.size
+        for _ in range(TAP_TIMES):
+            game.tap(width // 2, height // 2, jitter=5)
+            game.wait(TAP_GAP, exact=True)
+        game.screen = None
+        return TAP
     word, r = hit
     log.info("Unknown screen: tapped the words \"%s\" on it (no picture for this screen yet)", word)
     game.tap(r.x + r.w // 2, r.y + r.h // 2)

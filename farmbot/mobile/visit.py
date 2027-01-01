@@ -79,7 +79,8 @@ def remember(session) -> None:
         payments=[[*item, paid, seconds] for item, paid, seconds in pending],
         bonus=session.bonus,
         boosts=[boost for boost in session.boosts if boost[1] > village.timestamp],
-        base=dict(look=session.base_look, loot=[loot.gold, loot.elixir] if (loot := session.base_balance) else None,
+        base=dict(look=session.base_look, clock=session.clock_missed, since=session.clock_ready(),
+                  loot=[loot.gold, loot.elixir] if (loot := session.base_balance) else None,
                   free={slot: [count, session.observed_at.get(slot, 0)] for slot, count in session.available.items()
                         if slot.startswith(progress.BASE) and count is not None}),
     )
@@ -98,6 +99,8 @@ class Times(NamedTuple):
 
     bonus: dict[str, int] = {}  # when each village's Star Bonus starts
     boosts: list[tuple[int, int]] = []  # the Clock Tower's since the village export
+    clock_missed: int = 0  # when that was last looked for in vain
+    clock_since: int = 0  # when the last run had it ready
     base_look: int = 0  # when upgrades were last tried in the Builder Base
     base_balance: Loot | None = None  # the loot there then
     base_free: dict[str, tuple[int, int]] = {}  # how many were free there, and when that was seen
@@ -113,6 +116,8 @@ def times(session) -> Times:
         return Times(
             {where: int(at) for where, at in kept["bonus"].items()},
             [(int(begins), int(until)) for begins, until in kept.get("boosts", [])],
+            int(base.get("clock", 0)),
+            int(base.get("since", 0)),
             int(base.get("look", 0)),
             Loot(*map(int, base["loot"]), 0) if base.get("loot") else None,
             {slot: (int(count), int(at)) for slot, (count, at) in base.get("free", {}).items()},

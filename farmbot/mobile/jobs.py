@@ -17,7 +17,7 @@ BUILDER_BUILDINGS = (
     "Gold Storage", "Elixir Storage", "Gold Mine", "Elixir Collector", "Gem Mine",
     "X-Bow", "Roaster", "Giant Cannon", "Mega Tesla", "Lava Launcher", "Guard Post", "Archer Tower", "Air Bombs",
     "Crusher", "Hidden Tesla", "Multi Mortar", "Double Cannon", "Firecrackers", "Cannon", "O.T.T.O's Outpost",
-    "Mega Mine", "Mine", "Push Trap", "Spring Trap",
+    "Mega Mine", "Push Trap", "Spring Trap", "Mine",
 )
 # The balance may take a moment to show what was paid.
 DEBIT_LOOKS = 4

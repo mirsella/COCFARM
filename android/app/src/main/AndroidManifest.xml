@@ -25,6 +25,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".BattleActivity" android:exported="false" />
         <!-- What a notification's buttons open. Not exported: no other app may start the bot. -->
         <activity android:name=".LaunchActivity" android:exported="false" android:theme="@android:style/Theme.NoDisplay"
             android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true" />

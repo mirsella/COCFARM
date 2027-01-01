@@ -18,14 +18,15 @@ import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.json.JSONObject;
 
 /**
- * Says when an upgrade has ended and its builder, laboratory or Pet House is free, and when both villages
- * have a Star Bonus to earn, by the times the last run read. Nothing runs meanwhile: Android wakes the app
- * for the next one.
+ * Says when an upgrade has ended and its builder, laboratory or Pet House is free, when the Clock Tower's free
+ * boost is there, and when both villages have a Star Bonus to earn, by the times the last run read. Nothing
+ * runs meanwhile: Android wakes the app for the next one.
  */
 public final class UpgradeAlarm extends BroadcastReceiver {
     /** Told apart by their channel, as their tag. */
@@ -41,12 +42,12 @@ public final class UpgradeAlarm extends BroadcastReceiver {
         check(context);
     }
 
-    /** Tells what has ended since the last run, once, and sets the alarm for what ends next. */
+    /** Tells what has come up since the last run, once, and sets the alarm for what comes next. */
     static synchronized void check(Context context) {
         Notices.setUp(context);
         long now = System.currentTimeMillis();
         long since = 0;
-        long bonus = 0;
+        Map<String, Long> ready = Map.of();
         List<JSONObject> jobs = new ArrayList<>();
         List<JSONObject> plan = new ArrayList<>();
         File[] files = Runs.newestFirst(context);
@@ -57,15 +58,19 @@ public final class UpgradeAlarm extends BroadcastReceiver {
             since = run.optLong("end");
             jobs = jobs(progress);
             plan = Dashboard.items(progress, "plan");
-            bonus = bonus(progress);
+            ready = Map.of(Notices.CLOCK, progress.optLong("clock") * 1000, Notices.BONUS, bonus(progress));
             break;
         }
         SharedPreferences prefs = context.getSharedPreferences("remote", Context.MODE_PRIVATE);
         long told = prefs.getLong(TOLD, 0);
         List<JSONObject> done = new ArrayList<>();
         Set<String> news = new LinkedHashSet<>();
-        long next = bonus + AFTER > now ? bonus : Long.MAX_VALUE;
-        if (bonus > 0 && bonus + AFTER <= now && bonus + AFTER > told) news.add(Notices.BONUS);
+        long next = Long.MAX_VALUE;
+        for (Map.Entry<String, Long> thing : ready.entrySet()) {
+            long tell = thing.getValue() + AFTER;
+            if (tell > now) next = Math.min(next, thing.getValue());
+            else if (thing.getValue() > 0 && tell > told) news.add(thing.getKey());
+        }
         for (JSONObject job : jobs) { // the soonest first
             long tell = ends(job) + AFTER;
             if (tell > now) {
@@ -86,6 +91,11 @@ public final class UpgradeAlarm extends BroadcastReceiver {
             if (channel.equals(Notices.BONUS)) {
                 tell(context, channel, "Star Bonuses available", "In your Home village and Builder Base",
                         action(context, "Full farm", "start"));
+                continue;
+            }
+            if (channel.equals(Notices.CLOCK)) {
+                tell(context, channel, "Clock Tower boost ready", "Free, for your Builder Base upgrades",
+                        action(context, "Boost now", "queue"), action(context, "Full farm", "start"));
                 continue;
             }
             List<JSONObject> free = new ArrayList<>(done);

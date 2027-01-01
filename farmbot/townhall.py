@@ -97,6 +97,10 @@ NAMES = {"research": "Research", "clan": "The clan", "heroes": "Heroes", "pets":
          "builder_heroes": "Builder base heroes", "equipment": "Hero equipment"}
 
 
+CLOCK_TOWER = 1000039
+CLOCK_AGAIN = 22 * 3600  # s from the end of the Clock Tower's free boost to the next one
+
+
 @dataclass
 class Village:
     """The export, as far as the bot needs it."""
@@ -119,6 +123,9 @@ class Village:
     # The same for the builder base, by who works on it ("builders", "lab"): when each one under way
     # ends (a Clock Tower boost isn't counted: it ends sooner).
     builder_finishing: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    # When the Clock Tower's free boost is there to start, no later than the export if it was there
+    # already (seconds since 1970; 0: no Clock Tower, or not in the export).
+    clock_at: int = 0
     # The helpers unlocked: the game's id -> (level, seconds until it's ready again).
     helpers: dict[int, tuple[int, int]] = field(default_factory=dict)
     # What each helper is put on ("helper_recurrent": the game puts it back on that each time it's
@@ -198,6 +205,7 @@ def parse(text: str | None) -> Village | None:
                    timestamp=stamp if isinstance(stamp, int) else 0,
                    town_hall_until=stamp + left if isinstance(stamp, int) and left > 0 else 0,
                    builder_base=bool(count("units2") or count("heroes2")),
+                   clock_at=_clock_at(data, when) if bb_levels.get(CLOCK_TOWER) else 0,
                    bob_level=bob_level, bb_levels=bb_levels, bb_rising=bb_rising,
                    gear_ups=sum(int(b.get("cnt", 1) or 1) for b in data["buildings"]
                                 if isinstance(b, dict) and b.get("gear_up")),
@@ -205,6 +213,16 @@ def parse(text: str | None) -> Village | None:
                    bb_defense_max=max((lvl for i, lvl in bb_levels.items() if i in BB_DEFENSES), default=0),
                    bb_hero_total=sum(int(h.get("lvl", 0) or 0) for h in data.get("heroes2") or ()
                                      if isinstance(h, dict)) if isinstance(data.get("heroes2"), list) else 0)
+
+
+def _clock_at(data: dict, when: int) -> int:
+    """When the Clock Tower's free boost is there to start, by the export of ``when``; 0 if it doesn't say."""
+    boosts = data.get("boosts")
+    if not isinstance(boosts, dict) or not when:
+        return 0
+    wait, going = (left if isinstance(left := boosts.get("clocktower_" + key), int) else 0
+                   for key in ("cooldown", "boost"))
+    return when + (wait or (going + CLOCK_AGAIN if going else 0))
 
 
 def _builder_base(data: dict, when: int) -> tuple[dict[int, int], dict[int, tuple[tuple[int, int], ...]]]:

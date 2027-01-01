@@ -2505,6 +2505,23 @@ def test_the_builder_round_looks_at_the_first_base_before_collecting_moves_off_i
     assert order == wanted
 
 
+@pytest.mark.parametrize("shows, started, told", [(True, True, "clock_boosted"), (True, False, None),
+                                                  (False, False, "clock_missing")])
+def test_what_became_of_the_clock_towers_boost_is_kept_for_the_app(make_game, monkeypatch, shows, started, told):
+    from types import SimpleNamespace
+    from farmbot.tasks import builder as builder_tasks
+    game, _ = make_game(lambda d: blank_screen())
+    bot = Bot(game, Config())
+    calls = []
+    game.mobile = SimpleNamespace(clock_boosted=lambda: calls.append("clock_boosted"),
+                                  clock_missing=lambda: calls.append("clock_missing"))
+    monkeypatch.setattr(bot, "read_resources", lambda: None)
+    monkeypatch.setattr(builder_tasks, "clock_ready", lambda g: shows)
+    monkeypatch.setattr(builder_tasks, "boost_clock_tower", lambda g: started)
+    bot._clock_tower()
+    assert calls == [told] * bool(told) and bot._clock_boosted is started
+
+
 def test_the_log_says_why_upgrades_wait_and_that_walls_keep_the_storage_from_filling(make_game, caplog):
     import logging
     from farmbot.tasks.search import Loot
@@ -3692,6 +3709,8 @@ def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mo
     game.mobile.started.append(("builders", "Pet House", "elixir", 9_000_000))
     bot._builders_left = 0
     assert bot._queued() == "Started Pet House"
+    bot._clock_boosted = True
+    assert bot._queued() == "Started Pet House; Clock Tower boosted"
 
 
 @pytest.mark.parametrize("due, boat, goes", [(True, False, True), (False, False, False), (True, True, False)])
@@ -3703,7 +3722,7 @@ def test_the_last_stop_is_the_builder_base_when_somebody_is_free_there(make_game
 
     game, _ = make_game(lambda d: blank_screen())
     bot = Bot(game, Config())
-    bot.queue_only, bot._no_boat = True, boat
+    bot.queue_only, bot._no_boat, bot.config.builder.upgrade = True, boat, True
     ran = []
     game.mobile = SimpleNamespace(started=[], unverified=False, base_due=lambda: due)
     monkeypatch.setattr(screens, "settle", lambda g: screens.Screen.HOME)

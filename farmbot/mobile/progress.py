@@ -9,11 +9,11 @@ from heapq import heappop, heappush
 from farmbot import thplans, tracker
 from farmbot.mobile.jobs import BUILDER_BUILDINGS
 from farmbot.mobile.times import TIMES
+from farmbot.townhall import CLOCK_TOWER  # noqa: F401 - with what's said of its boost here
 from farmbot.upgradeparts.builders import builder_limit
 
 SLOTS = {"buildings": "builders", "army": "lab", "pets": "pets"}
 BASE = "bb_"  # before the Builder Base's own slots: bb_builders, bb_lab
-CLOCK_TOWER = 1000039
 CLOCK_SPEED = 10  # seconds of a Builder Base upgrade done in one of the Clock Tower's boost
 PRIORITIES = {"building": "builders", "research": "lab", "pets": "pets"}
 

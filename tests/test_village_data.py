@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+import pytest
+
 from farmbot import townhall
 from farmbot.accounts import Profiles
 from farmbot.bot import Bot
@@ -57,6 +59,15 @@ def test_the_builder_base_builders_are_the_master_builder_and_otto():
     boto["buildings2"] = [*boto["buildings2"], {"data": townhall.BOTO_SHACK, "lvl": 1, "cnt": 1}]
     assert townhall.parse(json.dumps(boto)).builder_base_builders == 3
     assert townhall.parse(_export(th=2)).builder_base_builders == 0  # no builder base yet
+
+
+@pytest.mark.parametrize("boosts, wait", [
+    ({"clocktower_cooldown": 69_426}, 69_426), ({}, 0), ({"clocktower_boost": 600}, 600 + townhall.CLOCK_AGAIN), (None, None)])
+def test_when_the_clock_towers_free_boost_is_there(boosts, wait):
+    data = json.loads(_export(th=12, huts=5, bob=True)) | {"timestamp": 1_798_812_992, "boosts": boosts}
+    assert townhall.parse(json.dumps(data)).clock_at == 0  # no Clock Tower yet
+    data["buildings2"].append({"data": townhall.CLOCK_TOWER, "lvl": 10, "cnt": 1})
+    assert townhall.parse(json.dumps(data)).clock_at == (0 if wait is None else 1_798_812_992 + wait)
 
 
 def test_bob_is_a_builder_only_once_unlocked():

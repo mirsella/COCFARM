@@ -1,9 +1,11 @@
 package org.cocfarm.marble;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.util.Log;
 import android.view.Gravity;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -112,9 +114,14 @@ final class Runs {
         if (excluded > 0) line(parent, "Not counted", excluded + (excluded == 1 ? " unclear change" : " unclear changes"));
 
         List<JSONObject> villages = Dashboard.items(run, "villages");
-        if (!villages.isEmpty()) part(parent, "Battles");
+        List<JSONObject> records = Dashboard.items(progress, "battles");
+        if (!villages.isEmpty() || !records.isEmpty()) part(parent, "Battles");
+        for (JSONObject battle : records) // (the one being fought has no result yet)
+            if (!battle.isNull("stars") || !run.optString("ended").isEmpty()) battle(parent, battle);
         for (JSONObject village : villages) {
             List<JSONObject> results = Dashboard.items(village, "results");
+            if (village.optString("name").equals("Home village") && !records.isEmpty() && records.size() >= results.size())
+                continue; // the same battles
             for (JSONObject battle : results) line(parent, village.optString("name"), score(battle));
             if (results.isEmpty()) line(parent, village.optString("name"), String.valueOf(village.optInt("battles")));
         }
@@ -143,7 +150,20 @@ final class Runs {
         }
     }
 
-    private static String score(JSONObject battle) {
+    /** A Home village battle, which opens its pictures while they're kept. */
+    private static void battle(LinearLayout parent, JSONObject battle) {
+        LinearLayout row = line(parent, battle.optString("mode") + " attack", score(battle));
+        long start = battle.optLong("start");
+        if (!(parent.getContext() instanceof Activity from) || !BattleActivity.kept(from, start)) return;
+        ImageView arrow = Ui.image(from, R.drawable.ic_open, Ui.MUTED);
+        arrow.setRotation(-90);
+        Ui.cell(row, arrow, 22, 22, 6);
+        row.setMinimumHeight(Ui.dp(from, 44));
+        row.setBackground(Ui.pressable(from, Ui.PANEL));
+        row.setOnClickListener(v -> BattleActivity.open(from, start));
+    }
+
+    static String score(JSONObject battle) {
         String stars = battle.isNull("stars") ? "" : battle.optInt("stars") + (battle.optInt("stars") == 1 ? " star" : " stars");
         String damage = battle.isNull("damage") ? "" : battle.optInt("damage") + "%";
         if (stars.isEmpty() && damage.isEmpty()) return "result not read";
@@ -154,7 +174,7 @@ final class Runs {
         Ui.line(parent, Ui.title(parent.getContext(), title, 14), 16);
     }
 
-    private static void line(LinearLayout parent, String name, String value) {
+    private static LinearLayout line(LinearLayout parent, String name, String value) {
         Context context = parent.getContext();
         LinearLayout row = Ui.row(context);
         row.addView(Ui.text(context, name, 14, Ui.SOFT), new LinearLayout.LayoutParams(0, -2, 1));
@@ -162,6 +182,7 @@ final class Runs {
         figure.setPadding(Ui.dp(context, 12), 0, 0, 0);
         row.addView(figure);
         Ui.line(parent, row, 6);
+        return row;
     }
 
     /** One of a row's figures. Nothing gained leaves its place empty, so that rows line up. */

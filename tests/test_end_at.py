@@ -1,6 +1,8 @@
 """Ending a battle once the Overall Damage or the stars reach what's set
 (attack.end_at_damage / end_at_stars, builder.end_at_damage / end_at_stars)."""
 
+import cv2
+import numpy as np
 import pytest
 
 from conftest import fixture
@@ -594,3 +596,20 @@ def test_end_when_full_turned_off_in_the_window_is_kept():
     apply_form(cfg, {**form_values(cfg), "attack.end_when_full": False, "builder.clock_tower": False})
     assert cfg.attack.end_when_full is False and cfg.builder.clock_tower is False
     assert form_values(cfg)["attack.end_when_full"] is False
+
+
+@pytest.mark.parametrize("number", ["61", "9", "78"])
+def test_the_damage_is_read_whole_on_a_phone(number):
+    # 1 Jan, live: a phone's digits sit higher than a PC's. Their tops were cut off, and 61% read as 1.
+    from conftest import REPO_TEMPLATES
+
+    screen = np.zeros((773, 1718, 3), np.uint8)
+    for n in range(13):  # the label's letters
+        cv2.rectangle(screen, (1462 + 12 * n, 542), (1469 + 12 * n, 555), (255, 255, 255), -1)
+    x = 1642 - 21 * (len(number) + 1)
+    for glyph in [*number, "0"]:  # (the last is the % sign, whatever it looks like)
+        drawn = cv2.imread(str(next((REPO_TEMPLATES / "fonts/capital").glob(f"{glyph}_*.png"))), cv2.IMREAD_GRAYSCALE)
+        drawn = cv2.resize(drawn, (18, 27), interpolation=cv2.INTER_CUBIC)
+        screen[566:593, x:x + 18] = np.where(drawn > 127, 255, 0)[..., None]
+        x += 21
+    assert result.overall_damage(screen, _font(), 920 / 773, 60) == int(number)

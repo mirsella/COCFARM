@@ -2,6 +2,7 @@ package org.cocfarm.marble;
 
 import android.app.Activity;
 import android.content.res.ColorStateList;
+import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -15,10 +16,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
-/** What the last runs say of the account played last: its upgrades and its loot. */
+/** What the last runs say of the account played last: what's next and its loot. */
 final class Dashboard {
     private static final int RECENT = 30;
-    private static final long OLD = 24 * 3_600_000L;
+    private static final long HOUR = 3_600_000L;
+    private static final long OLD = 24 * HOUR;
     private final Activity context;
     private final List<JSONObject> recent = new ArrayList<>();
     private JSONObject latest;
@@ -144,10 +146,6 @@ final class Dashboard {
             this.next = next;
             ends = UpgradeAlarm.ends(job);
         }
-
-        boolean free() {
-            return ends <= System.currentTimeMillis();
-        }
     }
 
     private List<Worker> workers() {
@@ -168,7 +166,6 @@ final class Dashboard {
             later.remove(taker);
             if (next.has("finish")) later.add(new Worker(after(next), null));
         }
-        workers.sort(Comparator.comparingLong(worker -> worker.ends));
         return workers;
     }
 
@@ -181,69 +178,98 @@ final class Dashboard {
         }
     }
 
+    /** Something to come back for: {@code name} until then, {@code then} once it's there. */
+    private record Due(String name, String then, String ready, String where, int icon, long at, long full,
+                       JSONObject next) {
+        boolean now() {
+            return at <= System.currentTimeMillis();
+        }
+
+        /** Whether it's there but for the loot. */
+        boolean poor() {
+            return now() && next != null && next.optLong("missing") > 0;
+        }
+
+        /** The share of the wait that's over, 0 where the last run couldn't tell how long it is in all. */
+        float come() {
+            return full <= 0 ? 0 : Math.max(0, 1 - (float) (at - System.currentTimeMillis()) / full);
+        }
+    }
+
+    /** Everything to come back for in both villages, what's there already first. */
+    private List<Due> backlog() {
+        List<Due> all = new ArrayList<>();
+        for (Worker worker : workers()) {
+            String slot = worker.job.optString("slot");
+            all.add(new Due(worker.job.optString("name").replace(" research →", " →") // its icon says so
+                    .replace("→ ", "→\u00a0"), // a level never stands on a line of its own
+                    UpgradeAlarm.capital(UpgradeAlarm.worker(worker.job)), "Free",
+                    UpgradeAlarm.home(worker.job) ? null : "Builder Base",
+                    slot.equals("lab") ? R.drawable.ic_lab : slot.equals("pets") ? R.drawable.ic_pet : R.drawable.ic_builder,
+                    worker.ends, worker.job.optLong("full") * 1000, worker.next));
+        }
+        wait(all, "Clock Tower boost", R.drawable.ic_clock, latest.optLong("clock"), 22);
+        JSONObject bonus = latest.optJSONObject("bonus");
+        if (bonus != null) {
+            wait(all, "Home Star Bonus", R.drawable.ic_star, bonus.optLong("home"), 24);
+            wait(all, "Builder Base Star Bonus", R.drawable.ic_star, bonus.optLong("builder"), 22);
+        }
+        all.sort(Comparator.comparing(Due::now).reversed().thenComparing(Due::poor).thenComparingLong(Due::at));
+        return all;
+    }
+
+    /** What the game gives again every so many {@code hours}, next at {@code at} (0: not known). */
+    private static void wait(List<Due> all, String name, int icon, long at, int hours) {
+        if (at > 0) all.add(new Due(name, name, "Ready", null, icon, at * 1000, hours * HOUR, null));
+    }
+
     void upgrades(LinearLayout parent) {
         parent.removeAllViews();
-        List<Worker> home = new ArrayList<>();
-        List<Worker> away = new ArrayList<>();
-        if (latest != null) for (Worker worker : workers()) (UpgradeAlarm.home(worker.job) ? home : away).add(worker);
-        if (home.isEmpty() && away.isEmpty()) {
-            note(parent, "Your builders show here after the first run.", 16);
+        List<Due> all = latest == null ? List.of() : backlog();
+        if (all.isEmpty()) {
+            note(parent, "What to do next shows here after the first run.", 16);
             return;
         }
-        if (!home.isEmpty()) rows(parent, home);
-        if (!away.isEmpty()) {
-            Ui.line(parent, Ui.heading(context, "Builder Base", 20), home.isEmpty() ? 12 : 28);
-            rows(parent, away);
+        String day = null;
+        for (Due due : all) {
+            String its = due.now() ? "Now" : DateUtils.isToday(due.at) ? "Today"
+                    : DateUtils.isToday(due.at - DateUtils.DAY_IN_MILLIS) ? "Tomorrow" : "Later";
+            if (!its.equals(day)) Ui.line(parent, Ui.heading(context, its, 20), day == null ? 12 : 24);
+            row(parent, due, its.equals(day) ? 6 : 10);
+            day = its;
         }
         long read = latest.optLong("observed") * 1000;
         if (read > 0 && System.currentTimeMillis() - read > OLD)
             note(parent, "Read " + UpgradeAlarm.when(context, read), 20);
     }
 
-    /** A row each, filled by how far its upgrade has come. */
-    private void rows(LinearLayout parent, List<Worker> workers) {
-        long now = System.currentTimeMillis();
-        int margin = 12;
-        for (Worker worker : workers) {
-            boolean free = worker.free(); // lit: there's something to start
-            int strong = free ? Ui.BACK : Ui.TEXT;
-            String job = worker.job.optString("name").replace(" research →", " →") // its icon says so
-                    .replace("→ ", "→\u00a0"); // a level never stands on a line of its own
-            LinearLayout words = Ui.stack(context);
-            LinearLayout top = Ui.row(context);
-            top.setBaselineAligned(true);
-            top.setGravity(Gravity.NO_GRAVITY);
-            TextView name = Ui.title(context, free ? UpgradeAlarm.capital(UpgradeAlarm.worker(worker.job)) : job, 16);
-            name.setTextColor(strong);
-            top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView time = Ui.title(context, free ? "Free" : span(worker.ends - now), 16);
-            time.setTextColor(strong);
-            time.setPadding(Ui.dp(context, 12), 0, 0, 0);
-            top.addView(time);
-            Ui.line(words, top, 0);
-            if (worker.next != null) Ui.line(words, Ui.text(context, "Next: " + UpgradeAlarm.cost(worker.next), 14,
-                    free ? Ui.BACK : worker.next.optLong("missing") > 0 ? Ui.WARN : Ui.SOFT), 2);
-            LinearLayout row = Ui.row(context);
-            row.setMinimumHeight(Ui.dp(context, 52));
-            row.setPadding(Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10));
-            row.setBackground(Ui.band(context, free ? Ui.GOLD : Ui.PANEL, Ui.PICKED, free ? 0 : come(worker, now)));
-            int icon = switch (worker.job.optString("slot")) {
-                case "lab" -> R.drawable.ic_lab;
-                case "pets" -> R.drawable.ic_pet;
-                default -> R.drawable.ic_builder;
-            };
-            Ui.cell(row, Ui.image(context, icon, strong), 20, 20, 0);
-            Ui.cell(row, words, 0, 0, 14);
-            words.getLayoutParams().height = -2;
-            Ui.line(parent, row, margin);
-            margin = 6;
-        }
-    }
-
-    /** The share of its upgrade that's done, 0 where the last run couldn't tell how long that takes in all. */
-    private static float come(Worker worker, long now) {
-        long full = worker.job.optLong("full") * 1000;
-        return full <= 0 ? 0 : Math.max(0, 1 - (float) (worker.ends - now) / full);
+    /** Filled by how much of the wait is over, and lit once there's something to do. */
+    private void row(LinearLayout parent, Due due, int margin) {
+        boolean now = due.now();
+        int strong = now ? Ui.BACK : Ui.TEXT;
+        LinearLayout words = Ui.stack(context);
+        LinearLayout top = Ui.row(context);
+        top.setBaselineAligned(true);
+        top.setGravity(Gravity.NO_GRAVITY);
+        TextView name = Ui.title(context, now ? due.then : due.name, 16);
+        name.setTextColor(strong);
+        top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView time = Ui.title(context, now ? due.ready : span(due.at - System.currentTimeMillis()), 16);
+        time.setTextColor(strong);
+        time.setPadding(Ui.dp(context, 12), 0, 0, 0);
+        top.addView(time);
+        Ui.line(words, top, 0);
+        if (due.where != null && !now) Ui.line(words, Ui.text(context, due.where, 14, Ui.MUTED), 2); // (a free one's name says it)
+        if (due.next != null) Ui.line(words, Ui.text(context, "Next: " + UpgradeAlarm.cost(due.next), 14,
+                now ? Ui.BACK : due.next.optLong("missing") > 0 ? Ui.WARN : Ui.SOFT), 2);
+        LinearLayout row = Ui.row(context);
+        row.setMinimumHeight(Ui.dp(context, 52));
+        row.setPadding(Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10));
+        row.setBackground(Ui.band(context, now ? Ui.GOLD : Ui.PANEL, Ui.PICKED, now ? 0 : due.come()));
+        Ui.cell(row, Ui.image(context, due.icon, strong), 20, 20, 0);
+        Ui.cell(row, words, 0, 0, 14);
+        words.getLayoutParams().height = -2;
+        Ui.line(parent, row, margin);
     }
 
     private static String span(long time) {

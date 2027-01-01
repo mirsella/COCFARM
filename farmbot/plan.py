@@ -34,7 +34,8 @@ log = logging.getLogger(__name__)
 
 RING = ("nw", "ne", "se", "sw")  # the sides in order round the base: each meets the next at a corner
 OPPOSITE = (("nw", "se"), ("ne", "sw"))  # the two pairs of sides that face each other across the base
-TRUSTED = ("red line", "building ring")  # where a side's points may come from to be pushed in from
+MAP_EDGE = "map edge"  # a phone's fixed line, on a map seen to be zoomed out: it's just off any base
+TRUSTED = ("red line", "building ring", MAP_EDGE)  # where a side's points may come from to be pushed in from
 NEAR_TIE = 0.85  # a side with at least this share of the best side's points is as good a pick
 
 
