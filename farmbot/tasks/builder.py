@@ -171,7 +171,32 @@ def go_to_builder_base(game: Game) -> bool:
     if not game.wait_for(T.BB_BATTLE, timeout=SAIL_TIMEOUT):
         raise BuilderError("builder base didn't load")
     log.info("Sailed to the builder base")
+    if hud.on_phone(game):
+        _come_to_rest(game)
     return True
+
+
+ARRIVAL_POLL = 0.3
+ARRIVAL_LOOKS = 10
+ARRIVAL_VIEW, ARRIVAL_BARS = 0.03, 0.01  # shares still changing once it has (live: 0.32 and 0.14, then 0.005 and 0.0005)
+
+
+def _come_to_rest(game: Game) -> None:
+    """After the sail the view slides on for a moment and the resource bars count up: what's tapped or
+    read then is somewhere else, or something else."""
+    def bars(screen):
+        h, w = screen.shape[:2]
+        return screen[:int(h * 0.22), int(w * 0.78):]
+
+    before = game.refresh().copy()
+    for _ in range(ARRIVAL_LOOKS):
+        game.wait(ARRIVAL_POLL, exact=True)
+        after = game.refresh().copy()
+        counting = float((cv2.absdiff(bars(before), bars(after)).max(axis=2) > 40).mean())
+        if view_change(before, after) < ARRIVAL_VIEW and counting < ARRIVAL_BARS:
+            return
+        before = after
+    log.info("Builder base: the view hasn't come to rest; going on")
 
 
 def _home_boat(game: Game) -> tuple[int, int] | None:
@@ -585,6 +610,7 @@ def _cart_spots(game: Game, screen: np.ndarray, full_only: bool) -> list[tuple[i
 
 CLOCK_SIZES = (0.9, 1.0, 1.1)
 CLOCK_THRESHOLD = 0.8
+CLOCK_TAPS = 2  # the bubble, when the first tap selected something else
 
 
 def clock_ready(game: Game) -> bool:
@@ -603,13 +629,20 @@ def boost_clock_tower(game: Game) -> bool:
     Boost beside it (a magic item) is never touched. True if boosted."""
     if not (game.has(T.BB_CLOCK_READY) and game.has(T.BB_CLOCK_FREE_BOOST) and game.has(T.BB_FREE_BOOST_WINDOW)):
         return False
-    game.refresh()
-    bubble = _sized_match(game, T.BB_CLOCK_READY, CLOCK_SIZES, CLOCK_THRESHOLD)
-    if bubble is None:
-        return False
-    game.tap(bubble.x, bubble.y, jitter=2)
-    boosted = False
-    button = game.wait_for(T.BB_CLOCK_FREE_BOOST, timeout=WINDOW_TIMEOUT)
+    button, boosted = None, False
+    for attempt in range(CLOCK_TAPS):
+        game.refresh()
+        bubble = _sized_match(game, T.BB_CLOCK_READY, CLOCK_SIZES, CLOCK_THRESHOLD)
+        if bubble is None:
+            if not attempt:
+                return False
+            break
+        game.tap(bubble.x, bubble.y, jitter=2)
+        button = game.wait_for(T.BB_CLOCK_FREE_BOOST, timeout=WINDOW_TIMEOUT)
+        if button is not None:
+            break
+        log.info("Clock Tower: its bubble was tapped at (%d, %d), but no Free Boost button came", bubble.x, bubble.y)
+        game.deselect(always=True)  # (whatever the tap selected instead)
     if button is not None:
         game.tap_match(button)
         if game.wait_for(T.BB_FREE_BOOST_WINDOW, timeout=WINDOW_TIMEOUT) is not None:

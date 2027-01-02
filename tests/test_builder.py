@@ -10,7 +10,7 @@ import pytest
 from farmbot.config import BuilderConfig, Config, load_config, PROFILE
 from farmbot.game import VIEW_NEAR, Game, T
 from farmbot.tasks import builder
-from farmbot.vision import TemplateLibrary, Vision
+from farmbot.vision import Match, TemplateLibrary, Vision
 
 from conftest import FakeClock, fixture
 
@@ -330,6 +330,39 @@ def test_the_clock_towers_free_boost_is_used(real_vision):
     assert abs(confirm[0] - 592) < 20 and abs(confirm[1] - 587) < 15
     # Never the blue magic-item Boost right of "Free Boost!".
     assert not any(715 <= x <= 835 and 690 <= y <= 800 for x, y in taps)
+
+
+@pytest.mark.parametrize("missed, boosted", [(1, True), (2, False)])
+def test_a_clock_tap_that_selects_something_else_is_made_once_more(make_game, monkeypatch, missed, boosted):
+    # Live: the view was still sliding after the sail, and the tap selected a wall.
+    game, device = make_game(lambda d: np.zeros((920, 1177, 3), np.uint8))
+    here = Match("here", 500, 400, 0.9, 20, 20)
+    bubbles, dropped = [], []
+    monkeypatch.setattr(game, "has", lambda name: True)
+    monkeypatch.setattr(builder, "_sized_match", lambda *a: bubbles.append(here) or here)
+    monkeypatch.setattr(game, "wait_for", lambda name, timeout=0: here if len(bubbles) > missed else None)
+    monkeypatch.setattr(game, "find", lambda name: here)
+    monkeypatch.setattr(game, "deselect", lambda always=False: dropped.append(always))
+    monkeypatch.setattr(builder, "asks_for_gems", lambda g, y: False)
+    monkeypatch.setattr(builder.village, "close_all_windows", lambda g: None)
+    assert builder.boost_clock_tower(game) is boosted
+    assert len(bubbles) == 2 and len(device.taps) == (4 if boosted else 2)
+    assert len(dropped) == missed + 1
+
+
+def test_the_builder_base_is_used_once_the_view_has_come_to_rest(make_game):
+    looks = []
+
+    def sliding(device):
+        looks.append(len(looks))
+        screen = np.zeros((920, 2045, 3), np.uint8)
+        screen[200:700, 300 + 100 * min(len(looks), 4):900] = 200  # the map, until the fourth look
+        screen[20:60, 1700:1750 + 40 * min(len(looks), 6)] = 200  # and the gold bar, until the sixth
+        return screen
+
+    game, _ = make_game(sliding)
+    builder._come_to_rest(game)
+    assert len(looks) == 7
 
 
 def test_no_clock_no_taps(real_vision):

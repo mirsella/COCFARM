@@ -451,3 +451,15 @@ def test_nothing_is_tried_in_the_builder_base_of_a_player_not_known(base_list):
     base_list.run.key = None
     base_list.run.sync = lambda: None
     assert base_list.start() == 0 and not base_list.listed
+
+
+def test_collectors_are_left_to_fill_between_quick_passes(start):
+    run = start()
+    assert visit.recall(run) and run.collectors_due("home") and run.collectors_due("builder")
+    run.emptied("home")
+    visit.remember(run)
+    soon = start(after=60 + 19 * HOUR)
+    assert visit.recall(soon) and not soon.collectors_due("home") and soon.collectors_due("builder")
+    visit.remember(soon)
+    later = start(after=60 + 20 * HOUR)
+    assert visit.recall(later) and later.collectors_due("home")

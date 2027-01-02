@@ -156,18 +156,28 @@ class UpgradesMixin:
         self._count_started(base.start(self.game, self.config.builder, self.read_resources,
                                        self.village.builder_base_builders if self.village else 0))
 
-    def _visit_base(self) -> None:
+    def _base_first(self) -> bool:
+        """A quick pass whose game opened in the Builder Base: what's due there is done before sailing home,
+        not by sailing back. Whether the village is known to be the last run's."""
+        mobile = getattr(self.game, "mobile", None)
+        if not (mobile and visit.recall(mobile)):
+            return False
+        self._visit_base(there=True)
+        return True
+
+    def _visit_base(self, there: bool = False) -> None:
         """On a phone, the run about to end: over to the Builder Base if the Clock Tower's free boost
-        is there, or somebody free whom no round has given work, for that boost and the upgrades alone. Its failure is only logged:
-        everything else is done."""
+        is there, or somebody free whom no round has given work, for that boost and the upgrades alone (and,
+        on a quick pass, collectors about full). ``there``: a quick pass beginning in that village, not ending.
+        Its failure is only logged: everything else is done."""
         from farmbot.bot import EXTRA_HARD  # (the failures that end the round, whatever runs)
 
         mobile = getattr(self.game, "mobile", None)
         if not mobile or self._no_boat or "builder_base" in self.locked():
             return
-        if self.queue_only and not mobile.unverified:  # (no payments there then)
+        if self.queue_only and not there and not mobile.unverified:  # (no payments there then)
             self._read_new_timers()  # (can't be done from there, and may tell of somebody free)
-        if not mobile.base_due():
+        if self._base_went or not mobile.base_due():
             return
         try:
             if self._left_selected:
@@ -181,26 +191,31 @@ class UpgradesMixin:
                 self.game.refresh()
             self.game.ledger.begin("builder", "upgrades")
             builder.back_to_first_base(self.game)
+            if self.queue_only and self.config.builder.collect_resources and mobile.collectors_due("builder"):
+                self._bb_collect(self.config.builder)  # (before the boost: full ones would make nothing of it)
             self._clock_tower()
             if self.config.builder.upgrade:
                 self._base_upgrades()
+            self._base_went = there
         except EXTRA_HARD:
             raise
         except Exception as exc:  # noqa: BLE001 - see above
             log.warning("Couldn't see to the Builder Base's upgrades: %s", exc)
 
     def _queued(self) -> str:
-        """The last words of a visit for the upgrades alone (``queue_only``)."""
+        """The last words of a quick pass (``queue_only``)."""
         mobile = getattr(self.game, "mobile", None)
         names = [name for _, name, _, _ in mobile.started] if mobile else []
         done = ["Started " + ", ".join(names)] if names else []
         if self._clock_boosted:
             done.append("Clock Tower boosted")
+        if mobile and mobile.transfers:
+            done.append("Resources collected")
         if not done and not self.config.upgrade.enabled:
             return "Home upgrades and helpers is off"
-        if not done and self._upgrade_report is None:
-            return "Couldn't check the upgrades"
-        said = "; ".join(done) or "No upgrade could start"
+        if self.config.upgrade.enabled and self._upgrade_report is None:
+            done.append("Couldn't check the upgrades")
+        said = "; ".join(done) or "Nothing was ready"
         if self._builders_left:
             said += f"; {self._builders_left} Home builder{'' if self._builders_left == 1 else 's'} still free"
         return said

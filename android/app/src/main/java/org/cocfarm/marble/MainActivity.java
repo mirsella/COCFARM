@@ -154,7 +154,7 @@ public final class MainActivity extends Activity {
         showRuns(files);
         boolean playing = RemoteService.playing;
         farm.setText(playing ? "Back to the game" : endedFull ? "Farm anyway" : "Full farm");
-        queue.setText(playing ? "Stop" : "Queue upgrades");
+        queue.setText(playing ? "Stop" : "Quick pass");
         Ui.enable(farm, playing || overlay && !rootMissing); // (a computer's bot needs no root here)
         Ui.enable(queue, farm.isEnabled());
     }

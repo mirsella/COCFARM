@@ -1,8 +1,8 @@
-"""What a run leaves on the phone for the next visit for the upgrades alone
-(``Bot.queue_only``), so that it can start them at once: whose village it was,
+"""What a run leaves on the phone for the next quick pass
+(``Bot.queue_only``), so that it can start upgrades at once: whose village it was,
 what the storages hold, the prices seen, the upgrades still under way that the
-last village export doesn't have yet, when the Star Bonuses start, the Clock Tower's boosts and how the
-Builder Base was left. Only ever an aid: anything missing, old or another player's, and the visit reads
+last village export doesn't have yet, when the Star Bonuses start, the Clock Tower's boosts, when the
+collectors were last emptied and how the Builder Base was left. Only ever an aid: anything missing, old or another player's, and the visit reads
 the village as a full run does.
 """
 
@@ -79,6 +79,7 @@ def remember(session) -> None:
         payments=[[*item, paid, seconds] for item, paid, seconds in pending],
         bonus=session.bonus,
         boosts=[boost for boost in session.boosts if boost[1] > village.timestamp],
+        collected=session.collected,
         base=dict(look=session.base_look, clock=session.clock_missed, since=session.clock_ready(),
                   loot=[loot.gold, loot.elixir] if (loot := session.base_balance) else None,
                   free={slot: [count, session.observed_at.get(slot, 0)] for slot, count in session.available.items()
@@ -105,6 +106,7 @@ class Times(NamedTuple):
     base_balance: Loot | None = None  # the loot there then
     base_free: dict[str, tuple[int, int]] = {}  # how many were free there, and when that was seen
     offers: dict[tuple, int | None] = {}  # the prices seen in both villages, with how long each takes
+    collected: dict[str, int] = {}  # when each village's collectors were last emptied
 
 
 def times(session) -> Times:
@@ -122,6 +124,7 @@ def times(session) -> Times:
             Loot(*map(int, base["loot"]), 0) if base.get("loot") else None,
             {slot: (int(count), int(at)) for slot, (count, at) in base.get("free", {}).items()},
             _offers(kept),
+            {where: int(at) for where, at in kept.get("collected", {}).items()},
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         log.warning("What the last run left of the Builder Base makes no sense; starting afresh: %r", exc)

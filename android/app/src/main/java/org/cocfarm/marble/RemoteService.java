@@ -64,7 +64,7 @@ public final class RemoteService extends Service {
     static final String SHOW = "org.cocfarm.marble.REMOTE_SHOW";
     /** SHOW, with the bot in this app. */
     static final String HERE = "org.cocfarm.marble.REMOTE_HERE";
-    /** With HERE: what to tell the bot once it's ready ("start", "continue" or "queue": only start upgrades). */
+    /** With HERE: what to tell the bot once it's ready ("start", "continue" or "queue": a quick pass). */
     static final String THEN = "then";
     private static final String DO = "org.cocfarm.marble.REMOTE_DO";
     private static final String TAG = "CocfarmRemote";

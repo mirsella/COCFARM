@@ -279,7 +279,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._army_done: tuple | None = None  # attack.army as last built (or given up on)
         self._army_tries = 0
         self.storage_full = False  # set when the storages in bot.stop_when_full are all full
-        self.queue_only = False  # a visit home for the upgrades alone, then the run is done
+        self.queue_only = False  # a quick pass: what's ready is used, nothing is fought, then the run is done
+        self._base_went = False  # a quick pass began in the Builder Base and saw to it first
         self.past_full = False  # the player had it carry on after full storages: they don't stop this run
         self.resting_full = False  # bot.keep_on_when_full: full, so not attacking (the rest goes on)
         # Mode "auto": the village being farmed now, and the ones whose storages are already full.
@@ -1165,15 +1166,17 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             return False  # (the next round farms that account)
         if where is screens.Screen.HOME and self._switch_after_attacks():
             return False  # (the next round farms that account)
+        known = False  # (a quick pass: whether it's surely the last run's village)
         if where is screens.Screen.BUILDER:
             # The game can open in the builder base (it opens where it was left).
+            known = self.queue_only and self._base_first()
             self.status("Sailing to the home village")
             if not builder.go_to_home_village(self.game):
                 raise builder.BuilderError("couldn't sail back to the home village")
         self._look_after_update(home=where in (screens.Screen.HOME, screens.Screen.BUILDER))
         self._upgrade_idle, self._round_walls = False, 0
         if self.queue_only:
-            self._queue_visit()
+            self._queue_visit(known)
             self._bonus_stop = self._queued()
             return False
         self.maintain_village()

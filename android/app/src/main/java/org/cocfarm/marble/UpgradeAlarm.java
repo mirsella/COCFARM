@@ -146,7 +146,7 @@ public final class UpgradeAlarm extends BroadcastReceiver {
             farm &= upgrade.optLong("missing") > 0;
         }
         if (!costs.isEmpty()) text += "\nNext: " + String.join("; ", costs);
-        Notification.Action queue = action(context, "Queue upgrades", "queue");
+        Notification.Action queue = action(context, "Quick pass", "queue");
         Notification.Action full = action(context, "Full farm", "start");
         tell(context, channel, title, text, farm ? full : queue, farm ? queue : full);
     }

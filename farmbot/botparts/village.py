@@ -217,10 +217,12 @@ class VillageMixin:
         if cfg.bot.remove_obstacles is True and self._obstacles_due("home"):
             self._extra(self._remove_home_obstacles)
 
-    def _queue_visit(self) -> None:
-        """The upgrades and nothing else, for somebody waiting to have their
-        phone back: the village as the last run left it, if it's still that
-        one (else read as ever), then straight to the list."""
+    def _queue_visit(self, known: bool = False) -> None:
+        """A quick pass, for somebody waiting to have their phone back: what's
+        ready is used (upgrades, helpers, the Clock Tower's boost, collectors
+        about full) and nothing is fought. The village is as the last run
+        left it, if it's still that one (``known``: seen to be already; else
+        it's read as ever)."""
         self.game.ledger.begin("home", "village")
         self.status("Looking for free builders")
         village.leave_battle(self.game)
@@ -232,12 +234,15 @@ class VillageMixin:
         self._left_selected = False
         self._zoom_due = self._centre_due = True
         mobile = getattr(self.game, "mobile", None)
-        if not (mobile and visit.recall(mobile)):
+        if not known and not (mobile and visit.recall(mobile)):
             self.read_storage_max()
             self.know_village()
         self.checkpoint()
         self._daily_stars("home")  # (for the app to tell when there's a bonus to earn)
         self._builders_left = self._upgrade_report = None
+        if mobile and mobile.collectors_due("home"):  # (first: it may pay for an upgrade)
+            self._extra(self._collect)
+            self._extra(self._loot_cart)
         if self.config.upgrade.enabled:
             self._extra(self._queue_upgrades)
         self._visit_base()
@@ -408,7 +413,7 @@ class VillageMixin:
         if cfg.bot.collect_resources:
             now = self.game.clock()
             first = self._since_home_collect is None
-            if first and not cfg.bot.collect_on_start:
+            if first and not (cfg.bot.collect_on_start or self.queue_only):
                 first, self._since_home_collect = False, 0  # (rounds counted from here)
             timed = bool(cfg.bot.collect_minutes_max)
             if not timed:
@@ -439,6 +444,7 @@ class VillageMixin:
                         initial = mobile.before_collection()
                     village.collect_resources(self.game, kinds)
                     if mobile:
+                        mobile.emptied("home")
                         mobile.transfer("Collectors", initial, self.read_resources())
                 self._since_home_collect = 0
                 self._collect_at = now + self._collect_gap() if timed else None

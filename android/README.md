@@ -23,11 +23,12 @@ the first battle on your phone.
 
 A finished run closes Clash and the controls, unless you're touching the game. Its
 result stays as a notification. Turn **Close Clash when done** off to keep playing by
-hand. A run you stop never closes the game. **Queue upgrades**, beside **Full farm**,
-is for a free builder when you want your phone back: it opens the game, starts the
-upgrades it can pay for, sends the Builder's Apprentice and closes both, at any hour.
-It doesn't collect, look at the Treasury or count storages. It goes by what the last
-run read, as long as your name still shows at the top left. It reads the village data
+hand. A run you stop never closes the game. **Quick pass**, beside **Full farm**, uses
+what's ready and gives your phone back: it opens the game, starts the upgrades it can pay
+for in both villages, sends the helpers, takes the Clock Tower's free boost and closes
+both, at any hour. It never attacks. It empties the collectors and the loot cart only when
+no run has for 20 hours, and the Builder Base's collectors only when it goes there anyway.
+It doesn't look at the Treasury or count storages. It goes by what the last run read, as long as your name still shows at the top left. It reads the village data
 only the first time, after three days, or when it can't tell when something ends (an
 upgrade you started by hand, say).
 
@@ -174,7 +175,7 @@ spending. Newly started jobs may need a fresh export to show their timers.
 **To do** lists what's next in both villages, soonest first: each upgrade under way, with
 the one planned after it, the Clock Tower's free boost and the two Star Bonuses. A row
 fills up as its time passes, and turns gold once there's something to do. When an upgrade
-ends, a notification says so and what comes next, with **Queue upgrades** (starts the next
+ends, a notification says so and what comes next, with **Quick pass** (starts the next
 upgrades and closes Clash) and **Full farm**, which comes first when the last run left too
 little loot for any of them. Others say when the Clock Tower's boost is ready (**Boost
 now** starts it, and any upgrades, and closes Clash) and when both villages have a Star
@@ -184,7 +185,7 @@ Each kind has its own switch in Android's notification settings.
 The times come from the village export of the last run: a boost or an upgrade started by
 hand since then shows after the next run. With **Builder Base upgrades** on, the bot gives
 work to that village's builders and Star Laboratory too, from its own loot: existing
-buildings and troops, never its walls, heroes or hall. **Queue upgrades** sails there only
+buildings and troops, never its walls, heroes or hall. **Quick pass** sails there only
 when the Clock Tower's boost is ready, when somebody is free and no run has tried since, or
 six hours after one that had too little loot for them. The time a boost saves is counted.
 

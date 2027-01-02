@@ -18,6 +18,7 @@ from farmbot.upgradeparts.builders import builder_limit
 log = logging.getLogger(__name__)
 
 BASE_AGAIN = 6 * 3600  # s before the Builder Base is looked at again for somebody it had no loot for
+COLLECT_AGAIN = 20 * 3600  # s for collectors to be worth a quick pass's time (the Builder Base's fill in 24 h)
 
 
 def protect(cfg):
@@ -89,6 +90,7 @@ class Session:
         self.boosts = []  # the Clock Tower's since the village export: (from, until) each
         self.clock_missed = 0  # when its free boost was last looked for in vain, though it was due
         self.clock_since = 0  # when that boost got ready, by the last run
+        self.collected = {}  # when each village's collectors were last emptied, by any run
         self.home = {}
         self.challenges = self.search = None
 
@@ -212,6 +214,14 @@ class Session:
                 return replace(upgrade, reserve_gold=minimum)
         return upgrade
 
+    def emptied(self, where):
+        """``where``'s collectors were just seen to (none to tap: somebody emptied them not long ago)."""
+        self.collected[where] = int(time.time())
+
+    def collectors_due(self, where):
+        """Whether ``where``'s collectors are about full again: all a quick pass spends time on."""
+        return time.time() - self.collected.get(where, 0) >= COLLECT_AGAIN
+
     def base_due(self):
         """Whether the Clock Tower's free boost is there, or somebody is free in the Builder Base whom no run
         has tried to give work since: a look there costs the sail. One that left them free for want of loot
@@ -300,6 +310,7 @@ class Session:
         self.boosts = sorted({*kept.boosts, *boosts, *self.boosts})
         self.clock_missed = max(self.clock_missed, kept.clock_missed)
         self.clock_since = self.clock_since or kept.clock_since
+        self.collected = {**kept.collected, **self.collected}
         self.base_look = max(self.base_look, kept.base_look)
         self.base_balance = self.base_balance or kept.base_balance
         for slot, (count, at) in kept.base_free.items():

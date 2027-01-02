@@ -3667,7 +3667,7 @@ def test_full_storages_dont_stop_a_clan_games_challenge(make_game, monkeypatch, 
 
 
 @pytest.mark.parametrize("mode", ["auto", "builder"])
-def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mode):
+def test_a_quick_pass_never_attacks(make_game, monkeypatch, mode):
     from datetime import datetime
     from types import SimpleNamespace
 
@@ -3683,7 +3683,9 @@ def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mo
     bot.queue_only = True
     assert not bot.pause_reason()  # asked for just now
     ran = []
-    game.mobile = SimpleNamespace(started=[], unverified=False, base_due=lambda: False)
+    full = []
+    game.mobile = SimpleNamespace(started=[], transfers=[], unverified=False, base_due=lambda: False,
+                                  collectors_due=lambda where: where in full)
 
     def upgrades():
         bot._upgrade_report, bot._builders_left = ({}, len(game.mobile.started)), 1
@@ -3693,7 +3695,9 @@ def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mo
     for name in ("maintain_village", "ranked_attacks", "war_attacks", "builder_cycle"):
         monkeypatch.setattr(bot, name, lambda: pytest.fail("more than the upgrades"))
     monkeypatch.setattr(bot, "_read_new_timers", lambda: None)
-    monkeypatch.setattr(bot, "_queue_upgrades", upgrades)
+    monkeypatch.setattr(bot, "_queue_upgrades", lambda: ran.append("upgrades") or upgrades())
+    for name in ("_collect", "_loot_cart"):
+        monkeypatch.setattr(bot, name, lambda name=name: ran.append(name))
     recalled = iter([False, True])
     monkeypatch.setattr("farmbot.mobile.visit.recall", lambda mobile: next(recalled))
     monkeypatch.setattr(bot, "check_account", lambda: False)
@@ -3701,16 +3705,61 @@ def test_a_visit_for_the_upgrades_alone_never_attacks(make_game, monkeypatch, mo
     for name in ("leave_battle", "clear_popups"):
         monkeypatch.setattr(village, name, lambda g: None)
     assert not bot.cycle()
-    assert bot._bonus_stop == "No upgrade could start; 1 Home builder still free"
+    assert bot._bonus_stop == "Nothing was ready; 1 Home builder still free"
+    assert "_collect" not in ran  # emptied not long ago
     assert "know_village" in ran and "read_storage_max" in ran  # nothing kept to go by
     ran.clear()
+    full.append("home")
     assert not bot.cycle()
     assert "know_village" not in ran and "read_storage_max" not in ran
+    assert ran[-3:] == ["_collect", "_loot_cart", "upgrades"]  # what they held may pay for one
     game.mobile.started.append(("builders", "Pet House", "elixir", 9_000_000))
     bot._builders_left = 0
     assert bot._queued() == "Started Pet House"
     bot._clock_boosted = True
     assert bot._queued() == "Started Pet House; Clock Tower boosted"
+    game.mobile.transfers.append({})
+    bot._upgrade_report = None
+    assert bot._queued() == "Started Pet House; Clock Tower boosted; Resources collected; Couldn't check the upgrades"
+
+
+@pytest.mark.parametrize("ours, due, full, wanted", [
+    (True, True, True, ["_bb_collect", "_clock_tower", "_base_upgrades", "sail", "visit True"]),
+    (True, True, False, ["_clock_tower", "_base_upgrades", "sail", "visit True"]),
+    (True, False, True, ["sail", "visit True"]),  # nothing but collectors: not worth the time
+    (False, True, True, ["sail", "visit False"]),  # somebody else's village, maybe: read at home first
+])
+def test_a_quick_pass_opening_in_the_builder_base_sees_to_it_before_sailing(make_game, monkeypatch, ours, due, full,
+                                                                            wanted):
+    from types import SimpleNamespace
+
+    from farmbot import screens
+    from farmbot.tasks import builder
+
+    game, _ = make_game(lambda d: blank_screen())
+    bot = Bot(game, Config())
+    bot.queue_only = bot.config.builder.upgrade = bot.config.builder.collect_resources = True
+    ran = []
+    game.mobile = SimpleNamespace(started=[], transfers=[], unverified=False, base_due=lambda: due,
+                                  collectors_due=lambda where: full)
+    monkeypatch.setattr("farmbot.mobile.visit.recall", lambda mobile: ours)
+    monkeypatch.setattr(screens, "settle", lambda g: screens.Screen.BUILDER)
+    monkeypatch.setattr(builder, "back_to_first_base", lambda g: None)
+    monkeypatch.setattr(builder, "go_to_home_village", lambda g: ran.append("sail") or True)
+    for name in ("ensure_game_running", "_mend_pinch"):
+        monkeypatch.setattr(bot, name, lambda: None)
+    monkeypatch.setattr(bot, "check_account", lambda: False)
+    monkeypatch.setattr(bot, "locked", lambda: [])
+    for name in ("_clock_tower", "_base_upgrades"):
+        monkeypatch.setattr(bot, name, lambda name=name: ran.append(name))
+    monkeypatch.setattr(bot, "_bb_collect", lambda cfg: ran.append("_bb_collect"))
+    monkeypatch.setattr(bot, "_queue_visit", lambda known: ran.append(f"visit {known}"))
+    assert not bot.cycle()
+    assert ran == wanted
+    monkeypatch.setattr(bot, "_read_new_timers", lambda: None)
+    monkeypatch.setattr(screens, "settle", lambda g: pytest.fail("sailed back for what was just seen to"))
+    if ours and due:
+        bot._visit_base()
 
 
 @pytest.mark.parametrize("due, boat, goes", [(True, False, True), (False, False, False), (True, True, False)])
@@ -3724,7 +3773,7 @@ def test_the_last_stop_is_the_builder_base_when_somebody_is_free_there(make_game
     bot = Bot(game, Config())
     bot.queue_only, bot._no_boat, bot.config.builder.upgrade = True, boat, True
     ran = []
-    game.mobile = SimpleNamespace(started=[], unverified=False, base_due=lambda: due)
+    game.mobile = SimpleNamespace(started=[], unverified=False, base_due=lambda: due, collectors_due=lambda where: False)
     monkeypatch.setattr(screens, "settle", lambda g: screens.Screen.HOME)
     monkeypatch.setattr(bot, "locked", lambda: [])
     monkeypatch.setattr(bot, "_centred", lambda **_: None)

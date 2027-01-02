@@ -308,6 +308,7 @@ class BuilderBaseMixin:
             if {"gold", "elixir"} & set(kinds):
                 builder.collect_resources(self.game, kinds=kinds, restore=False)
                 if mobile:
+                    mobile.emptied("builder")
                     mobile.transfer("Builder collectors", before, self.read_resources(), builder=True)
             else:
                 log.info("Builder storages full: not collecting")
